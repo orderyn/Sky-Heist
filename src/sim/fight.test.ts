@@ -295,14 +295,36 @@ describe('health', () => {
   });
 });
 
-it('is won when the Warden has no health left, and then the Warden stops', () => {
-  const { fight, player, warden } = fightAt(1);
-  warden.health = tuning.attack.damage;
-  expect(run(fight, 1, () => ({ attack: true })).map(({ type }) => type)).toEqual(['swing', 'won']);
-  const health = player.health;
-  run(fight, steps(10));
-  expect(warden.attacks).toEqual([]);
-  expect(player.health).toBe(health);
+describe('the end', () => {
+  it('comes when the Warden has no health left, and calls off what it had started', () => {
+    const { fight, player, warden } = fightAt(1);
+    while (!warden.attacks.length) run(fight, 1);
+    warden.health = tuning.attack.damage;
+    const lasted = fight.time + 1;
+    const last = run(fight, 1, () => ({ attack: true }));
+    expect(last.map(({ type }) => type)).toEqual(['swing', 'won']);
+    expect(warden.attacks).toMatchObject([{ result: 'missed' }]);
+
+    const { health } = player;
+    expect(run(fight, steps(10))).toEqual([]);
+    expect(warden.attacks).toHaveLength(1);
+    expect(player.health).toBe(health);
+    expect(fight.duration).toBe(lasted);
+  });
+
+  it('comes when nobody is left standing, and attacks under way land on nobody', () => {
+    const { fight, player, warden, attackIn } = calmFightAt(1);
+    player.health = 10;
+    attackIn('swipe', 10);
+    attackIn('rock', 46);
+    expect(run(fight, 60).map(({ type }) => type)).toEqual(['hurt', 'lost']);
+    expect(warden.attacks).toMatchObject([
+      { kind: 'swipe', result: 'hurt' },
+      { kind: 'rock', result: 'missed' },
+    ]);
+    expect(fight.tally.rock.total).toBe(0);
+    expect(fight.duration).toBe(10);
+  });
 });
 
 it('keeps players from standing inside each other', () => {

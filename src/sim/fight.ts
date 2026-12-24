@@ -43,8 +43,10 @@ const AFTERMATH = steps(1);
 
 /** The whole game state. It knows nothing about drawing, sound or input devices. */
 export class Fight {
-  /** Steps since the fight began. */
+  /** Steps since the fight began. It keeps counting after the end, so that everything can come to rest. */
   time = 0;
+  /** Steps until the fight was over, or until now. */
+  duration = 0;
   outcome: 'fighting' | 'won' | 'lost' = 'fighting';
   events: FightEvent[] = [];
   /** How many of the attacks that reached a player were parried. */
@@ -62,12 +64,14 @@ export class Fight {
   /** Advances the fight by one step. `actions` lines up with `players`. */
   step(actions: Actions[]): void {
     this.time += 1;
+    if (this.outcome === 'fighting') this.duration += 1;
     this.events = [];
     this.players.forEach((player, index) => {
       this.stepPlayer(player, actions[index] ?? standStill(player.facing));
     });
     this.separateBodies();
-    if (this.outcome === 'fighting') this.stepWarden();
+    // After a loss, the attacks that are under way still land, but on nobody.
+    if (this.outcome !== 'won') this.stepWarden();
     for (const player of this.players) this.endParry(player);
     this.checkOutcome();
   }
@@ -171,9 +175,14 @@ export class Fight {
 
   private checkOutcome(): void {
     if (this.outcome !== 'fighting') return;
-    if (this.warden.health === 0) this.outcome = 'won';
-    else if (this.players.every((player) => player.health === 0)) this.outcome = 'lost';
-    else return;
+    if (this.warden.health === 0) {
+      this.outcome = 'won';
+      for (const attack of this.warden.attacks) attack.result ??= 'missed';
+    } else if (this.players.every((player) => player.health === 0)) {
+      this.outcome = 'lost';
+    } else {
+      return;
+    }
     this.events.push({ type: this.outcome });
   }
 

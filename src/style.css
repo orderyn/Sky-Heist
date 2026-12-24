@@ -192,7 +192,8 @@ dd {
 
 #no-capture {
   position: absolute;
-  bottom: 20px;
+  /* Above the health panel, which can take up the whole width. */
+  bottom: 110px;
   left: 16px;
   width: 240px;
   padding: 10px 14px;
@@ -297,6 +298,22 @@ button:disabled {
 :focus-visible {
   outline: 3px solid #fff;
   outline-offset: 3px;
+}
+
+/* A low window has no room for one long column, so the menu gets two. */
+@media (height < 720px) and (width >= 900px) {
+  #screen:has(#help:not([hidden])) {
+    width: min(660px, 64vw);
+  }
+
+  #help {
+    grid-template-columns: 1fr auto;
+    column-gap: 32px;
+  }
+
+  #speed {
+    grid-column: 1 / -1;
+  }
 }
 
 #needs-mouse {

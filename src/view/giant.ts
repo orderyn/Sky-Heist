@@ -296,9 +296,9 @@ export class Giant {
     const { x, y, z } = attack.target.position;
     const target = new Vector3(x, y + 1, z);
     if (time < release) {
-      rock.visible = this.collapsing === undefined;
+      rock.visible = !attack.result;
       rock.position.copy(hand).y += 0.9;
-    } else if (!attack.result && this.collapsing === undefined) {
+    } else if (!attack.result) {
       this.rockFrom ??= rock.position.clone();
       const portion = clamp01((time - release) / (attack.landsAt - release));
       rock.visible = true;

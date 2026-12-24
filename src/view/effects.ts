@@ -77,6 +77,7 @@ export class Warnings {
     const { cue, window } = tuning.parry;
     const coming = warden.attacks
       .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
+      .filter(({ target }) => target.health > 0)
       .sort((a, b) => a.landsAt - b.landsAt);
 
     this.group.position.set(at.x, Math.max(0, at.y) + 0.05, at.z);

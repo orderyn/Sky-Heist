@@ -68,8 +68,13 @@ export class Display {
     }
   }
 
-  /** Shows a menu over the left of the window and gives its width in pixels. */
-  showScreen(name: ScreenName, fight: Fight): number {
+  /** Width in pixels that a menu covers on the left of the window, or 0 without one. */
+  get menuWidth(): number {
+    return this.screen.offsetWidth;
+  }
+
+  /** Shows a menu over the left of the window. */
+  showScreen(name: ScreenName, fight: Fight): void {
     const { title, summary, button } = SCREENS[name];
     setText('title', title);
     setText('summary', summary);
@@ -78,7 +83,7 @@ export class Display {
     const over = name === 'won' || name === 'lost';
     find('results').hidden = !over;
     find('help').hidden = over;
-    const seconds = Math.round(fight.time * STEP);
+    const seconds = Math.round(fight.duration * STEP);
     setText('result-time', `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
     setText('result-swipes', withShare(fight, 'swipe'));
     setText('result-rocks', withShare(fight, 'rock'));
@@ -94,7 +99,6 @@ export class Display {
     };
     if (over) setTimeout(ready, SETTLE_TIME);
     else ready();
-    return this.screen.offsetWidth;
   }
 
   hideScreen(): void {

@@ -39,8 +39,6 @@ export class SceneView {
   private fight: Fight;
   /** The state one step ago, for smooth motion between steps. */
   private before: { x: number; y: number; z: number; heading: number };
-  /** Width in pixels that a menu covers on the left. The picture moves over to make room for it. */
-  menuWidth = 0;
   private madeRoom = 0;
 
   constructor(canvas: HTMLCanvasElement, fight: Fight) {
@@ -131,8 +129,11 @@ export class SceneView {
     }
   }
 
-  /** Draws the moment `portion` of the way from the previous step to the current one. */
-  draw(portion: number, look: Look, elapsed: number): void {
+  /**
+   * Draws the moment `portion` of the way from the previous step to the current
+   * one. The picture moves over for a menu that covers `menuWidth` pixels on the left.
+   */
+  draw(portion: number, look: Look, menuWidth: number, elapsed: number): void {
     const { fight, before, camera } = this;
     const player = fight.players[0]!;
     const { position } = player;
@@ -146,7 +147,7 @@ export class SceneView {
     const time = fight.time - 1 + portion;
 
     this.follow.follow(at, look, elapsed);
-    this.makeRoom(elapsed);
+    this.makeRoom(menuWidth, elapsed);
     const hidden = wardenBlocks(camera.position, at);
     this.giant.pose(fight.warden, mix(before.heading, fight.warden.heading, portion), time, hidden, elapsed);
     this.hero.pose(player, at, portion, elapsed);
@@ -161,8 +162,8 @@ export class SceneView {
     return { ...players[0]!.position, heading: warden.heading };
   }
 
-  private makeRoom(elapsed: number): void {
-    this.madeRoom = mix(this.madeRoom, this.menuWidth, 1 - Math.exp(-9 * elapsed));
+  private makeRoom(menuWidth: number, elapsed: number): void {
+    this.madeRoom = mix(this.madeRoom, menuWidth, 1 - Math.exp(-9 * elapsed));
     const aside = -this.madeRoom / 2;
     this.camera.setViewOffset(innerWidth, innerHeight, aside, 0, innerWidth, innerHeight);
   }

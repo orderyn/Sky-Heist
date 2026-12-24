@@ -18,6 +18,7 @@ const DISTANCE = behind / Math.cos(radians(tilt));
 /** How quickly the camera follows a player up and down, per second. */
 const RISE_RATE = 9;
 const SHAKE_FADE = 7;
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** Follows one player from behind. */
 export class FollowCamera {
@@ -28,7 +29,7 @@ export class FollowCamera {
 
   /** Shakes the view. `strength` is about how many metres it moves. */
   shake(strength: number): void {
-    this.shaking = Math.max(this.shaking, strength);
+    if (!lessMotion.matches) this.shaking = Math.max(this.shaking, strength);
   }
 
   follow(player: { x: number; y: number; z: number }, look: Look, elapsed: number): void {

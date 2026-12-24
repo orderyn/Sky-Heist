@@ -16,14 +16,13 @@ const display = new Display();
 const controls = new Controls();
 
 let playing = false;
-/** False when the browser would not capture the mouse. The game still works, but less smoothly. */
-let captured = false;
 let overFor = 0;
 
 const facePlayer = () => controls.face(fight.players[0]!.facing);
 
 async function play(): Promise<void> {
-  captured = await capturePointer(canvas);
+  // Without the capture the game still works, but the mouse can run out of room.
+  const captured = await capturePointer(canvas);
   if (fight.outcome !== 'fighting') {
     fight = createSoloFight();
     scene.show(fight);
@@ -32,7 +31,6 @@ async function play(): Promise<void> {
   }
   find('no-capture').hidden = captured;
   display.hideScreen();
-  scene.menuWidth = 0;
   controls.listen(true);
   playing = true;
 }
@@ -41,14 +39,14 @@ function stop(screen: ScreenName): void {
   if (!playing) return;
   playing = false;
   controls.listen(false);
-  if (captured) document.exitPointerLock();
-  scene.menuWidth = display.showScreen(screen, fight);
+  if (document.pointerLockElement) document.exitPointerLock();
+  display.showScreen(screen, fight);
 }
 
 display.onPlay(play);
 connectMouseSpeed(find('mouse-speed'), controls);
 document.addEventListener('pointerlockchange', () => {
-  if (captured && !document.pointerLockElement) stop('paused');
+  if (!document.pointerLockElement) stop('paused');
 });
 addEventListener('blur', () => stop('paused'));
 addEventListener('keydown', (event) => {
@@ -77,7 +75,7 @@ function frame(now: number): void {
     }
   }
 
-  scene.draw(unplayed / STEP, controls.look, elapsed);
+  scene.draw(unplayed / STEP, controls.look, display.menuWidth, elapsed);
   display.draw(fight);
 
   if (playing && fight.outcome !== 'fighting') {
@@ -88,5 +86,5 @@ function frame(now: number): void {
 }
 
 facePlayer();
-scene.menuWidth = display.showScreen('start', fight);
+display.showScreen('start', fight);
 requestAnimationFrame(frame);
