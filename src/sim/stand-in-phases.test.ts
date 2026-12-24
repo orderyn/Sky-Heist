@@ -27,7 +27,7 @@ describe('stand-ins in the second phase', () => {
   it.each([1, 2])('hide from the blast, and then break all three pillars together (seed %i)', (seed) => {
     let stand = 0;
     const waits: number[] = [];
-    const { outcome, ends } = play({ phase: 1, seed }, 'pillars', 200, ({ fight, warden }) => {
+    const { outcome, ends } = play({ phase: 1, seed, health: 22_000 }, 'pillars', 200, ({ fight, warden }) => {
       const pillars = fight.arena.standingStones.filter(({ kind }) => kind === 'pillar');
       const blast = warden.strikes.find((one) => one.kind === 'pillars' && one.landsAt === fight.time);
       if (blast) expect(pillars).toHaveLength(3);
@@ -48,7 +48,7 @@ describe('stand-ins in the second phase', () => {
     let held = 0;
     let longest = 0;
     const all = [1, 2, 3].flatMap((seed) => {
-      const { ends } = play({ phase: 1, seed }, 'grasp', 110, ({ fight, fighters, of }) => {
+      const { ends } = play({ phase: 1, seed, health: 22_000 }, 'grasp', 110, ({ fight, fighters, of }) => {
         const hand = fight.arena.standingStones.find(({ kind }) => kind === 'hand');
         held = hand ? held + 1 : 0;
         longest = Math.max(longest, held);
@@ -90,7 +90,7 @@ describe('stand-ins in the second phase', () => {
 describe('stand-ins in the last phase', () => {
   it.each([1, 2, 3])('share every Skyfall, and are off the island before it falls (seed %i)', (seed) => {
     const there: number[] = [];
-    const { ends, fight } = play({ phase: 2, seed }, 'skyfall', 200, ({ fight, warden, fighters }) => {
+    const { ends, fight } = play({ phase: 2, seed, health: 16_500 }, 'skyfall', 200, ({ fight, warden, fighters }) => {
       const { arena, time } = fight;
       const onTheirFeet = fighters.filter(inPlay);
       if (warden.strikes.some(({ kind, landsAt }) => kind === 'skyfall' && landsAt === time + 1)) {
@@ -121,8 +121,8 @@ describe('stand-ins', () => {
     expect(fight.outcome).not.toBe('fighting');
     expect(fight.phase).toBe(2);
     expect(warden.health / warden.fullHealth).toBeLessThan(0.1);
-    expect(fight.duration * STEP).toBeGreaterThan(5 * 60);
-    expect(fight.duration * STEP).toBeLessThan(6.75 * 60);
+    expect(fight.duration * STEP).toBeGreaterThan(3.5 * 60);
+    expect(fight.duration * STEP).toBeLessThan(5 * 60);
     expect(seen.size).toBe(5);
     expect(ROLES).toHaveLength(fight.fighters.length);
   });

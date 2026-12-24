@@ -16,8 +16,8 @@ describe('stand-ins in the first phase', () => {
         lowest = Math.min(lowest, ...fighters.map(({ position }) => position.y));
       });
       expect(fight.outcome).toBe('won');
-      expect(fight.duration * STEP).toBeGreaterThan(75);
-      expect(fight.duration * STEP).toBeLessThan(120);
+      expect(fight.duration * STEP).toBeGreaterThan(55);
+      expect(fight.duration * STEP).toBeLessThan(90);
       expect(lowest).toBe(0);
     }
   });
@@ -75,7 +75,7 @@ describe('stand-ins in the first phase', () => {
   };
 
   it('get out of the way of a Slam, except for the tank, who parries about half', () => {
-    const ends = [1, 2, 3, 4, 5, 6].map((seed) => endings('slam', { seed }));
+    const ends = [1, 2, 3, 4, 5, 6].map((seed) => endings('slam', { seed, health: 16_500 }));
     const tank = ends.flatMap((of) => of('tank'));
     expect(tank.length).toBeGreaterThan(12);
     expect(tank).not.toContain('avoided');

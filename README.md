@@ -2,7 +2,7 @@
 
 A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
 
-The whole fight is here, with three phases, five big attacks, the final look, sound and music. A win takes five to six minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+The whole fight is here, with three phases, five big attacks, the final look, sound and music. A win takes about four minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 

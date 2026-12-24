@@ -97,7 +97,7 @@ export const tuning = {
   },
 
   warden: {
-    health: 55_000,
+    health: 40_000,
     radius: 2.8,
     turnPerSecond: 120,
     /** It looks at the tank for this long after each of their hits. */

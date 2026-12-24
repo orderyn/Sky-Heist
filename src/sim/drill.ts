@@ -13,10 +13,12 @@ export interface Drill {
   /** Nobody plays this role, so whoever has it just stands there. */
   without?: Role;
   seed?: number;
+  /** What the Warden starts with, for a drill that has to last a while. */
+  health?: number;
 }
 
 /** For tests: a fight with nobody but stand-ins on the team. */
-export function drill({ phase, without, seed = 1 }: Drill = {}) {
+export function drill({ phase, without, seed = 1, health }: Drill = {}) {
   const fighters = ROLES.map(
     (role, seat): Fighter => ({
       ...createPlayer(startingPlace(seat), role),
@@ -27,8 +29,8 @@ export function drill({ phase, without, seed = 1 }: Drill = {}) {
   );
   const only = phase === undefined ? undefined : tuning.phases[phase];
   const before = phase ? tuning.phases[phase - 1]!.until : 1;
-  const health = tuning.warden.health * (only ? before - only.until : 1);
-  const warden = createWarden(health, startingPlace(0), scatter(seed));
+  const share = only ? before - only.until : 1;
+  const warden = createWarden(health ?? tuning.warden.health * share, startingPlace(0), scatter(seed));
   const fight = new Fight(0, warden, fighters);
   fight.outcome = 'fighting';
   if (only) fight.phases = [{ ...only, until: 0 }];

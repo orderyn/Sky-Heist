@@ -19,8 +19,8 @@ const duelAt = (share: number, role: 'tank' | 'dps' = 'tank') => {
 const last = tuning.phases.length - 1;
 
 describe('the phases', () => {
-  it('change when the Warden has 70% and 30% of its 55,000 health left', () => {
-    expect(FULL).toBe(55_000);
+  it('change when the Warden has 70% and 30% of its 40,000 health left', () => {
+    expect(FULL).toBe(40_000);
     const duel = new Duel(1, 'dps');
     const { fight, warden } = duel;
     warden.swipeCooldown = warden.rockCooldown = Infinity;
@@ -33,7 +33,7 @@ describe('the phases', () => {
       duel.run(CHANGE);
     }
     // The last blow does no more than it takes to get there.
-    expect(changes).toEqual([38_500, 16_500]);
+    expect(changes).toEqual([28_000, 12_000]);
     expect(fight.phase).toBe(last);
   });
 
@@ -56,7 +56,7 @@ describe('the phases', () => {
     const { heading } = warden;
     duel.player.position.z = 6;
     duel.run(CHANGE - 1, () => ({ attack: true }));
-    expect(warden.health).toBe(38_500);
+    expect(warden.health).toBe(28_000);
     expect(warden.heading).toBe(heading);
     expect(warden.attacks.filter(({ result }) => !result)).toEqual([]);
     expect(warden.cracks).toBe(4);
@@ -65,7 +65,7 @@ describe('the phases', () => {
     expect(fight).toMatchObject({ isChanging: false, isShielded: false });
     Object.assign(duel.player.position, { x: 3.8, z: 0 });
     duel.run(steps(tuning.roles.tank.interval), () => ({ attack: true }));
-    expect(warden.health).toBeLessThan(38_500);
+    expect(warden.health).toBeLessThan(28_000);
   });
 
   /** When each big attack of a phase starts and lands, in seconds since the phase began, while the team breaks everything at once. */
