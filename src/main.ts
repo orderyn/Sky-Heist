@@ -1,90 +1,204 @@
 import { Controls } from './input/controls';
-import { connectMouseSpeed } from './input/mouse-speed';
 import { capturePointer } from './input/pointer';
-import { createSoloFight } from './sim/fight';
-import { STEP } from './tuning';
-import { Display, find, type ScreenName } from './view/display';
+import { type Line, LocalLine, SlowLine } from './online/line';
+import { findRoute, forgetRoom, isInvited } from './online/route';
+import { Session } from './online/session';
+import { find, remember } from './view/dom';
+import { Hud } from './view/hud';
 import { SceneView } from './view/scene';
+import { type ScreenName, Screens, type Situation } from './view/screens';
 
 /** How long the end of a fight stays in view before the results, in seconds. */
 const RESULTS_AFTER = { won: 3, lost: 1.5 };
+/** For trying out the game on a slow connection, in ms there and back. */
+const TEST_LAG = 150;
 
 const canvas = find<HTMLCanvasElement>('game');
-let fight = createSoloFight();
-const scene = new SceneView(canvas, fight);
-const display = new Display();
+const lagSwitch = find<HTMLInputElement>('lag');
+const scene = openView();
+const hud = new Hud();
 const controls = new Controls();
+const screens = new Screens(mainAction, otherAction);
 
+const now: Situation = { session: alone(), withFriends: false, route: 'found' };
+/** The clock for playing alone, in ms. It stops while the menu is open. */
+let ownTime = 0;
+/** True while no menu is open. */
 let playing = false;
 let overFor = 0;
+/** Whether the player has seen the results of the last fight. */
+let resultsSeen = false;
 
-const facePlayer = () => controls.face(fight.players[0]!.facing);
+function openView(): SceneView {
+  try {
+    return new SceneView(canvas);
+  } catch (error) {
+    // Nothing else can start without it.
+    find('title').textContent = 'Sky Warden';
+    find('summary').textContent =
+      'This browser cannot show 3D graphics, so the game cannot start. Turn on hardware acceleration in its settings, or try another browser.';
+    find('middle').hidden = find('actions').hidden = true;
+    throw error;
+  }
+}
+
+function withTestLag(line: Line): Line {
+  return lagSwitch.checked ? new SlowLine(line, TEST_LAG) : line;
+}
+
+function alone(): Session {
+  return new Session('me', withTestLag(new LocalLine()));
+}
+
+function use(session: Session, withFriends: boolean): void {
+  now.session.leave();
+  now.session = session;
+  now.withFriends = withFriends;
+  resultsSeen = false;
+  faceWarden();
+}
+
+/** Turns the view to the middle of the island. */
+function faceWarden(): void {
+  const { x, z } = now.session.player.position;
+  controls.face({ x: -x, z: -z });
+}
+
+function mainAction(): void {
+  if (screens.current === 'start') void meetFriends();
+  else void play();
+}
+
+function otherAction(): void {
+  if (screens.current === 'start') {
+    use(alone(), false);
+    void play();
+    return;
+  }
+  if (now.withFriends) forgetRoom();
+  now.route = 'found';
+  use(alone(), false);
+  screens.show('start');
+}
+
+async function meetFriends(): Promise<void> {
+  use(alone(), true);
+  now.route = 'looking';
+  screens.show('team');
+  const { session } = now;
+  const route = await findRoute().catch(() => undefined);
+  // The player may have gone back in the meantime.
+  if (now.session !== session) {
+    route?.line.close();
+    return;
+  }
+  now.route = route ? 'found' : 'none';
+  if (route) use(new Session(route.id, withTestLag(route.line)), true);
+}
 
 async function play(): Promise<void> {
+  const { session } = now;
   // Without the capture the game still works, but the mouse can run out of room.
   const captured = await capturePointer(canvas);
-  if (fight.outcome !== 'fighting') {
-    fight = createSoloFight();
-    scene.show(fight);
-    facePlayer();
-    overFor = 0;
+  if (now.session !== session) {
+    document.exitPointerLock();
+    return;
   }
   find('no-capture').hidden = captured;
-  display.hideScreen();
+  session.enter();
   controls.listen(true);
+  screens.show(undefined);
   playing = true;
 }
 
-function stop(screen: ScreenName): void {
+function openMenu(screen: ScreenName): void {
   if (!playing) return;
   playing = false;
+  now.session.away = true;
   controls.listen(false);
   if (document.pointerLockElement) document.exitPointerLock();
-  display.showScreen(screen, fight);
+  screens.show(screen);
 }
 
-display.onPlay(play);
-connectMouseSpeed(find('mouse-speed'), controls);
+const pause = () => openMenu(now.withFriends ? 'team' : 'paused');
+
 document.addEventListener('pointerlockchange', () => {
-  if (!document.pointerLockElement) stop('paused');
+  if (!document.pointerLockElement) pause();
 });
-addEventListener('blur', () => stop('paused'));
-addEventListener('keydown', (event) => {
+addEventListener('blur', pause);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  pause();
+  now.session.stepOut(now.withFriends ? performance.now() : ownTime);
+});
+addEventListener('keydown', ({ code }) => {
   // With the mouse captured, the browser handles Esc itself.
-  if (event.code === 'Escape') stop('paused');
+  if (code === 'Escape') pause();
+  if (code === 'Enter' && playing && now.session.waitingFor.length > 0) now.session.hurry = true;
 });
+// A link to another room only changes the end of the address, which loads nothing by itself.
+addEventListener('hashchange', () => {
+  if (isInvited()) location.reload();
+});
+
+const speed = find<HTMLInputElement>('mouse-speed');
+// Each whole number on the slider doubles the speed, so both ends are equally fine to adjust.
+const applySpeed = () => (controls.mouseSpeed = 2 ** speed.valueAsNumber);
+remember(speed);
+speed.addEventListener('input', applySpeed);
+applySpeed();
 
 let lastFrame = performance.now();
-let unplayed = 0;
 
-function frame(now: number): void {
+function frame(time: number): void {
   // A long stall is dropped rather than played back at speed.
-  const elapsed = Math.min(now - lastFrame, 100) / 1000;
-  lastFrame = now;
-  if (playing) unplayed += elapsed;
+  const elapsed = Math.min(time - lastFrame, 100) / 1000;
+  lastFrame = time;
+  const { session, withFriends } = now;
+  if (playing || !session.fighting) ownTime += elapsed * 1000;
 
-  while (unplayed >= STEP) {
-    unplayed -= STEP;
-    scene.beforeStep();
-    fight.step([controls.read()]);
-    controls.endStep();
-    for (const event of fight.events) {
-      if (event.type === 'returned') facePlayer();
-      scene.react(event);
-      display.react(event);
-    }
+  session.name = screens.name;
+  const events = session.advance(withFriends ? time : ownTime, playing ? readControls : undefined);
+  for (const event of events) {
+    if (event.type === 'began') resultsSeen = false;
+    const mine = 'seat' in event && event.seat === session.me.seat;
+    if (mine && event.type === 'returned') faceWarden();
+    scene.react(event, session);
+    if (mine) hud.react(event);
   }
 
-  scene.draw(unplayed / STEP, controls.look, display.menuWidth, elapsed);
-  display.draw(fight);
-
-  if (playing && fight.outcome !== 'fighting') {
-    overFor += elapsed;
-    if (overFor >= RESULTS_AFTER[fight.outcome]) stop(fight.outcome);
-  }
+  scene.draw(session, controls.look, screens.width, elapsed);
+  hud.show(playing);
+  if (playing) hud.draw(session, (at) => scene.tagPlace(at));
+  screens.draw(now);
+  followRounds(elapsed);
   requestAnimationFrame(frame);
 }
 
-facePlayer();
-display.showScreen('start', fight);
+function readControls() {
+  const actions = controls.read();
+  controls.endStep();
+  return actions;
+}
+
+/** Shows the results when a fight is over, and moves on when the team has gone on without the player. */
+function followRounds(elapsed: number): void {
+  const { session } = now;
+  if (!session.room) return;
+  const { outcome, round } = session.room;
+  const over = (outcome === 'won' || outcome === 'lost') && session.wants === round;
+  overFor = over ? overFor + elapsed : 0;
+  if (over && overFor >= RESULTS_AFTER[outcome] && !resultsSeen) {
+    resultsSeen = true;
+    if (playing) openMenu(outcome);
+    else screens.show(outcome);
+  }
+  if (outcome !== 'fighting' || session.wants >= round) return;
+  if (playing) session.enter();
+  else if (screens.current === 'won' || screens.current === 'lost') screens.show('team');
+}
+
+faceWarden();
+screens.show('start');
+if (isInvited()) void meetFriends();
 requestAnimationFrame(frame);

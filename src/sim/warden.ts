@@ -1,75 +1,113 @@
 import { radians, STEP, steps, tuning } from '../tuning';
 import type { Point } from './arena';
-import { countDown, type Player } from './player';
+import { countDown } from './player';
 
 export type AttackKind = 'swipe' | 'rock';
+export type AttackResult = 'hurt' | 'parried' | 'avoided';
 
 /** One attack on one player. Times are steps on the fight's clock. */
 export interface Attack {
+  id: number;
   kind: AttackKind;
-  target: Player;
+  /** The seat of the player it is aimed at. */
+  target: number;
   startsAt: number;
   landsAt: number;
-  /** How it ended, from the step it lands. */
-  result?: 'hurt' | 'parried' | 'missed';
+  /** How it ended. The target's own computer decides that, on the step the attack lands. */
+  result?: AttackResult;
+}
+
+/** Someone the Warden can attack. */
+export interface Target {
+  seat: number;
+  position: Point;
 }
 
 /** The boss. It turns on the spot in the middle of the island. */
 export interface Warden {
   health: number;
+  fullHealth: number;
   /** The direction it faces, as an angle in radians from +x toward +z. */
   heading: number;
   attacks: Attack[];
+  /** The seat of the player it has turned to and not yet swiped at. */
+  watching?: number;
   /** Steps until it can swipe or throw again. */
   swipeCooldown: number;
   rockCooldown: number;
+  nextAttackId: number;
+  random: () => number;
 }
 
-export function createWarden(health: number, facing: Point): Warden {
+export function createWarden(health: number, facing: Point, random: () => number): Warden {
   return {
     health,
+    fullHealth: health,
     heading: Math.atan2(facing.z, facing.x),
     attacks: [],
     swipeCooldown: steps(tuning.warden.swipe.interval),
     rockCooldown: steps(tuning.warden.rock.interval),
+    nextAttackId: 1,
+    random,
   };
 }
 
 /** Distance from the edge of the Warden's body. */
 export const distanceFromWarden = ({ x, z }: Point) => Math.hypot(x, z) - tuning.warden.radius;
 
-export const swipeReaches = (player: Player) =>
-  distanceFromWarden(player.position) <= tuning.warden.swipe.reach;
+export const swipeReaches = (position: Point) =>
+  distanceFromWarden(position) <= tuning.warden.swipe.reach;
 
-/** Turns toward the target and starts the attacks that are due. */
-export function directWarden(warden: Warden, target: Player, time: number): void {
-  const { warning, turnPerSecond, swipe, rock } = tuning.warden;
+/** Turns toward one of the targets and starts the attacks that are due. */
+export function directWarden(warden: Warden, targets: Target[], time: number): void {
+  const watched = chooseWhomToWatch(warden, targets, time);
+  if (!watched) return;
+  const { warning, notice, spacing, turnPerSecond, swipe, rock } = tuning.warden;
 
-  const bearing = Math.atan2(target.position.z, target.position.x);
+  const bearing = Math.atan2(watched.position.z, watched.position.x);
   const off = Math.atan2(Math.sin(bearing - warden.heading), Math.cos(bearing - warden.heading));
   const most = radians(turnPerSecond) * STEP;
   warden.heading += Math.max(-most, Math.min(most, off));
 
-  const start = (kind: AttackKind, lead: number) => {
-    const landsAt = time + steps(lead);
+  const start = (kind: AttackKind, target: number, windUp: number) => {
+    const startsAt = time + steps(notice);
+    const landsAt = startsAt + steps(windUp + warning);
     const crowded = warden.attacks.some(
-      (other) =>
-        other.target === target &&
-        Math.abs(other.landsAt - landsAt) < steps(tuning.warden.spacing),
+      (other) => other.target === target && Math.abs(other.landsAt - landsAt) < steps(spacing),
     );
     if (crowded) return false;
-    warden.attacks.push({ kind, target, startsAt: time, landsAt });
+    warden.attacks.push({ id: warden.nextAttackId++, kind, target, startsAt, landsAt });
     return true;
   };
 
   warden.swipeCooldown = countDown(warden.swipeCooldown);
-  const canSwipe = swipeReaches(target) && Math.abs(off) <= radians(swipe.arc);
-  if (warden.swipeCooldown === 0 && canSwipe && start('swipe', warning)) {
+  const canSwipe = swipeReaches(watched.position) && Math.abs(off) <= radians(swipe.arc);
+  if (warden.swipeCooldown === 0 && canSwipe && start('swipe', watched.seat, 0)) {
     warden.swipeCooldown = steps(swipe.interval);
   }
 
   warden.rockCooldown = countDown(warden.rockCooldown);
-  if (warden.rockCooldown === 0 && start('rock', rock.windUp + warning)) {
-    warden.rockCooldown = steps(rock.interval);
+  if (warden.rockCooldown > 0) return;
+  const { seat } = targets[Math.floor(warden.random() * targets.length)]!;
+  if (start('rock', seat, rock.windUp)) warden.rockCooldown = steps(rock.interval);
+}
+
+/** It keeps its eyes on one player until it has swiped at them, or until they get out of reach. */
+function chooseWhomToWatch(warden: Warden, targets: Target[], time: number): Target | undefined {
+  const nearest = [...targets].sort(
+    (a, b) => distanceFromWarden(a.position) - distanceFromWarden(b.position),
+  )[0];
+
+  const swipe = warden.attacks.find(({ kind, landsAt }) => kind === 'swipe' && landsAt >= time);
+  if (swipe) {
+    warden.watching = undefined;
+    return targets.find(({ seat }) => seat === swipe.target) ?? nearest;
   }
+
+  const kept = targets.find(
+    ({ seat, position }) => seat === warden.watching && swipeReaches(position),
+  );
+  const watched = kept ?? nearest;
+  warden.watching = watched?.seat;
+  return watched;
 }

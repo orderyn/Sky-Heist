@@ -8,40 +8,52 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import type { Point } from '../sim/arena';
-import type { Fight, FightEvent } from '../sim/fight';
+import { mix, type Place } from '../math';
+import type { SessionEvent } from '../online/session';
+import type { Figure } from '../online/teammate';
+import { createArena } from '../sim/arena';
+import type { Attack } from '../sim/warden';
 import { tuning } from '../tuning';
 import { FollowCamera, type Look } from './camera';
 import { Chips, ParryBurst, Warnings } from './effects';
 import { Giant } from './giant';
-import { Hero } from './hero';
+import { Hero, SEAT_COLORS } from './hero';
 import { createIsland, createSky, HAZE } from './island';
-import { mix } from './shapes';
 
 const STONE = 0x8b857b;
 const SPARK = 0xffd23c;
-/** Moving farther than this in one step is a return to the island, so it is not smoothed. */
-const JUMP_CUT = 1;
 /** Sharper than this costs more than it shows on a laptop's own graphics. */
 const MOST_PIXELS = 1.5;
+/** Name tags float this high above a player's feet. */
+const TAG_HEIGHT = 2.35;
 
-/** Draws a fight through the eyes of its first player. It reads the game state and never changes it. */
+/** Everything there is to see at one moment. */
+export interface Picture {
+  /** The player whose eyes this is seen through. */
+  me: Figure;
+  team: Figure[];
+  /** The direction the Warden faces, as an angle in radians from +x toward +z. */
+  heading: number;
+  attacks: Attack[];
+  /** Whether the Warden is down for good. */
+  beaten: boolean;
+}
+
+/** Draws the island and everyone on it. */
 export class SceneView {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.1, 400);
   private readonly follow = new FollowCamera(this.camera);
   private readonly giant = new Giant();
-  private readonly hero = new Hero();
+  private readonly heroes = SEAT_COLORS.map((color) => new Hero(color));
   private readonly warnings = new Warnings();
-  private readonly burst = new ParryBurst();
+  /** One for each player, since all of them can parry at once. */
+  private readonly bursts = SEAT_COLORS.map(() => new ParryBurst());
   private readonly chips = new Chips();
-  private fight: Fight;
-  /** The state one step ago, for smooth motion between steps. */
-  private before: { x: number; y: number; z: number; heading: number };
   private madeRoom = 0;
 
-  constructor(canvas: HTMLCanvasElement, fight: Fight) {
+  constructor(canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
@@ -62,38 +74,34 @@ export class SceneView {
       sun,
       new HemisphereLight(0xe6f4ff, 0x8f7f6b, 1.55),
       createSky(),
-      createIsland(fight.arena.tiles),
+      createIsland(createArena().tiles),
       this.giant.group,
-      this.hero.group,
       this.warnings.group,
-      this.burst.band.mesh,
       this.chips.mesh,
+      ...this.heroes.map(({ group }) => group),
+      ...this.bursts.map(({ band }) => band.mesh),
     );
 
-    this.fight = fight;
-    this.before = this.now();
     addEventListener('resize', () => this.fitWindow());
     this.fitWindow();
   }
 
-  /** Draws another fight from now on. */
-  show(fight: Fight): void {
-    this.fight = fight;
-    this.before = this.now();
-    this.giant.reset();
-  }
+  /** Call for everything that happened, with the picture it happened in. */
+  react(event: SessionEvent, { me, team }: Picture): void {
+    const { giant, chips, follow } = this;
+    if (event.type === 'won') {
+      chips.burst(new Vector3(0, 4, 0), STONE, 60, new Vector3(0, 3, 0), 0.4);
+      follow.shake(0.5);
+    }
+    if (!('seat' in event)) return;
+    const figure = [me, ...team].find(({ seat }) => seat === event.seat);
+    if (!figure) return;
 
-  /** Call just before each simulation step. */
-  beforeStep(): void {
-    this.before = this.now();
-  }
-
-  /** Call for everything that happened in a simulation step. */
-  react(event: FightEvent): void {
-    const { giant, hero, chips, follow } = this;
-    const player = this.fight.players[0]!;
-    const { x, y, z } = player.position;
+    const hero = this.heroes[figure.seat]!;
+    const { x, y, z } = figure.at;
     const body = new Vector3(x, y + 1, z);
+    // What happens to the others shakes the view less.
+    const shake = (strength: number) => follow.shake(figure === me ? strength : strength / 4);
     switch (event.type) {
       case 'swing': {
         hero.swing();
@@ -105,61 +113,50 @@ export class SceneView {
         break;
       }
       case 'parried':
-        this.burst.start(player.position);
+        this.bursts[figure.seat]!.start(figure.at);
         chips.burst(body, SPARK, 16, new Vector3(0, 1.5, 0), 0.09);
-        follow.shake(0.14);
+        shake(0.14);
         break;
       case 'hurt':
         hero.showHurt();
-        follow.shake(0.32);
-        if (event.kind === 'rock') chips.burst(body, STONE, 14, new Vector3(0, 1, 0));
+        shake(0.32);
+        if (event.attack.kind === 'rock') chips.burst(body, STONE, 14, new Vector3(0, 1, 0));
         break;
       case 'rockReturned': {
         giant.showHurt();
-        const chest = giant.chest(player.position);
+        const chest = giant.chest(figure.at);
         chips.burst(chest, STONE, 18, new Vector3(chest.x, 1, chest.z), 0.2);
-        follow.shake(0.1);
+        shake(0.1);
         break;
       }
-      case 'won':
-        giant.collapse();
-        chips.burst(new Vector3(0, 4, 0), STONE, 60, new Vector3(0, 3, 0), 0.4);
-        follow.shake(0.5);
-        break;
     }
   }
 
-  /**
-   * Draws the moment `portion` of the way from the previous step to the current
-   * one. The picture moves over for a menu that covers `menuWidth` pixels on the left.
-   */
-  draw(portion: number, look: Look, menuWidth: number, elapsed: number): void {
-    const { fight, before, camera } = this;
-    const player = fight.players[0]!;
-    const { position } = player;
-    const moved = Math.hypot(position.x - before.x, position.y - before.y, position.z - before.z);
-    const along = moved > JUMP_CUT ? 1 : portion;
-    const at = {
-      x: mix(before.x, position.x, along),
-      y: mix(before.y, position.y, along),
-      z: mix(before.z, position.z, along),
-    };
-    const time = fight.time - 1 + portion;
-
-    this.follow.follow(at, look, elapsed);
+  /** Draws one frame. The picture moves over for a menu that covers `menuWidth` pixels on the left. */
+  draw(picture: Picture, look: Look, menuWidth: number, elapsed: number): void {
+    const { me, team, attacks } = picture;
+    const { sight } = this.follow;
+    this.follow.follow(me.at, look, elapsed);
     this.makeRoom(menuWidth, elapsed);
-    const hidden = wardenBlocks(camera.position, at);
-    this.giant.pose(fight.warden, mix(before.heading, fight.warden.heading, portion), time, hidden, elapsed);
-    this.hero.pose(player, at, portion, elapsed);
-    this.warnings.draw(fight.warden, at, time);
-    this.burst.update(elapsed);
+
+    this.giant.pose(picture, sight, elapsed);
+    for (const [seat, hero] of this.heroes.entries()) {
+      const figure = [me, ...team].find((one) => one.seat === seat);
+      hero.group.visible = figure !== undefined;
+      if (figure) hero.pose(figure, figure === me ? undefined : sight, elapsed);
+    }
+    const mine = me.health > 0 ? attacks.filter(({ target }) => target === me.seat) : [];
+    this.warnings.draw(mine, me.at, me.time);
+    for (const burst of this.bursts) burst.update(elapsed);
     this.chips.update(elapsed);
-    this.renderer.render(this.scene, camera);
+    this.renderer.render(this.scene, this.camera);
   }
 
-  private now() {
-    const { players, warden } = this.fight;
-    return { ...players[0]!.position, heading: warden.heading };
+  /** Where to write the name of someone who is at `at`, in pixels, or nothing if that is out of view. */
+  tagPlace({ x, y, z }: Place): { x: number; y: number } | undefined {
+    const place = new Vector3(x, y + TAG_HEIGHT, z).project(this.camera);
+    if (Math.abs(place.z) > 1) return undefined;
+    return { x: ((place.x + 1) / 2) * innerWidth, y: ((1 - place.y) / 2) * innerHeight };
   }
 
   private makeRoom(menuWidth: number, elapsed: number): void {
@@ -173,13 +170,4 @@ export class SceneView {
     this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight;
   }
-}
-
-/** Whether the Warden stands on the line between the camera and a player. */
-function wardenBlocks(camera: Point, player: Point): boolean {
-  const x = player.x - camera.x;
-  const z = player.z - camera.z;
-  const along = -(camera.x * x + camera.z * z) / (x * x + z * z);
-  const nearest = Math.max(0, Math.min(1, along));
-  return Math.hypot(camera.x + x * nearest, camera.z + z * nearest) < tuning.warden.radius - 0.1;
 }

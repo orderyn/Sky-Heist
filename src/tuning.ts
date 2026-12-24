@@ -61,6 +61,8 @@ export const tuning = {
     turnPerSecond: 120,
     /** The gold ring starts closing this long before a hit. */
     warning: 0.8,
+    /** It settles on an attack this long before the attack starts, so that lag takes nothing off the warning. */
+    notice: 0.15,
     /** Hits on one player are at least this far apart, so every one can be parried. */
     spacing: 0.6,
     swipe: {
@@ -82,12 +84,21 @@ export const tuning = {
     },
   },
 
-  /** Makes up for the missing teammates while one person plays alone. */
-  solo: {
-    /** The full fight has 50,000, for four players. */
+  /** Until the four roles are built, everyone has the DPS blade and nobody can heal. */
+  untilRoles: {
+    /** The Warden's health for each player in the fight. The full fight has 50,000. */
     wardenHealth: 5000,
-    /** Health a player gets back each second, in place of a healer. */
+    /** Health everyone gets back each second, in place of a healer. */
     healing: 4,
+  },
+
+  online: {
+    teamSize: 4,
+    updatesPerSecond: 20,
+    /** A player who has not been heard from for this long is cut off. */
+    cutOffAfter: 3,
+    /** One who stays cut off for this long loses their place in the team. */
+    goneAfter: 60,
   },
 
   camera: {

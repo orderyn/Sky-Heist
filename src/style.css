@@ -1,7 +1,25 @@
 :root {
   --panel: rgb(18 27 38 / 0.74);
   --gold: #ffd23c;
+  --quiet: #b9c6d2;
   color-scheme: dark;
+}
+
+/* The same colors as the figures, but light enough to read. */
+[data-seat='0'] {
+  --seat: #ffa24a;
+}
+
+[data-seat='1'] {
+  --seat: #7fb0ff;
+}
+
+[data-seat='2'] {
+  --seat: #c39bff;
+}
+
+[data-seat='3'] {
+  --seat: #4fd6bd;
 }
 
 * {
@@ -26,12 +44,23 @@ h1,
 h2,
 p,
 dl,
-dd {
+dd,
+ul {
   margin: 0;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
 }
 
 [hidden] {
   display: none !important;
+}
+
+dl:not(.with-lag) > .lag,
+dl:not(.with-warden) > .warden {
+  display: none;
 }
 
 .panel {
@@ -57,7 +86,7 @@ dd {
 
 /* While playing */
 
-#display {
+#hud {
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -84,9 +113,66 @@ dd {
   grid-template-columns: auto 1fr;
   gap: 14px;
   align-items: center;
-  /* Leaves room for the parry counter beside it. */
-  width: min(620px, 100vw - 430px);
+  /* Leaves room for the team and the parry counter beside it. */
+  width: min(560px, 100vw - 460px);
   translate: -50%;
+}
+
+#team {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  display: grid;
+  gap: 8px;
+  width: 190px;
+}
+
+#team li {
+  --fill: var(--seat);
+  padding: 7px 12px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+#team li.away {
+  opacity: 0.6;
+}
+
+#team p {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+
+#team .bar {
+  height: 8px;
+}
+
+#team .status {
+  font-weight: 400;
+}
+
+.status {
+  flex: none;
+}
+
+/* A long name gets shorter, so that the status beside it stays in view. */
+.name {
+  overflow: hidden;
+  color: var(--seat);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tags span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--seat);
+  font-size: 14px;
+  text-shadow: 0 0 3px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
+  white-space: nowrap;
 }
 
 #aim {
@@ -108,6 +194,7 @@ dd {
   font-size: 26px;
   font-weight: 700;
   text-align: center;
+  white-space: pre-line;
 }
 
 #note.good {
@@ -115,6 +202,7 @@ dd {
 }
 
 #note.steady {
+  font-size: 22px;
   opacity: 1 !important;
 }
 
@@ -185,6 +273,7 @@ dd {
     width: 92vw;
   }
 
+  #team,
   #tally {
     top: 48px;
   }
@@ -230,11 +319,85 @@ h2 {
   font-size: 18px;
 }
 
-/* In a low window this part scrolls, so the button below it stays in view. */
+/* In a low window this part scrolls, so the buttons below it stay in view. */
+#middle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px 36px;
+  align-items: start;
+  /* Leaves room for the outline of whatever has the focus. */
+  margin: -6px;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+#gathering {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+#members {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+#members:not(:has(li)) {
+  display: none;
+}
+
+#members li {
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  padding: 7px 12px;
+  border-left: 4px solid var(--seat);
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+#members .name {
+  font-weight: 600;
+}
+
+#members .status,
+#invite-link label {
+  color: var(--quiet);
+}
+
+#invite-link div {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+#invite-people {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+claude-share {
+  --claude-color: #2a2208;
+  --claude-background: var(--gold);
+  --claude-radius: 8px;
+}
+
+input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  border-radius: 6px;
+  background: rgb(8 14 20 / 0.6);
+  color: inherit;
+  font: inherit;
+}
+
 #help {
   display: grid;
   gap: 18px;
-  overflow-y: auto;
 }
 
 section p + p {
@@ -250,7 +413,7 @@ section p + p {
 
 #help dt,
 #results dt {
-  color: #b9c6d2;
+  color: var(--quiet);
 }
 
 #results dd {
@@ -267,16 +430,37 @@ kbd {
   text-align: center;
 }
 
-#speed {
+.field,
+#test {
   display: flex;
   gap: 18px;
   align-items: center;
-  color: #b9c6d2;
+  color: var(--quiet);
 }
 
-#speed input {
-  flex: 1;
+#test {
+  gap: 10px;
+}
+
+[type='range'],
+[type='checkbox'] {
   accent-color: var(--gold);
+}
+
+[type='range'] {
+  flex: 1;
+}
+
+[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+#actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 button {
@@ -290,6 +474,21 @@ button {
   cursor: pointer;
 }
 
+button.plain {
+  background: rgb(255 255 255 / 0.14);
+  color: #fff;
+}
+
+#copy {
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 16px;
+}
+
+#main-action {
+  flex: 1;
+}
+
 button:disabled {
   opacity: 0.6;
   cursor: default;
@@ -300,18 +499,29 @@ button:disabled {
   outline-offset: 3px;
 }
 
-/* A low window has no room for one long column, so the menu gets two. */
-@media (height < 720px) and (width >= 900px) {
-  #screen:has(#help:not([hidden])) {
+/* The team needs room beside the help. */
+@media (width >= 900px) {
+  #screen[data-name='team'] {
+    width: min(800px, 72vw);
+  }
+
+  [data-name='team'] #middle {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A low window has no room for one long column, so the help gets two. */
+@media (height < 760px) and (width >= 900px) {
+  #screen:is([data-name='start'], [data-name='paused']) {
     width: min(660px, 64vw);
   }
 
-  #help {
+  :is([data-name='start'], [data-name='paused']) #help {
     grid-template-columns: 1fr auto;
     column-gap: 32px;
   }
 
-  #speed {
+  #help > label {
     grid-column: 1 / -1;
   }
 }

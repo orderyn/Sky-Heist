@@ -10,12 +10,23 @@
   <body>
     <canvas id="game"></canvas>
 
-    <div id="display">
+    <div id="hud" hidden>
       <div id="hurt"></div>
+      <div id="tags">
+        <template><span></span></template>
+      </div>
       <div id="warden">
         <span id="warden-name">The Warden</span>
         <div id="warden-health" class="bar" role="meter" aria-labelledby="warden-name"></div>
       </div>
+      <ul id="team">
+        <template>
+          <li>
+            <p><span class="name"></span> <span class="status"></span></p>
+            <div class="bar" role="meter" aria-label="Health"></div>
+          </li>
+        </template>
+      </ul>
       <div id="aim"></div>
       <p id="note"></p>
       <dl id="tally" class="panel">
@@ -23,6 +34,8 @@
         <dd id="swipes-parried"></dd>
         <dt>Rocks parried</dt>
         <dd id="rocks-parried"></dd>
+        <dt class="lag">Lag</dt>
+        <dd class="lag"></dd>
       </dl>
       <div id="player" class="panel">
         <div>
@@ -45,52 +58,90 @@
       <p id="summary"></p>
       <p id="needs-mouse">This game needs a mouse and keyboard, so open it on a computer.</p>
 
-      <div id="help">
-        <section>
-          <h2>Gold ring means parry</h2>
-          <p>
-            A gold ring closes on you before every hit. Press the
-            <strong>right mouse button</strong> when it meets the small ring at your feet.
-          </p>
-          <p>
-            Do it right and you take no damage, and rocks fly back at the Warden. Miss, and you are
-            stuck for half a second.
-          </p>
+      <div id="middle">
+        <section id="gathering" hidden>
+          <label class="field">
+            Your name
+            <input id="name" type="text" maxlength="16" autocomplete="nickname" spellcheck="false" />
+          </label>
+          <ul id="members">
+            <template>
+              <li><span class="name"></span> <span class="status"></span></li>
+            </template>
+          </ul>
+          <div id="invite-link">
+            <label for="link">Send this link to your friends</label>
+            <div>
+              <input id="link" type="text" readonly />
+              <button id="copy" type="button" class="plain">Copy</button>
+            </div>
+          </div>
+          <div id="invite-people">
+            <p>
+              Share this page with each friend by email. They need a Claude account, and a public
+              link is not enough. Once they have opened it, they choose
+              <strong>Play with friends</strong>.
+            </p>
+            <claude-share></claude-share>
+          </div>
         </section>
-        <dl>
-          <dt>Look and aim</dt>
-          <dd>Mouse</dd>
-          <dt>Attack</dt>
-          <dd>Hold the left button</dd>
-          <dt>Parry</dt>
-          <dd>Right button</dd>
-          <dt>Move</dt>
-          <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
-          <dt>Dash</dt>
-          <dd><kbd>Shift</kbd></dd>
-          <dt>Jump</dt>
-          <dd><kbd>Space</kbd></dd>
-          <dt>Pause</dt>
-          <dd><kbd>Esc</kbd></dd>
+
+        <div id="help">
+          <section>
+            <h2>Gold ring means parry</h2>
+            <p>
+              A gold ring closes on you before every hit. Press the
+              <strong>right mouse button</strong> when it meets the small ring at your feet.
+            </p>
+            <p>
+              Do it right and you take no damage, and rocks fly back at the Warden. Miss, and you are
+              stuck for half a second.
+            </p>
+          </section>
+          <dl>
+            <dt>Look and aim</dt>
+            <dd>Mouse</dd>
+            <dt>Attack</dt>
+            <dd>Hold the left button</dd>
+            <dt>Parry</dt>
+            <dd>Right button</dd>
+            <dt>Move</dt>
+            <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
+            <dt>Dash</dt>
+            <dd><kbd>Shift</kbd></dd>
+            <dt>Jump</dt>
+            <dd><kbd>Space</kbd></dd>
+            <dt>Menu</dt>
+            <dd><kbd>Esc</kbd></dd>
+          </dl>
+          <label class="field">
+            Mouse speed
+            <input id="mouse-speed" type="range" min="-2" max="2" step="0.1" value="0" />
+          </label>
+          <label id="test">
+            <input id="lag" type="checkbox" />
+            Add 150 ms of lag, to try parrying on a slow connection
+          </label>
+        </div>
+
+        <dl id="results" hidden>
+          <dt>Time</dt>
+          <dd id="result-time"></dd>
+          <dt>Swipes parried</dt>
+          <dd id="result-swipes"></dd>
+          <dt>Rocks parried</dt>
+          <dd id="result-rocks"></dd>
+          <dt class="warden">Health the Warden had left</dt>
+          <dd class="warden" id="result-warden"></dd>
+          <dt class="lag">Lag</dt>
+          <dd class="lag"></dd>
         </dl>
-        <label id="speed">
-          Mouse speed
-          <input id="mouse-speed" type="range" min="-2" max="2" step="0.1" value="0" />
-        </label>
       </div>
 
-      <dl id="results" hidden>
-        <dt>Time</dt>
-        <dd id="result-time"></dd>
-        <dt>Swipes parried</dt>
-        <dd id="result-swipes"></dd>
-        <dt>Rocks parried</dt>
-        <dd id="result-rocks"></dd>
-        <dt>Health the Warden had left</dt>
-        <dd id="result-warden"></dd>
-      </dl>
-
-      <button id="play" type="button"></button>
+      <div id="actions">
+        <button id="main-action" type="button"></button>
+        <button id="other-action" type="button" class="plain"></button>
+      </div>
     </main>
 
     <script type="module" src="/src/main.ts"></script>

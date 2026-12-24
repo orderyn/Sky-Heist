@@ -1,0 +1,222 @@
+import type { MemberUpdate } from '../online/messages';
+import { isInvited, onClaude } from '../online/route';
+import type { Session } from '../online/session';
+import { fillList, find, part, remember, setText } from './dom';
+import { drawResults } from './results';
+import { namesOf } from './words';
+
+export type ScreenName = 'start' | 'team' | 'paused' | 'won' | 'lost';
+
+/** What the screens show. */
+export interface Situation {
+  session: Session;
+  withFriends: boolean;
+  /** How far the page got in finding the way to the others. */
+  route: 'looking' | 'found' | 'none';
+}
+
+interface Words {
+  title: string;
+  summary: string;
+  main: string;
+  other: string;
+  /** Nothing can be started from here for now. */
+  blocked?: boolean;
+}
+
+/** The end of a fight ignores clicks for this long, so that a player who is still attacking does not skip it. */
+const SETTLE_TIME = 600;
+
+/** The menus before, between and after fights. */
+export class Screens {
+  current: ScreenName | undefined;
+  private readonly screen = find('screen');
+  private readonly main = find<HTMLButtonElement>('main-action');
+  private readonly other = find<HTMLButtonElement>('other-action');
+  private shownAt = 0;
+  /** Set while the game is on its way to what the player chose. */
+  private busy = false;
+
+  /** Calls back when the player presses the big button on a screen, or the one beside it. */
+  constructor(onMain: () => void, onOther: () => void) {
+    this.main.addEventListener('click', () => {
+      // Capturing the mouse can take a second, and must not start twice.
+      this.busy = true;
+      onMain();
+    });
+    this.other.addEventListener('click', onOther);
+    remember(this.nameField);
+    this.nameField.addEventListener('keydown', ({ key }) => {
+      if (key === 'Enter') this.nameField.blur();
+    });
+    find('invite-link').hidden = onClaude;
+    const link = find<HTMLInputElement>('link');
+    link.addEventListener('focus', () => link.select());
+    find('copy').addEventListener('click', () => void copy(link));
+  }
+
+  /** The name the player has typed in. */
+  get name(): string {
+    return this.nameField.value;
+  }
+
+  /** Width in pixels that a menu covers on the left of the window, or 0 without one. */
+  get width(): number {
+    return this.screen.offsetWidth;
+  }
+
+  show(name: ScreenName | undefined): void {
+    this.current = name;
+    this.busy = false;
+    this.shownAt = performance.now();
+    this.screen.hidden = !name;
+    if (!name) return;
+    this.screen.dataset.name = name;
+    const over = name === 'won' || name === 'lost';
+    find('gathering').hidden = name !== 'team';
+    find('results').hidden = !over;
+    find('help').hidden = over;
+    find('test').hidden = name !== 'start';
+  }
+
+  draw(situation: Situation): void {
+    const { current } = this;
+    if (!current) return;
+    const { title, summary, main, other, blocked } = describe(current, situation);
+    setText(find('title'), title);
+    setText(find('summary'), summary);
+    setText(this.main, main);
+    setText(this.other, other);
+
+    const over = current === 'won' || current === 'lost';
+    const settling = over && performance.now() - this.shownAt < SETTLE_TIME;
+    const wasDisabled = this.main.disabled;
+    this.main.disabled = this.busy || settling || Boolean(blocked);
+    // A page inside another one may not take the focus before the first click.
+    const free = current !== 'start' && document.activeElement === document.body;
+    if (wasDisabled && !this.main.disabled && free) this.main.focus();
+
+    if (over) drawResults(situation.session);
+    if (current === 'team') this.drawTeam(situation);
+  }
+
+  private get nameField(): HTMLInputElement {
+    return find('name');
+  }
+
+  private drawTeam({ session, route }: Situation): void {
+    find('invite-people').hidden = !onClaude || route === 'none';
+    const link = find<HTMLInputElement>('link');
+    if (isInvited() && link.value !== location.href) link.value = location.href;
+    const { room } = session;
+    const members = route === 'found' && room ? room.members : [];
+    fillList(find('members'), members, (row, member) => {
+      row.dataset.seat = String(member.seat);
+      const { name } = member;
+      setText(part(row, 'name'), member.id === session.id ? `${name} (you)` : name);
+      setText(part(row, 'status'), statusOf(member, session));
+    });
+  }
+}
+
+function describe(screen: ScreenName, situation: Situation): Words {
+  const { withFriends } = situation;
+  const other = withFriends ? 'Leave the team' : 'Main menu';
+  switch (screen) {
+    case 'start':
+      return {
+        title: 'Sky Warden',
+        summary: 'Bring the stone giant down before it does the same to you.',
+        main: 'Play with friends',
+        other: 'Play alone',
+      };
+    case 'paused':
+      return { title: 'Paused', summary: 'The Warden is waiting.', main: 'Continue', other };
+    case 'won':
+      return {
+        title: 'You beat the Warden',
+        summary: whoIsReady(situation) || 'The giant is back to rubble.',
+        main: 'Fight again',
+        other,
+      };
+    case 'lost':
+      return {
+        title: withFriends ? 'Your team went down' : 'You went down',
+        summary: whoIsReady(situation) || 'The Warden is still standing.',
+        main: 'Try again',
+        other,
+      };
+    case 'team':
+      return { title: 'Your team', other, ...describeTeam(situation) };
+  }
+}
+
+function describeTeam({ session, route }: Situation): Omit<Words, 'title' | 'other'> {
+  const start = 'Start the fight';
+  if (route === 'none') {
+    return {
+      summary: 'This page cannot reach other players. Sign in to Claude, or ask to be invited by email.',
+      main: start,
+      blocked: true,
+    };
+  }
+  const { standing, room, wants, id } = session;
+  if (route === 'looking' || standing === 'connecting' || !room) {
+    return { summary: 'Connecting…', main: start, blocked: true };
+  }
+  if (standing === 'lost') {
+    return { summary: 'Connection lost. Trying again…', main: start, blocked: true };
+  }
+  if (standing === 'full') {
+    return {
+      summary: 'This team is full. You can join as soon as someone leaves.',
+      main: start,
+      blocked: true,
+    };
+  }
+
+  if (room.outcome === 'fighting') {
+    return wants === room.round
+      ? {
+          summary: 'Your team fights on. The Warden leaves you alone while this menu is open.',
+          main: 'Back to the fight',
+        }
+      : { summary: 'Your team is fighting right now.', main: 'Join the fight' };
+  }
+  if (wants > room.round) {
+    return { summary: 'The fight starts when everyone is ready.', main: 'Back to the island' };
+  }
+  const others = room.members.filter((member) => member.id !== id && !member.cutOff);
+  if (others.length === 0) {
+    return { summary: 'Invite up to three friends. They can also join later.', main: start };
+  }
+  const ready = others.every((member) => member.wants > room.round);
+  return { summary: 'The fight starts when everyone is ready.', main: ready ? start : 'Ready' };
+}
+
+/** Names the others who are waiting for the player to go again. */
+function whoIsReady({ session: { room, id } }: Situation): string {
+  const ready = room?.members.filter((one) => one.id !== id && !one.cutOff && one.wants > room.round);
+  if (!ready?.length) return '';
+  return `${namesOf(ready)} ${ready.length === 1 ? 'is' : 'are'} ready to go again.`;
+}
+
+function statusOf({ cutOff, wants, health, away }: MemberUpdate, { room }: Session): string {
+  if (cutOff || !room) return 'Away';
+  if (wants > room.round) return 'Ready';
+  if (room.outcome !== 'fighting' || wants < room.round) return 'Not ready';
+  return health === 0 ? 'Down' : away ? 'In the menu' : 'Fighting';
+}
+
+async function copy(field: HTMLInputElement): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(field.value);
+  } catch {
+    // Without https, browsers only offer the old way.
+    field.select();
+    document.execCommand('copy');
+  }
+  const button = find('copy');
+  button.textContent = 'Copied';
+  setTimeout(() => (button.textContent = 'Copy'), 2000);
+}

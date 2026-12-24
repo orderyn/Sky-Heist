@@ -13,9 +13,9 @@ import {
   TetrahedronGeometry,
   Vector3,
 } from 'three';
-import { swipeReaches, type Warden } from '../sim/warden';
+import { clamp01, mix, type Place } from '../math';
+import { type Attack, swipeReaches } from '../sim/warden';
 import { steps, tuning } from '../tuning';
-import { clamp01, mix } from './shapes';
 
 const GOLD = 0xffd23c;
 const SEGMENTS = 64;
@@ -72,12 +72,12 @@ export class Warnings {
     for (const { line, edge } of this.closing) this.group.add(edge.mesh, line.mesh);
   }
 
-  draw(warden: Warden, at: { x: number; y: number; z: number }, time: number): void {
+  /** `attacks` are the ones on the player, who is at `at` at this `time`. */
+  draw(attacks: Attack[], at: Place, time: number): void {
     const { warning } = tuning.warden;
     const { cue, window } = tuning.parry;
-    const coming = warden.attacks
+    const coming = attacks
       .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
-      .filter(({ target }) => target.health > 0)
       .sort((a, b) => a.landsAt - b.landsAt);
 
     this.group.position.set(at.x, Math.max(0, at.y) + 0.05, at.z);
@@ -89,7 +89,7 @@ export class Warnings {
       const left = attack.landsAt - time;
       const portion = clamp01((left - steps(cue)) / steps(warning - cue));
       // A swipe that can no longer reach the player leaves only a faint ring.
-      const opacity = attack.kind === 'swipe' && !swipeReaches(attack.target) ? 0.2 : 1;
+      const opacity = attack.kind === 'swipe' && !swipeReaches(at) ? 0.2 : 1;
       strongest = Math.max(strongest, opacity);
       const radius = mix(FEET, FAR, portion);
       line.draw(radius, 0.2, opacity);
@@ -106,7 +106,7 @@ export class ParryBurst {
   readonly band = new Band(GOLD, 5);
   private age = Infinity;
 
-  start(at: { x: number; y: number; z: number }): void {
+  start(at: Place): void {
     this.age = 0;
     this.band.mesh.position.set(at.x, at.y + 0.9, at.z);
   }

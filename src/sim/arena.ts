@@ -58,6 +58,14 @@ export function worldToGrid(x: number, z: number): { q: number; r: number } {
   return { q: roundQ, r: roundR };
 }
 
+/** Where the player in each seat starts: near the edge, side by side and two tiles apart. */
+export function startingPlace(seat: number): Point {
+  const ring = tuning.island.lastRing - 1;
+  const places = [[ring, 0], [ring - 2, 2], [ring, -2], [ring - 4, 4]] as const;
+  const [q, r] = places[seat % places.length]!;
+  return gridToWorld(q, r);
+}
+
 const key = (q: number, r: number) => `${q},${r}`;
 
 /** The floating island. All tiles are at height 0. */
@@ -127,6 +135,9 @@ export class Arena {
     }
   }
 }
+
+/** The island in the design doc, with the Warden in the middle. */
+export const createArena = () => new Arena({ ...tuning.island, core: tuning.warden.radius });
 
 /** Removes the part of `velocity` that heads into a surface facing `out`. */
 function stopAgainst(out: Point, velocity: Point): void {

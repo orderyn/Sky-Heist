@@ -1,6 +1,6 @@
-import type { PerspectiveCamera } from 'three';
+import { Line3, type PerspectiveCamera, Vector3 } from 'three';
+import { mix, type Place } from '../math';
 import { radians, tuning } from '../tuning';
-import { mix } from './shapes';
 
 /** Where the mouse points the camera, in radians. */
 export interface Look {
@@ -20,8 +20,14 @@ const RISE_RATE = 9;
 const SHAKE_FADE = 7;
 const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+/** How far a point is from the nearest place on a line. */
+export const gapTo = (line: Line3, point: Vector3) =>
+  line.closestPointToPoint(point, true, new Vector3()).distanceTo(point);
+
 /** Follows one player from behind. */
 export class FollowCamera {
+  /** Runs from the camera to the player. Whatever stands in it hides them. */
+  readonly sight = new Line3();
   private height = 0;
   private shaking = 0;
 
@@ -32,7 +38,7 @@ export class FollowCamera {
     if (!lessMotion.matches) this.shaking = Math.max(this.shaking, strength);
   }
 
-  follow(player: { x: number; y: number; z: number }, look: Look, elapsed: number): void {
+  follow(player: Place, look: Look, elapsed: number): void {
     // Jumps move the view less than the player, and it never drops far below the island.
     this.height = mix(this.height, Math.max(player.y, -1.5), 1 - Math.exp(-RISE_RATE * elapsed));
     this.shaking *= Math.exp(-SHAKE_FADE * elapsed);
@@ -48,5 +54,11 @@ export class FollowCamera {
       player.z - z * flat * DISTANCE + jolt(),
     );
     this.camera.lookAt(player.x, pivotY, player.z);
+
+    const { start, end } = this.sight;
+    start.copy(this.camera.position);
+    // It stops just short of the player, because what touches them is not in the way.
+    end.set(player.x, player.y + 1, player.z);
+    end.sub(start).setLength(Math.max(0, end.length() - 0.7)).add(start);
   }
 }

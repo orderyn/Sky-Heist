@@ -2,7 +2,7 @@
 
 A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
 
-This is step 1 of the build: one player with the DPS blade against a Warden that only swipes and throws rocks. The other roles, online play and the breaking ground come in later steps.
+This is step 2 of the build: up to four players online, all with the DPS blade, against a Warden that only swipes and throws rocks. The four roles and the breaking ground come in later steps.
 
 The repository is named after an earlier idea for the game.
 
@@ -16,7 +16,25 @@ npm install
 npm run dev
 ```
 
-Then open the address it prints. `npm test` checks the rules of the fight, and `npm run build` makes a production build that works from any folder on a website.
+Then open the address it prints. `npm test` checks the rules of the fight, the online play and the server.
+
+## Play with friends
+
+Choose **Play with friends** and send the link it shows to up to three others. The link leads to your copy of the game, so they have to be able to reach it. To let people on your own network in, start it with `npm run dev -- --host` and open the network address it prints.
+
+For everyone else, the game needs a server that stays on:
+
+```bash
+npm run build
+```
+
+```bash
+npm start
+```
+
+This serves the game and its rooms on port 8080, or on the one in `PORT`. Put it behind HTTPS like any website, and let WebSocket connections through. A room lasts for as long as somebody is in it, and nothing is stored.
+
+The files in `dist` also work as a Claude artifact that declares the `room` capability. Everyone who has the page open can then play together without a server, because one player's computer runs the fight for the others. When that player leaves, the next one takes over.
 
 ## Controls
 
@@ -28,17 +46,25 @@ Then open the address it prints. `npm test` checks the rules of the fight, and `
 | Move | W A S D |
 | Dash | Shift |
 | Jump | Space |
-| Pause | Esc |
+| Menu | Esc |
 
 A gold ring closes on you before every hit. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
 
-## Playing alone
+## Until the roles are built
 
-The full fight is meant for four. Until the others can join, the Warden has a tenth of its health and yours slowly comes back. Both numbers are under `solo` in `src/tuning.ts`.
+The full fight is meant for a tank, a healer and two damage dealers. For now the Warden has a tenth of its full health for each player, and everyone's health slowly comes back. Both numbers are under `untilRoles` in `src/tuning.ts`.
+
+## How it stays fair with lag
+
+Each player's own computer decides where that player is and whether they parried, dodged or hit, so lag cannot turn a well-timed parry into a hit. The room decides what the Warden does, how much health everyone has and how the fight ends. It settles every attack a moment before the attack starts, so the full warning still shows when messages are slow.
+
+The start menu has a switch that adds 150 ms of lag, to try this out alone.
 
 ## Where things are
 
 - `src/tuning.ts` holds every speed, timer, distance and damage number. Change the feel of the game here.
-- `src/sim` holds the rules. It runs at 60 steps a second and uses neither Three.js nor the browser, so a server can run the same code.
+- `src/sim` holds the rules. It runs at 60 steps a second and uses neither Three.js nor the browser, so the server runs the same code.
+- `src/online` holds the room that a team shares, and each player's side of it. `line.ts`, `socket-line.ts` and `page-line.ts` are the ways to reach a room: in the same page, on a server, or on a Claude page.
+- `server` serves the game and runs the rooms.
 - `src/input` turns the mouse and keyboard into actions.
-- `src/view` draws the game. It reads the game state and never changes it.
+- `src/view` draws the game and its menus. It reads the game state and never changes it.

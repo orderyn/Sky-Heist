@@ -4,13 +4,20 @@ import {
   DodecahedronGeometry,
   Group,
   IcosahedronGeometry,
+  type Line3,
   type Mesh,
   MeshBasicMaterial,
+  type MeshLambertMaterial,
   Vector3,
 } from 'three';
-import type { Attack, AttackKind, Warden } from '../sim/warden';
+import { clamp01, mix, smooth } from '../math';
+import type { Figure } from '../online/teammate';
+import { scatter } from '../random';
+import type { Attack, AttackKind } from '../sim/warden';
 import { radians, STEP, steps, tuning } from '../tuning';
-import { add, clamp01, flat, mix, scatter, smooth, stretchBetween } from './shapes';
+import { gapTo } from './camera';
+import type { Picture } from './scene';
+import { add, flat, stretchBetween } from './shapes';
 
 /**
  * How one arm and the upper body are held. The fist is placed by degrees out
@@ -48,6 +55,36 @@ const BONE = 2.3;
 const FIST_TO_PLAYER = 1.2;
 const COLLAPSE_TIME = 2.6;
 const EYES = 0xffd23c;
+/** How solid a part is that hides the player. */
+const IN_THE_WAY = 0.16;
+/** Half the width of an arm in the picture. */
+const ARM_ROOM = 1.15;
+
+/** What a part of the Warden is made of. Each part fades by itself when it is in the way. */
+class Stone {
+  readonly light = flat(0x8b857b);
+  readonly medium = flat(0x79736a);
+  readonly dark = flat(0x5e594f);
+  readonly moss = flat(0x6f9a55);
+  opacity = 1;
+
+  constructor() {
+    // Switching this on later would rebuild the shaders in the middle of a fight.
+    for (const material of this.all) material.transparent = true;
+  }
+
+  color(inTheWay: boolean, flash: number, elapsed: number): void {
+    this.opacity = mix(this.opacity, inTheWay ? IN_THE_WAY : 1, 1 - Math.exp(-12 * elapsed));
+    for (const material of this.all) {
+      material.opacity = this.opacity;
+      material.emissive.setScalar(flash * 0.22);
+    }
+  }
+
+  private get all(): MeshLambertMaterial[] {
+    return [this.light, this.medium, this.dark, this.moss];
+  }
+}
 
 interface Arm {
   kind: AttackKind;
@@ -59,6 +96,15 @@ interface Arm {
   fist: Group;
   /** Where the current swipe is headed. It stays put once the swipe has landed. */
   strike: { angle: number; out: number };
+  stone: Stone;
+  /** Points along the arm, for telling whether it hides the player. */
+  points: Vector3[];
+}
+
+/** An attack and the player it is aimed at, who may be drawn a little in the past. */
+interface Aimed {
+  attack: Attack;
+  figure: Figure;
 }
 
 /** The Warden's figure and the rock it throws. */
@@ -71,25 +117,19 @@ export class Giant {
   private readonly head = new Group();
   private readonly arms: Arm[];
   private readonly rock: Mesh;
-  /** Where the flying rock was let go, and where it was parried. */
-  private rockFrom: Vector3 | undefined;
-  private rockParriedAt: Vector3 | undefined;
+  /** Which throw the rock belongs to, where it was let go, and where it was parried. */
+  private thrown: { attack?: Attack; from?: Vector3; parriedAt?: Vector3 } = {};
 
-  private readonly light = flat(0x8b857b);
-  private readonly medium = flat(0x79736a);
-  private readonly dark = flat(0x5e594f);
-  private readonly moss = flat(0x6f9a55);
-  private readonly stones = [this.light, this.medium, this.dark, this.moss];
-  private readonly eyes = new MeshBasicMaterial({ color: EYES });
-  private opacity = 1;
+  private readonly stone = new Stone();
+  private readonly eyes = new MeshBasicMaterial({ color: EYES, transparent: true });
   private flash = 0;
-  private collapsing: number | undefined;
+  /** Seconds since it was beaten. */
+  private beatenFor = 0;
 
   constructor() {
     const random = scatter(5);
-    const { group, figure, torso, head, light, medium, dark, moss } = this;
-    // Switching this on later would rebuild the shaders in the middle of a fight.
-    for (const material of [...this.stones, this.eyes]) material.transparent = true;
+    const { group, figure, torso, head } = this;
+    const { light, medium, dark, moss } = this.stone;
     group.add(figure);
     figure.add(torso);
     torso.position.y = WAIST;
@@ -139,18 +179,21 @@ export class Giant {
     this.arms = ([-1, 1] as const).map((side): Arm => {
       boulder(torso, 1.15, [0.2, 5.45 - WAIST, 2.45 * side], light, [1, 0.95, 1.05]);
       boulder(torso, 0.75, [0.1, 6.2 - WAIST, 2.35 * side], moss, [1.3, 0.42, 1.3]);
+      const stone = new Stone();
       const fist = new Group();
       figure.add(fist);
-      boulder(fist, 1.05, [0, 0, 0], medium, [1, 0.95, 1.05]);
-      for (const x of [-0.5, 0.15, 0.7]) boulder(fist, 0.42, [x, 0.62, 0.35], dark);
+      boulder(fist, 1.05, [0, 0, 0], stone.medium, [1, 0.95, 1.05]);
+      for (const x of [-0.5, 0.15, 0.7]) boulder(fist, 0.42, [x, 0.62, 0.35], stone.dark);
       return {
         kind: side === -1 ? 'swipe' : 'rock',
         side,
         shoulder: new Vector3(0.3, 5.4 - WAIST, 2.75 * side),
-        upper: add(figure, new CylinderGeometry(0.62, 0.74, 1, 7), medium),
-        lower: add(figure, new CylinderGeometry(0.8, 0.62, 1, 7), light),
+        upper: add(figure, new CylinderGeometry(0.62, 0.74, 1, 7), stone.medium),
+        lower: add(figure, new CylinderGeometry(0.8, 0.62, 1, 7), stone.light),
         fist,
         strike: { angle: 0, out: 4 },
+        stone,
+        points: [],
       };
     });
 
@@ -162,16 +205,6 @@ export class Giant {
     this.flash = 1;
   }
 
-  collapse(): void {
-    this.collapsing = 0;
-  }
-
-  /** Stands it up again for a new fight. */
-  reset(): void {
-    this.collapsing = undefined;
-    this.eyes.color.set(EYES);
-  }
-
   /** A point on its chest, on the side that faces `toward`. */
   chest(toward: { x: number; z: number }): Vector3 {
     const distance = Math.hypot(toward.x, toward.z) || 1;
@@ -179,45 +212,47 @@ export class Giant {
   }
 
   /**
-   * Poses the Warden for one moment on the fight's clock. `hidden` fades it,
-   * for when it stands between the camera and the player.
+   * Poses the Warden. Each attack is shown at the moment at which its target is
+   * drawn, so that a hit and a parry always meet. Whatever stands in `sight`,
+   * the line from the camera to the player, fades.
    */
-  pose(warden: Warden, heading: number, time: number, hidden: boolean, elapsed: number): void {
+  pose({ attacks, me, team, heading, beaten }: Picture, sight: Line3, elapsed: number): void {
     const { figure, torso } = this;
     figure.rotation.y = -heading;
-    const breath = Math.sin(time * STEP * 1.6);
+    const breath = Math.sin(me.time * STEP * 1.6);
 
+    const aimed = attacks.flatMap((attack): Aimed[] => {
+      const target = [me, ...team].find(({ seat }) => seat === attack.target);
+      return target && target.time >= attack.startsAt ? [{ attack, figure: target }] : [];
+    });
     const held = this.arms.map((arm) => {
-      const attack = warden.attacks.find(({ kind }) => kind === arm.kind);
-      return { arm, attack, pose: attack ? this.attackPose(arm, attack, heading, time) : REST };
+      const latest = aimed.filter(({ attack }) => attack.kind === arm.kind).at(-1);
+      return { arm, latest, pose: latest ? this.attackPose(arm, latest, heading) : REST };
     });
     const bend = (part: 'twist' | 'lean') =>
       radians(held.reduce((sum, { arm, pose }) => {
         return sum + pose[part] * (part === 'twist' ? arm.side : 1);
       }, 0));
 
-    let sunk = 0;
-    if (this.collapsing !== undefined) {
-      this.collapsing += elapsed;
-      sunk = speedUp(clamp01(this.collapsing / COLLAPSE_TIME));
-      this.eyes.color.set(0x3a352c);
-    }
-    figure.position.set(sunk > 0 && sunk < 1 ? Math.sin(time * 1.9) * 0.08 : 0, -9.5 * sunk, 0);
+    this.beatenFor = beaten ? this.beatenFor + elapsed : 0;
+    const sunk = speedUp(clamp01(this.beatenFor / COLLAPSE_TIME));
+    this.eyes.color.set(beaten ? 0x3a352c : EYES);
+    figure.position.set(sunk > 0 && sunk < 1 ? Math.sin(me.time * 1.9) * 0.08 : 0, -9.5 * sunk, 0);
     torso.rotation.set(0, bend('twist'), -bend('lean') - sunk * 0.9);
     torso.position.y = WAIST + breath * 0.04;
     this.head.rotation.y = -torso.rotation.y * 0.8;
     torso.updateMatrix();
     figure.updateMatrix();
 
-    for (const { arm, attack, pose } of held) {
+    for (const { arm, latest, pose } of held) {
       const fist = this.placeArm(arm, pose, breath * 0.06);
-      if (arm.kind === 'rock') this.placeRock(attack, fist, time);
+      if (arm.kind === 'rock') this.placeRock(latest, fist);
     }
-    this.colorStones(hidden, elapsed);
+    this.color(sight, elapsed);
   }
 
-  private attackPose(arm: Arm, attack: Attack, heading: number, time: number): Pose {
-    const at = (time - attack.landsAt) * STEP;
+  private attackPose(arm: Arm, { attack, figure }: Aimed, heading: number): Pose {
+    const at = (figure.time - attack.landsAt) * STEP;
     if (attack.kind === 'rock') {
       const release = -tuning.warden.warning;
       return sample(at, [
@@ -229,8 +264,8 @@ export class Giant {
       ]);
     }
 
-    if (attack.result === undefined) {
-      const { x, z } = attack.target.position;
+    if (at < 0) {
+      const { x, z } = figure.at;
       const furthest = tuning.warden.radius + tuning.warden.swipe.reach;
       const out = Math.min(Math.hypot(x, z), furthest);
       const bearing = Math.atan2(z, x) - heading;
@@ -281,43 +316,56 @@ export class Giant {
     stretchBetween(arm.lower, elbow, fist);
     arm.fist.position.copy(fist);
     arm.fist.quaternion.copy(arm.lower.quaternion);
-    return fist.applyMatrix4(this.figure.matrix);
+    fist.applyMatrix4(this.figure.matrix);
+    elbow.applyMatrix4(this.figure.matrix);
+    arm.points = [elbow, elbow.clone().lerp(fist, 0.5), fist];
+    return fist;
   }
 
-  private placeRock(attack: Attack | undefined, hand: Vector3, time: number): void {
+  private placeRock(aimed: Aimed | undefined, hand: Vector3): void {
     const { rock } = this;
     rock.visible = false;
-    if (!attack) {
-      this.rockFrom = this.rockParriedAt = undefined;
-      return;
-    }
+    if (!aimed) return;
+    const { attack, figure } = aimed;
+    const { time } = figure;
+    if (this.thrown.attack !== attack) this.thrown = { attack };
+    const { thrown } = this;
 
     const release = attack.landsAt - steps(tuning.warden.warning);
-    const { x, y, z } = attack.target.position;
+    const { x, y, z } = figure.at;
     const target = new Vector3(x, y + 1, z);
-    if (time < release) {
-      rock.visible = !attack.result;
-      rock.position.copy(hand).y += 0.9;
-    } else if (!attack.result) {
-      this.rockFrom ??= rock.position.clone();
-      const portion = clamp01((time - release) / (attack.landsAt - release));
-      rock.visible = true;
-      rock.position.lerpVectors(this.rockFrom, target, portion);
-      rock.position.y += 6 * portion * (1 - portion);
+    if (time < attack.landsAt) {
+      // It is called off when the fight ends first.
+      rock.visible = attack.result !== 'avoided';
+      if (time < release) {
+        rock.position.copy(hand).y += 0.9;
+      } else {
+        thrown.from ??= rock.position.clone();
+        const portion = (time - release) / (attack.landsAt - release);
+        rock.position.lerpVectors(thrown.from, target, portion);
+        rock.position.y += 6 * portion * (1 - portion);
+      }
     } else if (attack.result === 'parried') {
-      this.rockParriedAt ??= target.clone();
+      thrown.parriedAt ??= target.clone();
       const portion = (time - attack.landsAt) / steps(tuning.warden.rock.returnTime);
       rock.visible = portion < 1;
-      rock.position.lerpVectors(this.rockParriedAt, this.chest(this.rockParriedAt), portion);
+      rock.position.lerpVectors(thrown.parriedAt, this.chest(thrown.parriedAt), portion);
     }
     rock.rotation.set(time * 0.13, time * 0.09, 0);
   }
 
-  private colorStones(hidden: boolean, elapsed: number): void {
+  private color(sight: Line3, elapsed: number): void {
     this.flash *= Math.exp(-14 * elapsed);
-    this.opacity = mix(this.opacity, hidden ? 0.16 : 1, 1 - Math.exp(-12 * elapsed));
-    for (const material of [...this.stones, this.eyes]) material.opacity = this.opacity;
-    for (const stone of this.stones) stone.emissive.setScalar(this.flash * 0.22);
+    // Its body is too tall to see over, so there only the ground counts.
+    const across = sight.clone();
+    across.start.y = across.end.y = 0;
+    const hides = gapTo(across, new Vector3()) < tuning.warden.radius - 0.1;
+    this.stone.color(hides, this.flash, elapsed);
+    this.eyes.opacity = this.stone.opacity;
+    for (const { stone, points } of this.arms) {
+      const reachesIn = points.some((point) => gapTo(sight, point) < ARM_ROOM);
+      stone.color(hides || reachesIn, this.flash, elapsed);
+    }
   }
 }
 

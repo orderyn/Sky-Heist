@@ -35,19 +35,3 @@ export function stretchBetween(mesh: Mesh, from: Vector3, to: Vector3): void {
   mesh.scale.y = along.length();
   mesh.quaternion.setFromUnitVectors(UP, along.normalize());
 }
-
-/** Numbers from 0 to 1 that look random but are the same every time the game loads. */
-export function scatter(seed: number): () => number {
-  let value = seed;
-  return () => {
-    value = (value * 16807) % 2147483647;
-    return value / 2147483647;
-  };
-}
-
-/** Eases from 0 to 1, starting and ending gently. */
-export const smooth = (t: number) => t * t * (3 - 2 * t);
-
-export const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
-
-export const mix = (from: number, to: number, portion: number) => from + (to - from) * portion;

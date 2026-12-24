@@ -15,33 +15,36 @@ export interface Actions {
   dash: boolean;
 }
 
-/** Timers count whole simulation steps, so they are exact and repeatable. */
-export interface Player {
+/**
+ * What everyone needs to know about a player, to draw them and to attack them.
+ * Timers count whole simulation steps, so they are exact and repeatable.
+ */
+export interface PlayerState {
   position: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
   /** Unit direction the player looks in. Attacks go this way. */
   facing: Point;
   grounded: boolean;
-  /** A player at 0 is down and cannot act. */
-  health: number;
-
-  jumpPressLeft: number;
-  edgeGraceLeft: number;
-
   dashLeft: number;
-  dashDirection: Point;
-  dashCooldown: number;
-
   attackCooldown: number;
   /** Steps left in which a hit is parried. */
   parryLeft: number;
   /** Steps left of being stuck after a parry that cancelled nothing. */
   stuckLeft: number;
+  /** Steps until the player comes back after a fall, or 0 while they are in play. */
+  respawnLeft: number;
+}
+
+/** A player as their own computer knows them. */
+export interface Player extends PlayerState {
+  /** A player at 0 is down and cannot act. */
+  health: number;
+  jumpPressLeft: number;
+  edgeGraceLeft: number;
+  dashDirection: Point;
+  dashCooldown: number;
   /** Steps since something last hurt the player. */
   sinceHurt: number;
-
-  /** Steps until the player comes back, or 0 while they are in play. */
-  respawnLeft: number;
   spawn: Point;
 }
 
@@ -76,7 +79,7 @@ export function returnToIsland(player: Player): void {
 }
 
 /** False for a player who is down, waiting to come back, or already falling past the edge. */
-export const inPlay = (player: Player) =>
+export const inPlay = (player: PlayerState & { health: number }) =>
   player.health > 0 && player.respawnLeft === 0 && player.position.y >= 0;
 
 /** What a player does when they ask for nothing, or are not able to act. */

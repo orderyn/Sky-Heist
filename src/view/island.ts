@@ -16,9 +16,11 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three';
+import { mix } from '../math';
+import { scatter } from '../random';
 import type { Tile } from '../sim/arena';
 import { tuning } from '../tuning';
-import { add, flat, mix, scatter } from './shapes';
+import { add, flat } from './shapes';
 
 const GRASS = [0x7cc46b, 0x74bc63, 0x86cc75];
 /** Bare ground next to the Warden. */
