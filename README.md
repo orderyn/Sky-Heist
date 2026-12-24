@@ -24,7 +24,7 @@ A fight always has all four. The computer plays every role that nobody picked, s
 
 | Role | Attack | Skill |
 | --- | --- | --- |
-| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks everything but Shockmarks and Skyfall for the people behind it |
+| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks everything but Shockmarks, Grasp and Skyfall for the people behind it |
 | DPS | Blade. Half as much damage again from behind | Breaker: one heavy blow that shatters the cracks, for 100 more damage each |
 | Sub-DPS | Bow. Every arrow leaves a crack in what it hits, up to five | Volley: three cracks at once in everything ahead |
 | Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there |
@@ -55,7 +55,7 @@ Tiles turn red before the ground is hit. They fill up until the moment it happen
 | Grasp | The tile under one player shakes for a second. Then a hand comes up, holds them and takes 10 health a second. It never goes for the tank | A dash gets away from it when the tile turns white. If the hand catches them, the others have eight seconds to break it before it throws them off the island |
 | Skyfall | Arrows light up the island the Warden is facing, and six seconds later a rock lands there for 240 damage. Three seconds after that, the island falls for good | The tank picks the island by where they stand. Everyone gathers there to share the damage, and then jumps to the next one. If nobody is there, all four take 80 damage |
 
-Fallen ground grows back after 20 seconds, or at once under a Mend. Ground lost in phase 3 never comes back. A fall costs 30 health.
+A fallen patch grows back after 20 seconds, or at once under a Mend. All of them come back when a new phase starts and when the pillars rise. What the split or a Skyfall takes is gone for good. A fall costs 30 health.
 
 ## Play with friends
 
