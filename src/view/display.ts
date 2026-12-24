@@ -95,7 +95,8 @@ export class Display {
     this.play.disabled = over;
     const ready = () => {
       this.play.disabled = false;
-      this.play.focus();
+      // A page inside another one may not take the focus before the first click.
+      if (name !== 'start') this.play.focus();
     };
     if (over) setTimeout(ready, SETTLE_TIME);
     else ready();

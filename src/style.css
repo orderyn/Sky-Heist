@@ -316,22 +316,19 @@ button:disabled {
   }
 }
 
-#needs-mouse {
-  display: none;
-}
-
-/* Phones and tablets */
-@media not all and (any-pointer: fine) {
+@media (width < 600px) {
   #screen {
     width: 100vw;
   }
+}
 
-  #play,
-  #help {
-    display: none;
-  }
+/* Only a warning, because a computer can also fail to report its mouse. */
+#needs-mouse {
+  color: var(--gold);
+}
 
+@media (any-pointer: fine) {
   #needs-mouse {
-    display: block;
+    display: none;
   }
 }
