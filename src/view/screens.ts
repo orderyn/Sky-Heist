@@ -80,6 +80,8 @@ export class Screens {
     find('gathering').hidden = name !== 'team' && !over;
     find('results').hidden = !over;
     find('help').hidden = over;
+    // Whoever starts here gets to them on the next screen.
+    find('rules').hidden = name === 'start';
     find('test').hidden = name !== 'start';
   }
 

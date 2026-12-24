@@ -17,6 +17,7 @@ import {
   directWarden,
   holdAttention,
   isReeling,
+  nextBigAttack,
   type Strike,
   type StrikeKind,
   startMarks,
@@ -259,11 +260,8 @@ export class Fight {
 
   /** Steps until the tiles turn red the next time, for any big attack or for one kind. */
   untilBigAttack(kind?: StrikeKind): number {
-    const round = steps(tuning.phase.round);
-    const waits = this.bigAttacks
-      .filter((one) => !kind || one.kind === kind)
-      .map(({ at }) => (steps(at) - (this.duration % round) + round) % round);
-    return Math.min(...waits);
+    const order = this.bigAttacks.filter((one) => !kind || one.kind === kind);
+    return nextBigAttack(order, this.duration)?.wait ?? Infinity;
   }
 
   /** The Warden settles on a big attack a moment before the tiles turn red. */

@@ -1,3 +1,5 @@
+import type { BigAttack } from './sim/warden';
+
 /**
  * Every speed, timer and distance in the game. Distances are in metres, times
  * in seconds and angles in degrees. Change values here and nowhere else.
@@ -142,7 +144,7 @@ export const tuning = {
     bigAttacks: [
       { kind: 'slam', at: 8 },
       { kind: 'mark', at: 22.5 },
-    ] as { kind: 'slam' | 'mark'; at: number }[],
+    ] as BigAttack[],
   },
 
   /** A stand-in parries this share of all hits, and attacks for this share of the time. */

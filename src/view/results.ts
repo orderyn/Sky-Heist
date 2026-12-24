@@ -29,6 +29,7 @@ export function drawResults({ room, tally, lag }: Session): void {
   setText(find('result-time'), time);
   setText(find('result-swipes'), withShare(tally.swipe));
   setText(find('result-rocks'), withShare(tally.rock));
+  setText(find('result-slams'), withShare(room.slams));
   setText(find('result-warden'), `${Math.max(1, Math.round(left))}%`);
   const table = find('results');
   table.classList.toggle('with-warden', left > 0);

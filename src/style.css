@@ -180,6 +180,35 @@ dl:not(.with-warden) > .warden {
   background: #ffe08a;
 }
 
+/* What the big attacks ask of this player. */
+#call {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-self: center;
+  min-width: 250px;
+  margin-top: 4px;
+  padding: 7px 20px 9px;
+  border-radius: 8px;
+  background: var(--panel);
+  font-weight: 400;
+  line-height: 1.3;
+  text-align: center;
+  text-shadow: none;
+}
+
+#call strong {
+  font-size: 19px;
+}
+
+#call.urgent {
+  background: rgb(172 30 20 / 0.9);
+}
+
+#call.opening {
+  background: var(--gold);
+  color: #2a2208;
+}
+
 #team {
   position: absolute;
   top: 14px;
@@ -529,13 +558,11 @@ input[type='text'] {
   font: inherit;
 }
 
-#help {
+#help,
+#help > div {
   display: grid;
-  gap: 16px;
-}
-
-section p + p {
-  margin-top: 8px;
+  gap: 16px 36px;
+  align-content: start;
 }
 
 #help dl,
@@ -637,30 +664,31 @@ button:disabled {
   outline-offset: 3px;
 }
 
-/* The team needs room beside the help. */
+/* One long column would not fit into most windows. */
 @media (width >= 900px) {
-  #screen[data-name='team'] {
+  #screen:is([data-name='team'], [data-name='paused']) {
     width: min(800px, 72vw);
   }
 
-  [data-name='team'] #middle {
+  [data-name='team'] #middle,
+  [data-name='paused'] #help {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-/* A low window has no room for one long column, so the help gets two. */
-@media (height < 760px) and (width >= 900px) {
-  #screen:is([data-name='start'], [data-name='paused']) {
-    width: min(660px, 64vw);
+/* In a low window, only the role that is picked says what it does. */
+@media (height < 720px) {
+  #screen {
+    gap: 14px;
+    padding-block: 18px;
   }
 
-  :is([data-name='start'], [data-name='paused']) #help {
-    grid-template-columns: 1fr auto;
-    column-gap: 32px;
+  #roles button[aria-pressed='false'] .job {
+    display: none;
   }
 
-  #help > label {
-    grid-column: 1 / -1;
+  #roles button[aria-pressed='false'] .icon {
+    grid-row: auto;
   }
 }
 

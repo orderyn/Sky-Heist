@@ -10,17 +10,20 @@ import {
   Mesh,
   MeshBasicMaterial,
   type MeshLambertMaterial,
+  OctahedronGeometry,
   Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp01, mix, smooth } from '../math';
 import type { Figure } from '../online/teammate';
 import { scatter } from '../random';
-import type { Attack, AttackKind } from '../sim/warden';
+import { gridToWorld, type Point, worldToGrid } from '../sim/arena';
+import { ROLES } from '../sim/roles';
+import { type Attack, isRed, isReeling, type Strike } from '../sim/warden';
 import { radians, STEP, steps, tuning } from '../tuning';
 import { gapTo } from './camera';
 import type { Picture } from './scene';
-import { add, flat, stretchBetween } from './shapes';
+import { add, flat, leaveNote, stretchBetween, WARDEN } from './shapes';
 
 /**
  * How one arm and the upper body are held. The fist is placed by degrees out
@@ -47,6 +50,10 @@ const RAISED: Pose = { angle: 105, out: 5.2, up: 7.2, twist: -25, lean: -6 };
 const HOLDING: Pose = { angle: 120, out: 3.4, up: 8.6, twist: -28, lean: -8 };
 const THROWN: Pose = { angle: 25, out: 4.4, up: 7.4, twist: 22, lean: 10 };
 const FOLLOWED: Pose = { angle: 5, out: 4.8, up: 3.4, twist: 30, lean: 16 };
+/** The fist beside its head before a Slam, where everyone can see it. */
+const LIFTED: Pose = { angle: 58, out: 4.2, up: 7.4, twist: -20, lean: -13 };
+/** Both arms while the Warden reels. */
+const SLUMPED: Pose = { angle: 46, out: 3.5, up: 0.95, twist: 0, lean: 17 };
 
 const speedUp = (t: number) => t * t;
 const slowDown = (t: number) => 1 - (1 - t) * (1 - t);
@@ -54,10 +61,16 @@ const slowDown = (t: number) => 1 - (1 - t) * (1 - t);
 const WAIST = 2.6;
 /** Length of the upper arm, and of the forearm. */
 const BONE = 2.3;
-/** How far to the side of a player the fist is when it touches them. */
+/** How far to the side of a player the fist is when it touches them, in a swipe and in a Slam. */
 const FIST_TO_PLAYER = 1.2;
+const SLAM_TO_PLAYER = 1.5;
 const COLLAPSE_TIME = 2.6;
 const EYES = 0xffd23c;
+const DIM_EYES = 0x3a352c;
+/** How quickly it goes limp and gets up again, per second. */
+const SLUMP_RATE = 9;
+const RISE_RATE = 6;
+const TANK = ROLES.indexOf('tank');
 const GLOW = 0xffb02e;
 /** The middle of its chest, and half its size each way. */
 const CHEST = new Vector3(0.25, 4.25, 0);
@@ -74,6 +87,9 @@ const CRACKS: [up: number, round: number][][] = [
 const IN_THE_WAY = 0.16;
 /** Half the width of an arm in the picture. */
 const ARM_ROOM = 1.15;
+/** How many stars circle around its head while it reels, and how far out. */
+const STARS = 7;
+const STARS_OUT = 2.7;
 
 /** What a part of the Warden is made of. Each part fades by itself when it is in the way. */
 class Stone {
@@ -84,8 +100,11 @@ class Stone {
   opacity = 1;
 
   constructor() {
-    // Switching this on later would rebuild the shaders in the middle of a fight.
-    for (const material of this.all) material.transparent = true;
+    for (const material of this.all) {
+      // Switching this on later would rebuild the shaders in the middle of a fight.
+      material.transparent = true;
+      leaveNote(material, WARDEN);
+    }
   }
 
   color(inTheWay: boolean, flash: number, elapsed: number): void {
@@ -102,15 +121,18 @@ class Stone {
 }
 
 interface Arm {
-  kind: AttackKind;
+  /** The attacks it is for. The one that swipes also does the Slams. */
+  kind: 'swipe' | 'rock';
   /** 1 for its right arm, on the +z side, and -1 for its left. */
   side: 1 | -1;
   shoulder: Vector3;
   upper: Mesh;
   lower: Mesh;
   fist: Group;
-  /** Where the current swipe is headed. It stays put once the swipe has landed. */
+  /** Where the current swipe or Slam is headed. It stays put once that has landed. */
   strike: { angle: number; out: number };
+  /** How it is held right now. */
+  pose: Pose;
   stone: Stone;
   /** Points along the arm, for telling whether it hides the player. */
   points: Vector3[];
@@ -133,6 +155,12 @@ export class Giant {
   private readonly arms: Arm[];
   private readonly rock: Mesh;
   private readonly cracks: Mesh[];
+  /** Circle around its head while it reels. */
+  private readonly stars = new Group();
+  /** The Slam that is on its way, and how the arm was held when it began. */
+  private slam: { id: number; from: Pose } | undefined;
+  /** How limp it is, from 0 to 1. */
+  private limp = 0;
   /** Brightens the cracks for a moment when there is a new one. */
   private spark = 0;
   private crackCount = 0;
@@ -217,12 +245,23 @@ export class Giant {
         lower: add(figure, new CylinderGeometry(0.8, 0.62, 1, 7), stone.light),
         fist,
         strike: { angle: 0, out: 4 },
+        pose: { ...REST },
         stone,
         points: [],
       };
     });
 
     this.rock = add(this.group, new DodecahedronGeometry(0.62, 0), dark);
+
+    const gold = new MeshBasicMaterial({ color: EYES });
+    for (let i = 0; i < STARS; i++) {
+      const star = new Mesh(new OctahedronGeometry(i % 2 ? 0.2 : 0.28, 0), gold);
+      const angle = (i / STARS) * Math.PI * 2;
+      star.position.set(Math.cos(angle) * STARS_OUT, 0, Math.sin(angle) * STARS_OUT);
+      this.stars.add(star);
+    }
+    group.add(this.stars);
+    for (const material of [this.eyes, this.glow]) leaveNote(material, WARDEN);
   }
 
   /** Whitens the stone for a moment. */
@@ -241,19 +280,31 @@ export class Giant {
    * drawn, so that a hit and a parry always meet. Whatever stands in `sight`,
    * the line from the camera to the player, fades.
    */
-  pose({ attacks, me, team, heading, beaten, cracks }: Picture, sight: Line3, elapsed: number): void {
-    const { figure, torso } = this;
+  pose(picture: Picture, sight: Line3, elapsed: number): void {
+    const { attacks, strikes, me, team, heading, beaten, cracks } = picture;
+    const { figure, torso, head } = this;
     figure.rotation.y = -heading;
     const breath = Math.sin(me.time * STEP * 1.6);
+    const reels = isReeling(picture, me.time) && !beaten;
+    this.limp = mix(this.limp, reels ? 1 : 0, 1 - Math.exp(-(reels ? SLUMP_RATE : RISE_RATE) * elapsed));
 
     const aimed = attacks.flatMap((attack): Aimed[] => {
       const target = [me, ...team].find(({ seat }) => seat === attack.target);
       return target && target.time >= attack.startsAt ? [{ attack, figure: target }] : [];
     });
+    const slam = strikes.find(({ kind, startsAt }) => kind === 'slam' && me.time >= startsAt);
     const held = this.arms.map((arm) => {
       const latest = aimed.filter(({ attack }) => attack.kind === arm.kind).at(-1);
-      return { arm, latest, pose: latest ? this.attackPose(arm, latest, heading) : REST };
+      const slams = slam && arm.kind === 'swipe';
+      const awake = slams
+        ? this.slamPose(arm, slam, picture)
+        : latest
+          ? this.attackPose(arm, latest, heading)
+          : REST;
+      arm.pose = between(awake, SLUMPED, this.limp);
+      return { arm, latest, pose: arm.pose };
     });
+    if (!slam) this.slam = undefined;
     const bend = (part: 'twist' | 'lean') =>
       radians(held.reduce((sum, { arm, pose }) => {
         return sum + pose[part] * (part === 'twist' ? arm.side : 1);
@@ -261,13 +312,16 @@ export class Giant {
 
     this.beatenFor = beaten ? this.beatenFor + elapsed : 0;
     const sunk = speedUp(clamp01(this.beatenFor / COLLAPSE_TIME));
-    this.eyes.color.set(beaten ? 0x3a352c : EYES);
+    const flicker = 0.35 + 0.25 * Math.sin(me.time * 0.7) * Math.sin(me.time * 0.23);
+    this.eyes.color.set(EYES).lerp(new Color(DIM_EYES), beaten ? 1 : this.limp * (1 - flicker));
     figure.position.set(sunk > 0 && sunk < 1 ? Math.sin(me.time * 1.9) * 0.08 : 0, -9.5 * sunk, 0);
-    torso.rotation.set(0, bend('twist'), -bend('lean') - sunk * 0.9);
+    const sway = Math.sin(me.time * STEP * 2.8) * this.limp;
+    torso.rotation.set(sway * 0.09, bend('twist'), -bend('lean') - sunk * 0.9);
     torso.position.y = WAIST + breath * 0.04;
-    this.head.rotation.y = -torso.rotation.y * 0.8;
+    head.rotation.set(sway * 0.12, -torso.rotation.y * 0.8, -0.45 * this.limp);
     torso.updateMatrix();
     figure.updateMatrix();
+    this.placeStars(me.time);
 
     for (const { arm, latest, pose } of held) {
       const fist = this.placeArm(arm, pose, breath * 0.06);
@@ -277,6 +331,35 @@ export class Giant {
     this.crackCount = cracks;
     this.cracks.forEach((crack, index) => (crack.visible = index < cracks && !beaten));
     this.color(sight, elapsed);
+  }
+
+  /** The fist goes up over the red tiles as they fill, and comes down when they are full. */
+  private slamPose(arm: Arm, strike: Strike, { attacks, me, team, heading }: Picture): Pose {
+    this.slam = this.slam?.id === strike.id ? this.slam : { id: strike.id, from: { ...arm.pose } };
+    const at = (me.time - strike.landsAt) * STEP;
+    if (at < 0) {
+      // It lands beside the tank if they stay to parry it, and in the middle otherwise.
+      const tank = [me, ...team].find(({ seat, health }) => seat === TANK && health > 0)?.at;
+      const stays = tank && isRed(worldToGrid(tank.x, tank.z), 'slam', strike);
+      arm.strike = stays
+        ? toward(arm, tank, heading, SLAM_TO_PLAYER)
+        : toward(arm, gridToWorld(strike.q, strike.r), heading);
+    }
+    const { angle, out } = arm.strike;
+    const lifted = { ...LIFTED, angle: angle * 0.6 + LIFTED.angle, up: LIFTED.up + Math.sin(me.time * 1.7) * 0.05 };
+    const down: Pose = { angle, out, up: 0.95, twist: 26, lean: 34 };
+    const onTank = attacks.find(({ id, target }) => id === strike.id && target === TANK);
+    const { warning } = tuning.warden.slam;
+    return sample(at, [
+      { at: -warning, pose: this.slam.from },
+      { at: -warning + 0.6, pose: lifted },
+      { at: -0.2, pose: { ...lifted, lean: LIFTED.lean - 5 } },
+      { at: 0, pose: down, ease: speedUp },
+      ...(onTank?.result === 'parried'
+        ? [{ at: 0.25, pose: { ...LIFTED, lean: -24 }, ease: slowDown }]
+        : [{ at: 0.6, pose: down }]),
+      { at: 1.4, pose: REST },
+    ]);
   }
 
   private attackPose(arm: Arm, { attack, figure }: Aimed, heading: number): Pose {
@@ -293,13 +376,9 @@ export class Giant {
     }
 
     if (at < 0) {
-      const { x, z } = figure.at;
       const furthest = tuning.warden.radius + tuning.warden.swipe.reach;
-      const out = Math.min(Math.hypot(x, z), furthest);
-      const bearing = Math.atan2(z, x) - heading;
-      const ahead = Math.atan2(Math.sin(bearing), Math.cos(bearing)) * arm.side;
-      const beside = Math.asin(FIST_TO_PLAYER / out);
-      arm.strike = { angle: ((ahead + beside) * 180) / Math.PI, out };
+      const { angle, out } = toward(arm, figure.at, heading, FIST_TO_PLAYER);
+      arm.strike = { angle, out: Math.min(out, furthest) };
     }
     const { angle, out } = arm.strike;
     const strike: Pose = { angle, out, up: 1.1, twist: 30, lean: 20 };
@@ -350,6 +429,16 @@ export class Giant {
     return fist;
   }
 
+  private placeStars(time: number): void {
+    const { stars, head } = this;
+    stars.visible = this.limp > 0.05;
+    if (!stars.visible) return;
+    head.getWorldPosition(stars.position);
+    stars.rotation.y = time * STEP * 3.4;
+    stars.scale.setScalar(this.limp);
+    for (const star of stars.children) star.rotation.y = time * 0.11;
+  }
+
   private placeRock(aimed: Aimed | undefined, hand: Vector3): void {
     const { rock } = this;
     rock.visible = false;
@@ -391,7 +480,7 @@ export class Giant {
     this.stone.color(hides, this.flash, elapsed);
     this.eyes.opacity = this.glow.opacity = this.stone.opacity;
     this.spark *= Math.exp(-6 * elapsed);
-    this.glow.color.set(GLOW).lerp(new Color(0xffffff), this.spark);
+    this.glow.color.set(GLOW).lerp(new Color(0xffffff), Math.max(this.spark, 0.4 * this.limp));
     for (const { stone, points } of this.arms) {
       const reachesIn = points.some((point) => gapTo(sight, point) < ARM_ROOM);
       stone.color(hides || reachesIn, this.flash, elapsed);
@@ -421,6 +510,22 @@ function crackGeometry(points: [up: number, round: number][]) {
   return mergeGeometries(pieces);
 }
 
+/** Where an arm has to reach for a place, or `aside` metres next to it on the arm's own side. */
+function toward(arm: Arm, { x, z }: Point, heading: number, aside = 0): Arm['strike'] {
+  const out = Math.hypot(x, z);
+  const bearing = Math.atan2(z, x) - heading;
+  const ahead = Math.atan2(Math.sin(bearing), Math.cos(bearing)) * arm.side;
+  return { angle: ((ahead + Math.asin(aside / out)) * 180) / Math.PI, out };
+}
+
+const between = (from: Pose, to: Pose, portion: number): Pose => ({
+  angle: mix(from.angle, to.angle, portion),
+  out: mix(from.out, to.out, portion),
+  up: mix(from.up, to.up, portion),
+  twist: mix(from.twist, to.twist, portion),
+  lean: mix(from.lean, to.lean, portion),
+});
+
 /** Finds the pose at a time by easing between the frames on either side of it. */
 function sample(at: number, frames: Frame[]): Pose {
   const next = frames.findIndex((frame) => at < frame.at);
@@ -429,12 +534,5 @@ function sample(at: number, frames: Frame[]): Pose {
   const from = frames[next - 1]!;
   const to = frames[next]!;
   const portion = (to.ease ?? smooth)((at - from.at) / (to.at - from.at));
-  const between = (key: keyof Pose) => mix(from.pose[key], to.pose[key], portion);
-  return {
-    angle: between('angle'),
-    out: between('out'),
-    up: between('up'),
-    twist: between('twist'),
-    lean: between('lean'),
-  };
+  return between(from.pose, to.pose, portion);
 }

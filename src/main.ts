@@ -168,8 +168,8 @@ applySpeed();
 let lastFrame = performance.now();
 
 function frame(time: number): void {
-  // A long stall is dropped rather than played back at speed.
-  const elapsed = Math.min(time - lastFrame, 100) / 1000;
+  // A long stall is dropped rather than played back at speed. The first frame can carry an older time.
+  const elapsed = Math.max(0, Math.min(time - lastFrame, 100)) / 1000;
   lastFrame = time;
   const { session, withFriends } = now;
   if (playing || !session.fighting) ownTime += elapsed * 1000;

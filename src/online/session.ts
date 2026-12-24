@@ -14,6 +14,7 @@ import {
   type Attack,
   isBehind,
   isReeling,
+  nextBigAttack,
   type Strike,
   type StrikeKind,
   strikeOn,
@@ -176,6 +177,14 @@ export class Session {
   /** The ground that has fallen or is about to. */
   get holes(): Hole[] {
     return this.arena.holes;
+  }
+
+  /** The next big attack, and how many seconds it is until its tiles turn red. */
+  get nextBigAttack(): { kind: StrikeKind; seconds: number } | undefined {
+    const { room, me, fighting } = this;
+    if (!room || !fighting) return undefined;
+    const next = nextBigAttack(tuning.phase.bigAttacks, room.duration + me.time - room.time);
+    return next && { kind: next.kind, seconds: next.wait * STEP };
   }
 
   /** Whether the Warden is down. */

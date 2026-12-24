@@ -47,6 +47,7 @@
         <div id="cracks" role="meter" aria-labelledby="cracks-name" aria-valuemax="5">
           <i></i><i></i><i></i><i></i><i></i>
         </div>
+        <p id="call" hidden><span id="call-title"></span> <strong id="call-job"></strong></p>
       </div>
       <ul id="team">
         <template>
@@ -67,6 +68,8 @@
         <dd id="swipes-parried"></dd>
         <dt>Rocks parried</dt>
         <dd id="rocks-parried"></dd>
+        <dt>Slams parried</dt>
+        <dd id="slams-parried"></dd>
         <dt class="lag">Lag</dt>
         <dd class="lag"></dd>
       </dl>
@@ -134,49 +137,56 @@
         </section>
 
         <div id="help">
-          <section>
-            <h2>Gold ring means parry</h2>
-            <p>
-              A gold ring closes on you before every hit. Press the
-              <strong>right mouse button</strong> when it meets the small ring at your feet.
-            </p>
-            <p>
-              You take no damage, and rocks fly back at the Warden. Miss, and you are stuck for half
-              a second.
-            </p>
-          </section>
-          <section>
-            <h2>Stand by whoever is down</h2>
-            <p>
-              Three seconds in the ring around them gets them back up. The healer needs half that.
-            </p>
-          </section>
-          <dl>
-            <dt>Look and aim</dt>
-            <dd>Mouse</dd>
-            <dt>Attack</dt>
-            <dd>Hold the left button</dd>
-            <dt>Parry</dt>
-            <dd>Right button</dd>
-            <dt>Skill</dt>
-            <dd><kbd>E</kbd></dd>
-            <dt>Move</dt>
-            <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
-            <dt>Dash</dt>
-            <dd><kbd>Shift</kbd></dd>
-            <dt>Jump</dt>
-            <dd><kbd>Space</kbd></dd>
-            <dt>Menu</dt>
-            <dd><kbd>Esc</kbd></dd>
-          </dl>
-          <label class="field">
-            Mouse speed
-            <input id="mouse-speed" type="range" min="-2" max="2" step="0.1" value="0" />
-          </label>
-          <label id="test">
-            <input id="lag" type="checkbox" />
-            Add 150 ms of lag, to try parrying on a slow connection
-          </label>
+          <div id="rules">
+            <section>
+              <h2>Gold ring means parry</h2>
+              <p>
+                Press the <strong>right mouse button</strong> when it meets the small ring at your
+                feet. Miss, and you are stuck for half a second.
+              </p>
+            </section>
+            <section>
+              <h2>Red tiles mean run</h2>
+              <p>
+                The hit comes when they are full, and the dark ones then fall away. Some follow you,
+                so lead those to the edge. Only the tank stays, to parry the Crushing Slam.
+              </p>
+            </section>
+            <section>
+              <h2>Stand by whoever is down</h2>
+              <p>
+                Three seconds in the ring around them gets them back up. The healer needs half that.
+              </p>
+            </section>
+          </div>
+          <div>
+            <dl>
+              <dt>Look and aim</dt>
+              <dd>Mouse</dd>
+              <dt>Attack</dt>
+              <dd>Hold the left button</dd>
+              <dt>Parry</dt>
+              <dd>Right button</dd>
+              <dt>Skill</dt>
+              <dd><kbd>E</kbd></dd>
+              <dt>Move</dt>
+              <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
+              <dt>Dash</dt>
+              <dd><kbd>Shift</kbd></dd>
+              <dt>Jump</dt>
+              <dd><kbd>Space</kbd></dd>
+              <dt>Menu</dt>
+              <dd><kbd>Esc</kbd></dd>
+            </dl>
+            <label class="field">
+              Mouse speed
+              <input id="mouse-speed" type="range" min="-2" max="2" step="0.1" value="0" />
+            </label>
+            <label id="test">
+              <input id="lag" type="checkbox" />
+              Add 150 ms of lag, to try parrying on a slow connection
+            </label>
+          </div>
         </div>
 
         <dl id="results" hidden>
@@ -186,6 +196,8 @@
           <dd id="result-swipes"></dd>
           <dt>Rocks parried</dt>
           <dd id="result-rocks"></dd>
+          <dt>Slams parried by the tank</dt>
+          <dd id="result-slams"></dd>
           <dt class="warden">Health the Warden had left</dt>
           <dd class="warden" id="result-warden"></dd>
           <dt class="lag">Lag</dt>

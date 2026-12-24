@@ -37,6 +37,27 @@ export interface Strike extends Cell {
   results: (AttackResult | undefined)[];
 }
 
+/** One entry in the order of the big attacks: `at` is how many seconds into a round its tiles turn red. */
+export interface BigAttack {
+  kind: StrikeKind;
+  at: number;
+}
+
+/**
+ * The next big attack, and how many steps it is until its tiles turn red. The
+ * order is the same in every round, so it only depends on how many steps the
+ * fight has lasted.
+ */
+export function nextBigAttack(
+  order: BigAttack[],
+  duration: number,
+): { kind: StrikeKind; wait: number } | undefined {
+  const round = steps(tuning.phase.round);
+  return order
+    .map(({ kind, at }) => ({ kind, wait: (steps(at) - (duration % round) + round) % round }))
+    .sort((a, b) => a.wait - b.wait)[0];
+}
+
 /** Someone the Warden can attack. */
 export interface Target {
   seat: number;

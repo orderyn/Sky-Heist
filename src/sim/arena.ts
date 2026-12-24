@@ -33,8 +33,8 @@ export interface IslandShape {
   core: number;
 }
 
-/** Directions to the six neighbours of a tile, in grid coordinates. */
-const NEIGHBOURS = [
+/** Directions to the six neighbours of a tile, in grid coordinates. Each is 60 degrees on from the one before it. */
+export const NEIGHBOURS = [
   [1, 0],
   [0, 1],
   [-1, 1],

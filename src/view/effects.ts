@@ -2,6 +2,7 @@ import {
   BufferGeometry,
   CircleGeometry,
   Color,
+  CylinderGeometry,
   DoubleSide,
   Float32BufferAttribute,
   Group,
@@ -17,12 +18,13 @@ import {
 import { clamp01, mix, type Place } from '../math';
 import type { Figure } from '../online/teammate';
 import type { Point } from '../sim/arena';
+import { canBeStopped } from '../sim/combat';
 import type { Circle } from '../sim/fight';
 import { roleIn } from '../sim/roles';
-import { type Attack, swipeReaches } from '../sim/warden';
+import { type Attack, hits, type StrikeKind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 
-const GOLD = 0xffd23c;
+export const GOLD = 0xffd23c;
 const SEGMENTS = 64;
 
 /** A flat ring on the ground whose line stays the same width at any size. */
@@ -84,8 +86,12 @@ export class Warnings {
     const { warning } = tuning.warden;
     const { cue } = tuning.parry;
     const { parryWindow } = tuning.roles[roleIn(seat)];
+    // The red tiles are warning enough of a Slam that goes past the player, and of a Shockmark.
+    const isWorthARing = (attack: Attack) =>
+      canBeStopped(attack) && (attack.kind !== 'slam' || hits(attack, at));
     const coming = attacks
       .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
+      .filter(isWorthARing)
       .sort((a, b) => a.landsAt - b.landsAt);
 
     this.group.position.set(at.x, Math.max(0, at.y) + 0.05, at.z);
@@ -97,7 +103,7 @@ export class Warnings {
       const left = attack.landsAt - time;
       const portion = clamp01((left - steps(cue)) / steps(warning - cue));
       // A swipe that can no longer reach the player leaves only a faint ring.
-      const opacity = attack.kind === 'swipe' && !swipeReaches(at) ? 0.2 : 1;
+      const opacity = hits(attack, at) ? 1 : 0.2;
       strongest = Math.max(strongest, opacity);
       const radius = mix(FEET, FAR, portion);
       line.draw(radius, 0.2, opacity);
@@ -109,23 +115,109 @@ export class Warnings {
   }
 }
 
-/** A gold ring that bursts outward from a successful parry. */
-export class ParryBurst {
-  readonly band = new Band(GOLD, 5);
+/** A ring that bursts outward once, such as from a parry. */
+export class Wave {
+  private readonly band: Band;
   private age = Infinity;
 
-  start(at: Place): void {
+  /** It gets as far as `reach` metres in `time` seconds. */
+  constructor(
+    color: number,
+    private readonly reach: number,
+    private readonly time: number,
+    private readonly width: number,
+  ) {
+    this.band = new Band(color, 5);
+  }
+
+  get mesh(): Mesh {
+    return this.band.mesh;
+  }
+
+  start({ x, y, z }: Place): void {
     this.age = 0;
-    this.band.mesh.position.set(at.x, at.y + 0.9, at.z);
+    this.mesh.position.set(x, y, z);
   }
 
   update(elapsed: number): void {
     this.age += elapsed;
-    const portion = this.age / 0.32;
-    this.band.mesh.visible = portion < 1;
-    if (portion < 1) {
-      const eased = 1 - (1 - portion) ** 3;
-      this.band.draw(mix(0.6, 3.4, eased), mix(0.5, 0.05, eased), 1 - portion);
+    const portion = this.age / this.time;
+    this.mesh.visible = portion < 1;
+    if (portion >= 1) return;
+    const eased = 1 - (1 - portion) ** 3;
+    const { reach, width } = this;
+    this.band.draw(mix(0.18 * reach, reach, eased), mix(width, 0.1 * width, eased), 1 - portion);
+  }
+}
+
+/** Light that shoots up from the ground where a Shockmark lands. */
+class Flare {
+  readonly mesh: Mesh<BufferGeometry, MeshBasicMaterial>;
+  private age = Infinity;
+
+  constructor() {
+    const reach = tuning.tile.width * (tuning.warden.mark.rings + 0.5);
+    const geometry = new CylinderGeometry(reach, reach, 1, 6, 1, true).translate(0, 0.5, 0);
+    // It fades out toward the top.
+    const heights = geometry.getAttribute('position');
+    const colors = Array.from({ length: heights.count }, (_, i) => [1, 1, 1, heights.getY(i) > 0.5 ? 0 : 1]);
+    geometry.setAttribute('color', new Float32BufferAttribute(colors.flat(), 4));
+    const material = new MeshBasicMaterial({
+      color: 0xff5a44,
+      vertexColors: true,
+      transparent: true,
+      side: DoubleSide,
+      depthWrite: false,
+    });
+    this.mesh = new Mesh(geometry, material);
+    this.mesh.renderOrder = 5;
+  }
+
+  start({ x, y, z }: Place): void {
+    this.age = 0;
+    this.mesh.position.set(x, y, z);
+  }
+
+  update(elapsed: number): void {
+    this.age += elapsed;
+    const portion = this.age / 0.45;
+    this.mesh.visible = portion < 1;
+    if (portion >= 1) return;
+    this.mesh.scale.y = mix(0.8, 4.2, 1 - (1 - portion) ** 3);
+    this.mesh.material.opacity = 0.85 * (1 - portion);
+  }
+}
+
+/** Shows how a big attack hits the ground. */
+export class Shocks {
+  readonly group = new Group();
+  private readonly slam = new Wave(0xfff0d8, 6.4, 0.5, 1.5);
+  /** One for each player's Shockmark. */
+  private readonly marks = Array.from({ length: 4 }, () => ({
+    wave: new Wave(0xffb3a6, 3.6, 0.4, 0.8),
+    flare: new Flare(),
+  }));
+  private next = 0;
+
+  constructor() {
+    this.group.add(this.slam.mesh);
+    for (const { wave, flare } of this.marks) this.group.add(wave.mesh, flare.mesh);
+  }
+
+  start(kind: StrikeKind, { x, z }: Point): void {
+    const at = { x, y: ON_GROUND, z };
+    if (kind === 'slam') return this.slam.start(at);
+    const mark = this.marks[this.next]!;
+    this.next = (this.next + 1) % this.marks.length;
+    mark.wave.start(at);
+    mark.flare.start(at);
+  }
+
+  update(elapsed: number): void {
+    this.slam.update(elapsed);
+    for (const { wave, flare } of this.marks) {
+      wave.update(elapsed);
+      flare.update(elapsed);
     }
   }
 }
@@ -222,7 +314,7 @@ interface Chip {
   left: number;
 }
 
-const CHIPS = 120;
+const CHIPS = 160;
 const GRAVITY = 13;
 
 /** Bits of stone and sparks that fly off when something is struck. */

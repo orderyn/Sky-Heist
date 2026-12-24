@@ -11,19 +11,21 @@ import {
 import { mix, type Place } from '../math';
 import type { SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
-import { createArena, type Point } from '../sim/arena';
+import type { Hole, Point } from '../sim/arena';
 import { type Circle, mostHurt } from '../sim/fight';
 import { type Role, ROLES, roleIn } from '../sim/roles';
-import type { Attack } from '../sim/warden';
+import type { Attack, Strike, StrikeKind } from '../sim/warden';
 import { radians, tuning } from '../tuning';
 import { FollowCamera, type Look } from './camera';
-import { Chips, Circles, ParryBurst, Preview, Revivals, Warnings } from './effects';
+import { Chips, Circles, GOLD, Preview, Revivals, Shocks, Warnings, Wave } from './effects';
 import { Giant } from './giant';
+import { Ground } from './ground';
 import { Hero } from './hero';
-import { createIsland, createSky, HAZE } from './island';
 import { Shots } from './shots';
+import { createSky, HAZE } from './sky';
 
 const STONE = 0x8b857b;
+const EARTH = 0x8d7561;
 const SPARK = 0xffd23c;
 const GLOW = 0xffb02e;
 const SHIELD = 0x9fcfff;
@@ -44,6 +46,11 @@ export interface Picture {
   /** The direction the Warden faces, as an angle in radians from +x toward +z. */
   heading: number;
   attacks: Attack[];
+  /** The big attacks on the ground, and the ground that has fallen or is about to. */
+  strikes: Strike[];
+  holes: Hole[];
+  /** The last step on which the Warden reels. */
+  reelsUntil: number;
   /** How many cracks the Warden has. */
   cracks: number;
   circles: Circle[];
@@ -73,22 +80,26 @@ export class SceneView {
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.1, 400);
   private readonly follow = new FollowCamera(this.camera);
+  private readonly ground = new Ground();
   private readonly giant = new Giant();
   /** In the order of the seats. */
   private readonly heroes = ROLES.map((role) => new Hero(role));
   private readonly warnings = new Warnings();
   /** One for each player, since all of them can parry at once. */
-  private readonly bursts = ROLES.map(() => new ParryBurst());
+  private readonly bursts = ROLES.map(() => new Wave(GOLD, 3.4, 0.32, 0.5));
+  private readonly shocks = new Shocks();
+  /** Runs over the whole island when the Warden begins to reel. */
+  private readonly opening = new Wave(GOLD, 13, 0.75, 1.3);
   private readonly chips = new Chips();
   private readonly shots = new Shots();
   private readonly circles = new Circles();
   private readonly preview = new Preview();
   private readonly revivals = new Revivals();
   private picture: Picture | undefined;
-  private madeRoom = 0;
+  private madeRoom: number | undefined;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
 
@@ -108,7 +119,7 @@ export class SceneView {
       sun,
       new HemisphereLight(0xe6f4ff, 0x8f7f6b, 1.55),
       createSky(),
-      createIsland(createArena().tiles),
+      this.ground.group,
       this.giant.group,
       this.warnings.group,
       this.chips.mesh,
@@ -116,8 +127,10 @@ export class SceneView {
       this.circles.group,
       this.preview.band.mesh,
       this.revivals.group,
+      this.shocks.group,
+      this.opening.mesh,
       ...this.heroes.map(({ group }) => group),
-      ...this.bursts.map(({ band }) => band.mesh),
+      ...this.bursts.map(({ mesh }) => mesh),
     );
 
     addEventListener('resize', () => this.fitWindow());
@@ -132,6 +145,12 @@ export class SceneView {
     if (event.type === 'won') {
       chips.burst(new Vector3(0, 4, 0), STONE, 60, new Vector3(0, 3, 0), 0.4);
       follow.shake(0.5);
+    }
+    if (event.type === 'landed') this.showLanding(event.kind, event.at, me.at);
+    if (event.type === 'reeling') {
+      this.opening.start({ x: 0, y: 0.3, z: 0 });
+      chips.burst(giant.chest(me.at), STONE, 26, new Vector3(0, 4, 0), 0.26);
+      follow.shake(0.35);
     }
     if (!('seat' in event)) return;
     const figure = [me, ...team].find(({ seat }) => seat === event.seat);
@@ -167,10 +186,10 @@ export class SceneView {
         shake(0.1);
         break;
       case 'revived':
-        this.bursts[figure.seat]!.start(figure.at);
+        this.bursts[figure.seat]!.start({ x, y: y + 0.9, z });
         break;
       case 'parried':
-        this.bursts[figure.seat]!.start(figure.at);
+        this.bursts[figure.seat]!.start({ x, y: y + 0.9, z });
         chips.burst(body, SPARK, 16, new Vector3(0, 1.5, 0), 0.09);
         shake(0.14);
         break;
@@ -186,6 +205,20 @@ export class SceneView {
         shake(0.1);
         break;
       }
+    }
+  }
+
+  /** The ground bursts open where a big attack lands. It shakes the view of whoever is near. */
+  private showLanding(kind: StrikeKind, at: Point, from: Point): void {
+    this.shocks.start(kind, at);
+    const near = Math.max(0.15, 1 - Math.hypot(at.x - from.x, at.z - from.z) / 18);
+    this.follow.shake((kind === 'slam' ? 0.55 : 0.3) * near);
+    const spots = kind === 'slam' ? 5 : 1;
+    for (let i = 0; i < spots; i++) {
+      const angle = (i / spots) * Math.PI * 2;
+      const out = new Vector3(Math.cos(angle), 0, Math.sin(angle)).multiplyScalar(kind === 'slam' ? 1.6 : 0);
+      const from = new Vector3(at.x, 0.3, at.z).add(out);
+      this.chips.burst(from, EARTH, 9, out.multiplyScalar(1.6).setY(4.5), 0.2);
     }
   }
 
@@ -264,6 +297,7 @@ export class SceneView {
     this.follow.follow(me.at, look, elapsed);
     this.makeRoom(menuWidth, elapsed);
 
+    this.ground.draw(picture, elapsed);
     this.giant.pose(picture, sight, elapsed);
     for (const [seat, hero] of this.heroes.entries()) {
       const figure = [me, ...team].find((one) => one.seat === seat);
@@ -276,7 +310,8 @@ export class SceneView {
     this.preview.draw(spot);
     this.revivals.draw([me, ...team]);
     this.shots.update(elapsed);
-    for (const burst of this.bursts) burst.update(elapsed);
+    this.shocks.update(elapsed);
+    for (const wave of [this.opening, ...this.bursts]) wave.update(elapsed);
     this.chips.update(elapsed);
     this.renderer.render(this.scene, this.camera);
   }
@@ -296,7 +331,7 @@ export class SceneView {
   }
 
   private makeRoom(menuWidth: number, elapsed: number): void {
-    this.madeRoom = mix(this.madeRoom, menuWidth, 1 - Math.exp(-9 * elapsed));
+    this.madeRoom = mix(this.madeRoom ?? menuWidth, menuWidth, 1 - Math.exp(-9 * elapsed));
     const aside = -this.madeRoom / 2;
     this.camera.setViewOffset(innerWidth, innerHeight, aside, 0, innerWidth, innerHeight);
   }

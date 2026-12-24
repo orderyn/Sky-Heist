@@ -22,8 +22,8 @@ export const SKILL_NAMES: Record<Role, string> = {
 /** What each role is for, and what its skill does. */
 export const ROLE_TEXTS: Record<Role, { job: string; skill: string }> = {
   tank: {
-    job: 'Shield. Every hit keeps the Warden’s eyes on you and off the others.',
-    skill: 'raises a wide shield that blocks every hit on the people behind it.',
+    job: 'Shield. Keeps the Warden on you, and parries its Slam to stun it.',
+    skill: 'raises a wide shield that blocks hits for everyone behind it.',
   },
   dps: {
     job: 'Blade. Does half as much damage again from behind the Warden.',
@@ -35,6 +35,6 @@ export const ROLE_TEXTS: Record<Role, { job: string; skill: string }> = {
   },
   healer: {
     job: 'Light. Every hit also heals the teammate who needs it most.',
-    skill: 'puts a circle on the ground that heals everyone in it.',
+    skill: 'heals everyone in a circle, and brings back the ground there.',
   },
 };

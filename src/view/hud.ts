@@ -3,6 +3,7 @@ import type { Session, SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
 import { fullHealth, roleIn } from '../sim/roles';
 import { STEP, tuning } from '../tuning';
+import { callFor } from './calls';
 import { fillList, find, part, setBar, setIcon, setText } from './dom';
 import { drawLag, parriedOf } from './results';
 import type { Spot } from './scene';
@@ -47,6 +48,7 @@ export class Hud {
 
     setText(find('swipes-parried'), parriedOf(tally.swipe));
     setText(find('rocks-parried'), parriedOf(tally.rock));
+    setText(find('slams-parried'), parriedOf(room?.slams ?? { parried: 0, total: 0 }));
     drawLag(find('tally'), lag);
 
     fillList(find('team'), team, (row, figure) => {
@@ -72,6 +74,14 @@ export class Hud {
     });
     this.pointToHelp(about, tagSpot);
     this.keepNote(steadyNote(session));
+
+    const call = callFor(session);
+    const panel = find('call');
+    panel.hidden = !call;
+    if (!call) return;
+    panel.className = call.mood;
+    setText(find('call-title'), call.title);
+    setText(find('call-job'), call.job);
   }
 
   /** Call for everything that happened. `mine` is for what this player did, or what happened to them. */

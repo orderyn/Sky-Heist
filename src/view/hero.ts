@@ -20,7 +20,7 @@ import type { Role } from '../sim/roles';
 import { radians, tuning } from '../tuning';
 import { gapTo } from './camera';
 import { Blade, doingOf, type Gear, gearFor, SMASH_TILT } from './gear';
-import { add, flat } from './shapes';
+import { add, flat, leaveNote, NOTHING } from './shapes';
 
 export const ROLE_COLORS: Record<Role, number> = {
   tank: 0x3f7fd6,
@@ -76,8 +76,11 @@ export class Hero {
     body.traverse((part) => {
       if (part instanceof Mesh) this.materials.add(part.material);
     });
-    // Switching this on later would rebuild the shaders in the middle of a fight.
-    for (const material of this.materials) material.transparent = true;
+    for (const material of this.materials) {
+      // Switching this on later would rebuild the shaders in the middle of a fight.
+      material.transparent = true;
+      leaveNote(material, NOTHING);
+    }
 
     if (this.gear instanceof Blade) this.trails = new Trails(this.gear);
     if (role === 'tank') this.wall = new BulwarkWall();
