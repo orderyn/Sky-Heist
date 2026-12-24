@@ -1,44 +1,51 @@
-import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
-import type { Point } from '../sim/arena';
-import { tuning } from '../tuning';
+import type { PerspectiveCamera } from 'three';
+import { radians, tuning } from '../tuning';
+import { mix } from './shapes';
 
-const PITCH = MathUtils.degToRad(50);
-/** Space kept around the tiles, in metres. */
-const MARGIN = 2;
+/** Where the mouse points the camera, in radians. */
+export interface Look {
+  /** The way it looks across the ground, as an angle from +x toward +z. */
+  turn: number;
+  /** How far it looks down. */
+  tilt: number;
+}
 
-/**
- * Points the camera at the standing tiles, as close as it can get while still
- * showing all of them. It never follows the players, so nobody can leave the view.
- */
-export function frameTiles(camera: PerspectiveCamera, tiles: Point[]): void {
-  const reach = tuning.tile.width / 2 + MARGIN;
-  const minX = Math.min(...tiles.map((tile) => tile.x)) - reach;
-  const maxX = Math.max(...tiles.map((tile) => tile.x)) + reach;
-  const minZ = Math.min(...tiles.map((tile) => tile.z)) - reach;
-  const maxZ = Math.max(...tiles.map((tile) => tile.z)) + reach;
-  const target = new Vector3((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+const { behind, above, tilt } = tuning.camera;
+/** The camera swings around a point just above the player's head. */
+const PIVOT_HEIGHT = above - behind * Math.tan(radians(tilt));
+const DISTANCE = behind / Math.cos(radians(tilt));
 
-  const back = new Vector3(0, Math.sin(PITCH), Math.cos(PITCH));
-  const up = new Vector3(0, Math.cos(PITCH), -Math.sin(PITCH));
-  const halfHeight = Math.tan(MathUtils.degToRad(camera.fov / 2));
-  const halfWidth = halfHeight * camera.aspect;
+/** How quickly the camera follows a player up and down, per second. */
+const RISE_RATE = 9;
+const SHAKE_FADE = 7;
 
-  let distance = 0;
-  for (const x of [minX, maxX]) {
-    for (const z of [minZ, maxZ]) {
-      // The top corners allow for the height of a jump.
-      for (const y of [0, tuning.jump.height + tuning.body.height]) {
-        const corner = new Vector3(x, y, z).sub(target);
-        const toward = corner.dot(back);
-        distance = Math.max(
-          distance,
-          Math.abs(corner.x) / halfWidth + toward,
-          Math.abs(corner.dot(up)) / halfHeight + toward,
-        );
-      }
-    }
+/** Follows one player from behind. */
+export class FollowCamera {
+  private height = 0;
+  private shaking = 0;
+
+  constructor(private readonly camera: PerspectiveCamera) {}
+
+  /** Shakes the view. `strength` is about how many metres it moves. */
+  shake(strength: number): void {
+    this.shaking = Math.max(this.shaking, strength);
   }
 
-  camera.position.copy(target).addScaledVector(back, distance);
-  camera.lookAt(target);
+  follow(player: { x: number; y: number; z: number }, look: Look, elapsed: number): void {
+    // Jumps move the view less than the player, and it never drops far below the island.
+    this.height = mix(this.height, Math.max(player.y, -1.5), 1 - Math.exp(-RISE_RATE * elapsed));
+    this.shaking *= Math.exp(-SHAKE_FADE * elapsed);
+
+    const flat = Math.cos(look.tilt);
+    const x = Math.cos(look.turn);
+    const z = Math.sin(look.turn);
+    const pivotY = this.height + PIVOT_HEIGHT;
+    const jolt = () => (Math.random() - 0.5) * 2 * this.shaking;
+    this.camera.position.set(
+      player.x - x * flat * DISTANCE + jolt(),
+      pivotY + Math.sin(look.tilt) * DISTANCE + jolt(),
+      player.z - z * flat * DISTANCE + jolt(),
+    );
+    this.camera.lookAt(player.x, pivotY, player.z);
+  }
 }

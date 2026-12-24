@@ -3,28 +3,96 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sky Heist</title>
+    <title>Sky Warden</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <canvas id="game"></canvas>
-    <pre id="readout" class="panel"></pre>
-    <dl id="controls" class="panel">
-      <dt>Move</dt>
-      <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, arrow keys or left stick</dd>
-      <dt>Jump</dt>
-      <dd><kbd>Space</kbd> <kbd>/</kbd> or bottom button</dd>
-      <dt>Dash</dt>
-      <dd><kbd>F</kbd> <kbd>.</kbd> or right trigger</dd>
-      <dt>Shove</dt>
-      <dd><kbd>G</kbd> <kbd>,</kbd> or left button</dd>
-      <dt>Crown on or off</dt>
-      <dd><kbd>C</kbd></dd>
-      <dt>Reset</dt>
-      <dd><kbd>R</kbd></dd>
-    </dl>
-    <p id="paused" hidden>Paused. Click or press a key to continue.</p>
+
+    <div id="display">
+      <div id="hurt"></div>
+      <div id="warden">
+        <span id="warden-name">The Warden</span>
+        <div id="warden-health" class="bar" role="meter" aria-labelledby="warden-name"></div>
+      </div>
+      <div id="aim"></div>
+      <p id="note"></p>
+      <dl id="tally" class="panel">
+        <dt>Swipes parried</dt>
+        <dd id="swipes-parried"></dd>
+        <dt>Rocks parried</dt>
+        <dd id="rocks-parried"></dd>
+      </dl>
+      <div id="player" class="panel">
+        <div>
+          <p><span id="player-name">Health</span> <span id="player-number"></span></p>
+          <div id="player-health" class="bar" role="meter" aria-labelledby="player-name"></div>
+        </div>
+        <div id="dash">
+          <span id="dash-wait"></span>
+          <small>Dash</small>
+        </div>
+      </div>
+      <p id="no-capture" class="panel" hidden>
+        Your browser did not let the game hold on to the mouse, so turning stops at the edge of the
+        window.
+      </p>
+    </div>
+
+    <main id="screen">
+      <h1 id="title"></h1>
+      <p id="summary"></p>
+
+      <div id="help">
+        <section>
+          <h2>Gold ring means parry</h2>
+          <p>
+            A gold ring closes on you before every hit. Press the
+            <strong>right mouse button</strong> when it meets the small ring at your feet.
+          </p>
+          <p>
+            Do it right and you take no damage, and rocks fly back at the Warden. Miss, and you are
+            stuck for half a second.
+          </p>
+        </section>
+        <dl>
+          <dt>Look and aim</dt>
+          <dd>Mouse</dd>
+          <dt>Attack</dt>
+          <dd>Hold the left button</dd>
+          <dt>Parry</dt>
+          <dd>Right button</dd>
+          <dt>Move</dt>
+          <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
+          <dt>Dash</dt>
+          <dd><kbd>Shift</kbd></dd>
+          <dt>Jump</dt>
+          <dd><kbd>Space</kbd></dd>
+          <dt>Pause</dt>
+          <dd><kbd>Esc</kbd></dd>
+        </dl>
+        <label id="speed">
+          Mouse speed
+          <input id="mouse-speed" type="range" min="-2" max="2" step="0.1" value="0" />
+        </label>
+      </div>
+
+      <dl id="results" hidden>
+        <dt>Time</dt>
+        <dd id="result-time"></dd>
+        <dt>Swipes parried</dt>
+        <dd id="result-swipes"></dd>
+        <dt>Rocks parried</dt>
+        <dd id="result-rocks"></dd>
+        <dt>Health the Warden had left</dt>
+        <dd id="result-warden"></dd>
+      </dl>
+
+      <button id="play" type="button"></button>
+      <p id="needs-mouse">This game needs a mouse and keyboard, so open it on a computer.</p>
+    </main>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

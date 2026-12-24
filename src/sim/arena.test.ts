@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { tuning } from '../tuning';
 import { Arena, gridToWorld, worldToGrid } from './arena';
 
 describe('arena', () => {
@@ -15,23 +16,25 @@ describe('arena', () => {
     }
   });
 
-  it('builds outer islands of 19 tiles with a 4 m gap between neighbours', () => {
-    const arena = new Arena([
-      { q: 0, r: 0, rings: 2 },
-      { q: 7, r: 0, rings: 2 },
-    ]);
-    expect(arena.tiles).toHaveLength(38);
-    expect(arena.tileAt(4.99, 0)).toBeDefined();
-    expect(arena.tileAt(5.01, 0)).toBeUndefined();
-    expect(arena.tileAt(8.99, 0)).toBeUndefined();
-    expect(arena.tileAt(9.01, 0)).toBeDefined();
+  it('builds the island in the design doc: 120 tiles, 26 m across, around the Warden', () => {
+    const arena = new Arena({ ...tuning.island, core: tuning.warden.radius });
+    expect(arena.tiles).toHaveLength(120);
+    expect(arena.tileAt(12.99, 0)).toBeDefined();
+    expect(arena.tileAt(13.01, 0)).toBeUndefined();
+    expect(arena.tileAt(0, 0)).toBeUndefined();
+    // Everywhere a player can stand next to the Warden has ground under it.
+    for (let degree = 0; degree < 360; degree++) {
+      const angle = (degree * Math.PI) / 180;
+      const closest = tuning.warden.radius + tuning.body.radius;
+      expect(arena.tileAt(closest * Math.cos(angle), closest * Math.sin(angle))).toBeDefined();
+    }
   });
 
   it('keeps a body beside the rock and stops it moving inward', () => {
-    const arena = new Arena([{ q: 0, r: 0, rings: 0 }]);
+    const arena = new Arena({ firstRing: 0, lastRing: 0, core: 0 });
     const position = { x: 0.9, z: 0 };
     const velocity = { x: -5, z: 2 };
-    arena.pushOut(position, velocity, 0.4);
+    arena.pushOutOfTiles(position, velocity, 0.4);
     expect(position.x).toBeCloseTo(1.4);
     expect(velocity.x).toBeCloseTo(0);
     expect(velocity.z).toBeCloseTo(2);

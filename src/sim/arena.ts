@@ -12,9 +12,12 @@ export interface Tile extends Point {
   r: number;
 }
 
-export interface Island extends Point {
-  /** Rings of tiles around the middle one. */
-  rings: number;
+export interface IslandShape {
+  /** The first ring that has tiles. Ring 0 is the single tile in the middle. */
+  firstRing: number;
+  lastRing: number;
+  /** Radius of the solid middle that nobody can walk through, or 0 for none. */
+  core: number;
 }
 
 /** Directions to the six neighbours of a tile, in grid coordinates. */
@@ -57,20 +60,18 @@ export function worldToGrid(x: number, z: number): { q: number; r: number } {
 
 const key = (q: number, r: number) => `${q},${r}`;
 
-/** The islands. All tiles are at height 0. */
+/** The floating island. All tiles are at height 0. */
 export class Arena {
-  readonly islands: Island[] = [];
+  private readonly core: number;
   private readonly standing = new Map<string, Tile>();
 
-  constructor(islands: { q: number; r: number; rings: number }[]) {
-    for (const { q, r, rings } of islands) {
-      this.islands.push({ ...gridToWorld(q, r), rings });
-      for (let dq = -rings; dq <= rings; dq++) {
-        for (let dr = -rings; dr <= rings; dr++) {
-          if (Math.abs(dq + dr) > rings) continue;
-          const tile = { q: q + dq, r: r + dr };
-          this.standing.set(key(tile.q, tile.r), { ...tile, ...gridToWorld(tile.q, tile.r) });
-        }
+  constructor({ firstRing, lastRing, core }: IslandShape) {
+    this.core = core;
+    for (let q = -lastRing; q <= lastRing; q++) {
+      for (let r = -lastRing; r <= lastRing; r++) {
+        const ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+        if (ring < firstRing || ring > lastRing) continue;
+        this.standing.set(key(q, r), { q, r, ...gridToWorld(q, r) });
       }
     }
   }
@@ -85,11 +86,23 @@ export class Arena {
   }
 
   /**
-   * Keeps a body that is below the tiles from passing through their sides.
+   * Keeps a body out of the solid middle, so that it slides along the side.
    * Moves `position` out until it is `clearance` away and removes any
-   * `velocity` heading into the side.
+   * `velocity` heading in.
    */
-  pushOut(position: Point, velocity: Point, clearance: number): void {
+  pushOutOfCore(position: Point, velocity: Point, clearance: number): void {
+    const closest = this.core + clearance;
+    const distance = Math.hypot(position.x, position.z);
+    if (this.core === 0 || distance >= closest) return;
+    const out =
+      distance > 0 ? { x: position.x / distance, z: position.z / distance } : { x: 1, z: 0 };
+    position.x = out.x * closest;
+    position.z = out.z * closest;
+    stopAgainst(out, velocity);
+  }
+
+  /** The same for a body that is below the tiles, against the sides of the tiles. */
+  pushOutOfTiles(position: Point, velocity: Point, clearance: number): void {
     // A second pass settles the inner corner between two tiles.
     for (let pass = 0; pass < 2; pass++) {
       const { q, r } = worldToGrid(position.x, position.z);
@@ -109,12 +122,16 @@ export class Arena {
         if (overlap <= 0) continue;
         position.x += nearest.x * overlap;
         position.z += nearest.z * overlap;
-        const inward = velocity.x * nearest.x + velocity.z * nearest.z;
-        if (inward < 0) {
-          velocity.x -= nearest.x * inward;
-          velocity.z -= nearest.z * inward;
-        }
+        stopAgainst(nearest, velocity);
       }
     }
   }
+}
+
+/** Removes the part of `velocity` that heads into a surface facing `out`. */
+function stopAgainst(out: Point, velocity: Point): void {
+  const inward = velocity.x * out.x + velocity.z * out.z;
+  if (inward >= 0) return;
+  velocity.x -= out.x * inward;
+  velocity.z -= out.z * inward;
 }

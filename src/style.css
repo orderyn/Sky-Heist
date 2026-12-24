@@ -1,63 +1,320 @@
+:root {
+  --panel: rgb(18 27 38 / 0.74);
+  --gold: #ffd23c;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 html,
 body {
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #9fd3ee;
+  background: #a9d5ee;
   color: #fff;
-  font: 14px/1.5 system-ui, sans-serif;
+  font: 16px/1.5 system-ui, sans-serif;
 }
 
 canvas {
   display: block;
 }
 
-.panel {
-  position: fixed;
-  left: 16px;
+h1,
+h2,
+p,
+dl,
+dd {
   margin: 0;
-  padding: 10px 14px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.panel {
   border-radius: 8px;
-  background: rgb(20 32 44 / 0.8);
+  background: var(--panel);
 }
 
-#readout {
-  top: 16px;
-  font: 13px/1.5 ui-monospace, monospace;
+.bar {
+  height: 14px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: rgb(8 14 20 / 0.75);
 }
 
-#controls {
-  bottom: 16px;
+.bar::before {
+  content: '';
+  display: block;
+  width: calc(var(--left, 1) * 100%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--fill);
+}
+
+/* While playing */
+
+#display {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgb(10 20 30 / 0.55);
+  pointer-events: none;
+  user-select: none;
+}
+
+#hurt {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  box-shadow: inset 0 0 110px 6px rgb(214 30 20 / 0.7);
+}
+
+#warden {
+  --fill: #d9473c;
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px;
+  align-items: center;
+  /* Leaves room for the parry counter beside it. */
+  width: min(620px, 100vw - 430px);
+  translate: -50%;
+}
+
+#aim {
+  position: absolute;
+  top: 33%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgb(10 20 30 / 0.6);
+}
+
+#note {
+  position: absolute;
+  top: 40%;
+  width: 100%;
+  font-size: 26px;
+  font-weight: 700;
+  text-align: center;
+}
+
+#note.good {
+  color: var(--gold);
+}
+
+#note.steady {
+  opacity: 1 !important;
+}
+
+#tally {
+  position: absolute;
+  top: 14px;
+  right: 16px;
   display: grid;
   grid-template-columns: auto auto;
-  column-gap: 14px;
+  gap: 2px 14px;
+  padding: 10px 14px;
+  font-size: 14px;
 }
 
-#controls dt {
+#tally dt {
+  font-weight: 400;
+}
+
+#tally dd {
+  text-align: right;
+}
+
+#player {
+  --fill: #63c768;
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 18px;
+  align-items: center;
+  width: min(380px, 92vw);
+  padding: 10px 14px;
+  translate: -50%;
+}
+
+#player p {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+#dash {
+  width: 52px;
+  text-align: center;
+}
+
+#dash span {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.16);
+}
+
+#dash.ready span {
+  background: var(--gold);
+  color: #2a2208;
+  text-shadow: none;
+}
+
+#dash small {
+  font-weight: 400;
+}
+
+@media (width < 800px) {
+  #warden {
+    width: 92vw;
+  }
+
+  #tally {
+    top: 48px;
+  }
+}
+
+#no-capture {
+  position: absolute;
+  bottom: 20px;
+  left: 16px;
+  width: 240px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* Before, between and after fights */
+
+#screen {
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  justify-content: safe center;
+  width: clamp(300px, 42vw, 420px);
+  padding: 28px;
+  background: rgb(18 27 38 / 0.88);
+}
+
+h1 {
+  font-size: 40px;
+  line-height: 1.05;
+}
+
+h2 {
+  margin-bottom: 4px;
+  color: var(--gold);
+  font-size: 18px;
+}
+
+#summary {
+  font-size: 18px;
+}
+
+/* In a low window this part scrolls, so the button below it stays in view. */
+#help {
+  display: grid;
+  gap: 18px;
+  overflow-y: auto;
+}
+
+section p + p {
+  margin-top: 8px;
+}
+
+#help dl,
+#results {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 18px;
+}
+
+#help dt,
+#results dt {
+  color: #b9c6d2;
+}
+
+#results dd {
   font-weight: 600;
-}
-
-#controls dd {
-  margin: 0;
 }
 
 kbd {
   display: inline-block;
-  min-width: 1em;
-  padding: 0 5px;
+  min-width: 1.7em;
+  padding: 0 7px;
   border-radius: 4px;
   background: rgb(255 255 255 / 0.18);
-  font: 12px/1.6 ui-monospace, monospace;
+  font: 13px/1.7 ui-monospace, monospace;
   text-align: center;
 }
 
-#paused {
-  position: fixed;
-  inset: 40% 0 auto;
-  margin: 0 auto;
-  width: fit-content;
+#speed {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  color: #b9c6d2;
+}
+
+#speed input {
+  flex: 1;
+  accent-color: var(--gold);
+}
+
+button {
+  flex: none;
   padding: 14px 22px;
+  border: 0;
   border-radius: 8px;
-  background: rgb(20 32 44 / 0.9);
-  font-size: 18px;
+  background: var(--gold);
+  color: #2a2208;
+  font: 700 18px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+#needs-mouse {
+  display: none;
+}
+
+/* Phones and tablets */
+@media not all and (any-pointer: fine) {
+  #screen {
+    width: 100vw;
+  }
+
+  #play,
+  #help {
+    display: none;
+  }
+
+  #needs-mouse {
+    display: block;
+  }
 }

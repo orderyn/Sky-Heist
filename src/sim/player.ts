@@ -3,24 +3,27 @@ import type { Arena, Point } from './arena';
 
 /** What a player asks for in one simulation step. */
 export interface Actions {
-  /** Movement, up to length 1. +x is right on screen, +z is toward the camera. */
+  /** Movement across the ground, up to length 1. */
   move: Point;
+  /** Unit direction the player looks in. */
+  aim: Point;
+  /** True for as long as the button is held. */
+  attack: boolean;
   /** True only on the step the button goes down. */
+  parry: boolean;
   jump: boolean;
   dash: boolean;
-  shove: boolean;
 }
-
-export const NO_ACTIONS: Actions = { move: { x: 0, z: 0 }, jump: false, dash: false, shove: false };
 
 /** Timers count whole simulation steps, so they are exact and repeatable. */
 export interface Player {
   position: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
-  /** Unit direction the player looks in. Dashes and shoves go this way. */
+  /** Unit direction the player looks in. Attacks go this way. */
   facing: Point;
-  wearsCrown: boolean;
   grounded: boolean;
+  /** A player at 0 is down and cannot act. */
+  health: number;
 
   jumpPressLeft: number;
   edgeGraceLeft: number;
@@ -29,41 +32,66 @@ export interface Player {
   dashDirection: Point;
   dashCooldown: number;
 
-  shoveCooldown: number;
-  pushLeft: number;
-  pushDirection: Point;
+  attackCooldown: number;
+  /** Steps left in which a hit is parried. */
+  parryLeft: number;
+  /** Steps left of being stuck after a parry that cancelled nothing. */
+  stuckLeft: number;
+  /** Steps since something last hurt the player. */
+  sinceHurt: number;
 
   /** Steps until the player comes back, or 0 while they are in play. */
   respawnLeft: number;
   spawn: Point;
 }
 
+/** Starts a player at `spawn`, looking at the middle of the island. */
 export function createPlayer(spawn: Point): Player {
+  const distance = Math.hypot(spawn.x, spawn.z);
+  const facing =
+    distance > 0 ? { x: -spawn.x / distance, z: -spawn.z / distance } : { x: 1, z: 0 };
   return {
     position: { x: spawn.x, y: 0, z: spawn.z },
     velocity: { x: 0, y: 0, z: 0 },
-    facing: { x: 1, z: 0 },
-    wearsCrown: false,
+    facing,
     grounded: true,
+    health: tuning.health,
     jumpPressLeft: 0,
     edgeGraceLeft: 0,
     dashLeft: 0,
-    dashDirection: { x: 1, z: 0 },
+    dashDirection: facing,
     dashCooldown: 0,
-    shoveCooldown: 0,
-    pushLeft: 0,
-    pushDirection: { x: 1, z: 0 },
+    attackCooldown: 0,
+    parryLeft: 0,
+    stuckLeft: 0,
+    sinceHurt: Infinity,
     respawnLeft: 0,
     spawn,
   };
 }
 
-const countDown = (left: number) => Math.max(0, left - 1);
+/** Puts a player who fell off back at their start. */
+export function returnToIsland(player: Player): void {
+  Object.assign(player, createPlayer(player.spawn), { health: player.health });
+}
+
+/** False for a player who is down, waiting to come back, or already falling past the edge. */
+export const inPlay = (player: Player) =>
+  player.health > 0 && player.respawnLeft === 0 && player.position.y >= 0;
+
+/** What a player does when they ask for nothing, or are not able to act. */
+export const standStill = (aim: Point): Actions => ({
+  move: { x: 0, z: 0 },
+  aim,
+  attack: false,
+  parry: false,
+  jump: false,
+  dash: false,
+});
+
+export const countDown = (left: number) => Math.max(0, left - 1);
 
 const jumpSpeed = () => Math.sqrt(2 * tuning.jump.gravity * tuning.jump.height);
-
-export const topSpeed = (player: Player) =>
-  player.wearsCrown ? tuning.run.crownSpeed : tuning.run.speed;
 
 /** Moves one player by one step. */
 export function movePlayer(player: Player, actions: Actions, arena: Arena): void {
@@ -72,9 +100,7 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena): void
   player.dashCooldown = countDown(player.dashCooldown);
   if (actions.jump) player.jumpPressLeft = steps(tuning.jump.earlyPress) + 1;
 
-  const pushed = player.pushLeft > 0;
-  if (pushed) applyPush(player);
-  else steer(player, actions);
+  steer(player, actions);
   const dashing = player.dashLeft > 0;
 
   const heightBefore = position.y;
@@ -86,35 +112,35 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena): void
     velocity.y -= tuning.jump.gravity * STEP;
   }
 
+  arena.pushOutOfCore(position, velocity, tuning.body.radius);
   settle(player, arena, heightBefore);
 
   player.jumpPressLeft = countDown(player.jumpPressLeft);
-  player.pushLeft = countDown(player.pushLeft);
   if (dashing) {
     player.dashLeft -= 1;
     if (player.dashLeft === 0) {
-      velocity.x = player.dashDirection.x * topSpeed(player);
-      velocity.z = player.dashDirection.z * topSpeed(player);
+      velocity.x = player.dashDirection.x * tuning.run.speed;
+      velocity.z = player.dashDirection.z * tuning.run.speed;
     }
   }
 }
 
-/** Running, dashing and jumping, for a player who is in control. */
 function steer(player: Player, actions: Actions): void {
   const { velocity } = player;
+  player.facing = actions.aim;
 
   const length = Math.hypot(actions.move.x, actions.move.z);
   const scale = length > 1 ? 1 / length : 1;
   const move = { x: actions.move.x * scale, z: actions.move.z * scale };
 
-  if (length > 0 && player.dashLeft === 0) {
-    player.facing = { x: actions.move.x / length, z: actions.move.z / length };
-  }
-
   if (actions.dash && player.dashCooldown === 0) {
     player.dashLeft = steps(tuning.dash.duration);
     player.dashCooldown = steps(tuning.dash.cooldown);
-    player.dashDirection = player.facing;
+    // Without a movement key held, a dash goes where the player looks.
+    player.dashDirection =
+      length > 0
+        ? { x: actions.move.x / length, z: actions.move.z / length }
+        : { ...player.facing };
   }
 
   if (player.dashLeft > 0) {
@@ -127,8 +153,8 @@ function steer(player: Player, actions: Actions): void {
   const acceleration = player.grounded
     ? tuning.run.groundAcceleration
     : tuning.run.airAcceleration;
-  const changeX = move.x * topSpeed(player) - velocity.x;
-  const changeZ = move.z * topSpeed(player) - velocity.z;
+  const changeX = move.x * tuning.run.speed - velocity.x;
+  const changeZ = move.z * tuning.run.speed - velocity.z;
   const change = Math.hypot(changeX, changeZ);
   const portion = change > acceleration * STEP ? (acceleration * STEP) / change : 1;
   velocity.x += changeX * portion;
@@ -140,14 +166,6 @@ function steer(player: Player, actions: Actions): void {
     player.jumpPressLeft = 0;
     player.edgeGraceLeft = 0;
   }
-}
-
-/** Slides a shoved player, fast at first, so that the push covers its full distance. */
-function applyPush(player: Player): void {
-  const total = steps(tuning.shove.stun);
-  const speed = (tuning.shove.push * 2 * (player.pushLeft - 0.5)) / (total * total * STEP);
-  player.velocity.x = player.pushDirection.x * speed;
-  player.velocity.z = player.pushDirection.z * speed;
 }
 
 /** Lands the player, lets them walk off an edge, or keeps them out of the rock. */
@@ -170,13 +188,6 @@ function settle(player: Player, arena: Arena, heightBefore: number): void {
     // The body has a round bottom, so it slides clear of the edge as it sinks.
     const { radius } = tuning.body;
     const above = Math.max(0, radius + position.y);
-    arena.pushOut(position, velocity, Math.sqrt(radius * radius - above * above));
+    arena.pushOutOfTiles(position, velocity, Math.sqrt(radius * radius - above * above));
   }
-}
-
-/** Starts pushing a player who has been shoved. */
-export function startPush(player: Player, direction: Point): void {
-  player.pushLeft = steps(tuning.shove.stun);
-  player.pushDirection = direction;
-  player.dashLeft = 0;
 }

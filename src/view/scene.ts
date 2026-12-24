@@ -1,169 +1,184 @@
 import {
-  BoxGeometry,
-  CapsuleGeometry,
-  CircleGeometry,
-  Color,
-  CylinderGeometry,
   DirectionalLight,
-  Group,
+  Fog,
   HemisphereLight,
-  InstancedMesh,
-  Matrix4,
-  Mesh,
-  MeshBasicMaterial,
-  MeshLambertMaterial,
+  PCFShadowMap,
   PerspectiveCamera,
   Scene,
+  Vector3,
   WebGLRenderer,
 } from 'three';
-import type { Arena } from '../sim/arena';
-import type { Player } from '../sim/player';
-import type { World } from '../sim/world';
-import { steps, tuning } from '../tuning';
-import { frameTiles } from './camera';
+import type { Point } from '../sim/arena';
+import type { Fight, FightEvent } from '../sim/fight';
+import { tuning } from '../tuning';
+import { FollowCamera, type Look } from './camera';
+import { Chips, ParryBurst, Warnings } from './effects';
+import { Giant } from './giant';
+import { Hero } from './hero';
+import { createIsland, createSky, HAZE } from './island';
+import { mix } from './shapes';
 
-const COLORS = {
-  sky: 0x9fd3ee,
-  grass: [0x7cc46b, 0x74bc63, 0x84cb73],
-  rock: 0x8a7461,
-  crown: 0xffc928,
-  players: [0xe8503a, 0x9aa3ad],
-};
-
-const TILE_THICKNESS = 0.5;
-const SHOVE_SHOWN_FOR = steps(0.15);
-/** Moving farther than this in one step is a respawn, so it is not smoothed. */
+const STONE = 0x8b857b;
+const SPARK = 0xffd23c;
+/** Moving farther than this in one step is a return to the island, so it is not smoothed. */
 const JUMP_CUT = 1;
+/** Sharper than this costs more than it shows on a laptop's own graphics. */
+const MOST_PIXELS = 1.5;
 
-interface Body {
-  group: Group;
-  arms: Mesh;
-  crown: Mesh;
-  shadow: Mesh;
-  /** Where the player was one step ago, for smooth motion between steps. */
-  before: { x: number; y: number; z: number };
-}
-
-/** Draws the world. It reads the game state and never changes it. */
+/** Draws a fight through the eyes of its first player. It reads the game state and never changes it. */
 export class SceneView {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(35, 1, 1, 200);
-  private readonly bodies: Body[];
+  private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.1, 400);
+  private readonly follow = new FollowCamera(this.camera);
+  private readonly giant = new Giant();
+  private readonly hero = new Hero();
+  private readonly warnings = new Warnings();
+  private readonly burst = new ParryBurst();
+  private readonly chips = new Chips();
+  private fight: Fight;
+  /** The state one step ago, for smooth motion between steps. */
+  private before: { x: number; y: number; z: number; heading: number };
+  /** Width in pixels that a menu covers on the left. The picture moves over to make room for it. */
+  menuWidth = 0;
+  private madeRoom = 0;
 
-  constructor(
-    canvas: HTMLCanvasElement,
-    private readonly world: World,
-  ) {
+  constructor(canvas: HTMLCanvasElement, fight: Fight) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
-    this.scene.background = new Color(COLORS.sky);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
 
-    const sun = new DirectionalLight(0xffffff, 2.2);
-    sun.position.set(-6, 14, 8);
-    this.scene.add(sun, new HemisphereLight(0xffffff, 0x8a7461, 1.6));
+    const sun = new DirectionalLight(0xfff3dd, 2.7);
+    sun.position.set(16, 24, 13);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.04;
+    const { camera } = sun.shadow;
+    camera.left = camera.bottom = -17;
+    camera.right = camera.top = 17;
+    camera.far = 70;
 
-    this.addIslands(world.arena);
-    this.bodies = world.players.map((player, index) => this.addBody(player, index));
+    this.scene.fog = new Fog(HAZE, 34, 130);
+    this.scene.add(
+      sun,
+      new HemisphereLight(0xe6f4ff, 0x8f7f6b, 1.55),
+      createSky(),
+      createIsland(fight.arena.tiles),
+      this.giant.group,
+      this.hero.group,
+      this.warnings.group,
+      this.burst.band.mesh,
+      this.chips.mesh,
+    );
 
-    const resize = () => {
-      this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-      this.renderer.setSize(innerWidth, innerHeight);
-      this.camera.aspect = innerWidth / innerHeight;
-      this.camera.updateProjectionMatrix();
-      frameTiles(this.camera, world.arena.tiles);
-    };
-    addEventListener('resize', resize);
-    resize();
+    this.fight = fight;
+    this.before = this.now();
+    addEventListener('resize', () => this.fitWindow());
+    this.fitWindow();
+  }
+
+  /** Draws another fight from now on. */
+  show(fight: Fight): void {
+    this.fight = fight;
+    this.before = this.now();
+    this.giant.reset();
   }
 
   /** Call just before each simulation step. */
   beforeStep(): void {
-    this.world.players.forEach((player, index) => {
-      this.bodies[index]!.before = { ...player.position };
-    });
+    this.before = this.now();
   }
 
-  /** Draws the moment `portion` of the way from the previous step to the current one. */
-  draw(portion: number): void {
-    this.world.players.forEach((player, index) => {
-      this.placeBody(this.bodies[index]!, player, portion);
-    });
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  private addIslands(arena: Arena): void {
-    const corner = tuning.tile.width / Math.sqrt(3);
-    const tiles = arena.tiles;
-    const mesh = new InstancedMesh(
-      new CylinderGeometry(corner * 0.97, corner * 0.97, TILE_THICKNESS, 6),
-      new MeshLambertMaterial(),
-      tiles.length,
-    );
-    tiles.forEach((tile, index) => {
-      mesh.setMatrixAt(index, new Matrix4().makeTranslation(tile.x, -TILE_THICKNESS / 2, tile.z));
-      const shade = (((tile.q - tile.r) % 3) + 3) % 3;
-      mesh.setColorAt(index, new Color(COLORS.grass[shade]));
-    });
-    this.scene.add(mesh);
-
-    const rock = new MeshLambertMaterial({ color: COLORS.rock, flatShading: true });
-    for (const island of arena.islands) {
-      const width = island.rings * tuning.tile.width;
-      const cone = new Mesh(new CylinderGeometry(width + 0.4, width * 0.6, 4, 6), rock);
-      cone.position.set(island.x, -TILE_THICKNESS - 2, island.z);
-      // Lines the rock's corners up with the island's.
-      cone.rotation.y = Math.PI / 6;
-      this.scene.add(cone);
+  /** Call for everything that happened in a simulation step. */
+  react(event: FightEvent): void {
+    const { giant, hero, chips, follow } = this;
+    const player = this.fight.players[0]!;
+    const { x, y, z } = player.position;
+    const body = new Vector3(x, y + 1, z);
+    switch (event.type) {
+      case 'swing': {
+        hero.swing();
+        if (!event.hit) break;
+        giant.showHurt();
+        const out = new Vector3(x, 0, z).normalize();
+        const struck = out.clone().multiplyScalar(tuning.warden.radius - 0.3).setY(1.3);
+        chips.burst(struck, STONE, 6, out.multiplyScalar(2.5));
+        break;
+      }
+      case 'parried':
+        this.burst.start(player.position);
+        chips.burst(body, SPARK, 16, new Vector3(0, 1.5, 0), 0.09);
+        follow.shake(0.14);
+        break;
+      case 'hurt':
+        hero.showHurt();
+        follow.shake(0.32);
+        if (event.kind === 'rock') chips.burst(body, STONE, 14, new Vector3(0, 1, 0));
+        break;
+      case 'rockReturned': {
+        giant.showHurt();
+        const chest = giant.chest(player.position);
+        chips.burst(chest, STONE, 18, new Vector3(chest.x, 1, chest.z), 0.2);
+        follow.shake(0.1);
+        break;
+      }
+      case 'won':
+        giant.collapse();
+        chips.burst(new Vector3(0, 4, 0), STONE, 60, new Vector3(0, 3, 0), 0.4);
+        follow.shake(0.5);
+        break;
     }
   }
 
-  private addBody(player: Player, index: number): Body {
-    const { radius, height } = tuning.body;
-    const material = new MeshLambertMaterial({ color: COLORS.players[index] });
-    const group = new Group();
-
-    const torso = new Mesh(new CapsuleGeometry(radius, height - 2 * radius, 4, 12), material);
-    torso.position.y = height / 2;
-    const visor = new Mesh(
-      new BoxGeometry(0.2, 0.18, 0.5),
-      new MeshLambertMaterial({ color: 0x23303d }),
-    );
-    visor.position.set(radius - 0.05, height * 0.72, 0);
-    const arms = new Mesh(new BoxGeometry(0.9, 0.22, 0.7), material);
-    arms.position.set(radius + 0.35, height * 0.5, 0);
-    const crown = new Mesh(
-      new CylinderGeometry(0.34, 0.26, 0.28, 6, 1, true),
-      new MeshLambertMaterial({ color: COLORS.crown, side: 2, flatShading: true }),
-    );
-    crown.position.y = height + 0.08;
-    group.add(torso, visor, arms, crown);
-
-    const shadow = new Mesh(
-      new CircleGeometry(radius * 1.1, 20).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }),
-    );
-    this.scene.add(group, shadow);
-    return { group, arms, crown, shadow, before: { ...player.position } };
-  }
-
-  private placeBody(body: Body, player: Player, portion: number): void {
-    const { group, before } = body;
+  /** Draws the moment `portion` of the way from the previous step to the current one. */
+  draw(portion: number, look: Look, elapsed: number): void {
+    const { fight, before, camera } = this;
+    const player = fight.players[0]!;
     const { position } = player;
     const moved = Math.hypot(position.x - before.x, position.y - before.y, position.z - before.z);
     const along = moved > JUMP_CUT ? 1 : portion;
-    const between = (from: number, to: number) => from + (to - from) * along;
-    const x = between(before.x, position.x);
-    const y = between(before.y, position.y);
-    const z = between(before.z, position.z);
+    const at = {
+      x: mix(before.x, position.x, along),
+      y: mix(before.y, position.y, along),
+      z: mix(before.z, position.z, along),
+    };
+    const time = fight.time - 1 + portion;
 
-    group.visible = player.respawnLeft === 0;
-    group.position.set(x, y, z);
-    group.rotation.y = Math.atan2(-player.facing.z, player.facing.x);
-    body.crown.visible = player.wearsCrown;
-    body.arms.visible = player.shoveCooldown > steps(tuning.shove.cooldown) - SHOVE_SHOWN_FOR;
-
-    // The shadow sits straight below the player, and only where there is ground to land on.
-    body.shadow.visible = group.visible && y >= 0 && !!this.world.arena.tileAt(x, z);
-    body.shadow.position.set(x, 0.02, z);
+    this.follow.follow(at, look, elapsed);
+    this.makeRoom(elapsed);
+    const hidden = wardenBlocks(camera.position, at);
+    this.giant.pose(fight.warden, mix(before.heading, fight.warden.heading, portion), time, hidden, elapsed);
+    this.hero.pose(player, at, portion, elapsed);
+    this.warnings.draw(fight.warden, at, time);
+    this.burst.update(elapsed);
+    this.chips.update(elapsed);
+    this.renderer.render(this.scene, camera);
   }
+
+  private now() {
+    const { players, warden } = this.fight;
+    return { ...players[0]!.position, heading: warden.heading };
+  }
+
+  private makeRoom(elapsed: number): void {
+    this.madeRoom = mix(this.madeRoom, this.menuWidth, 1 - Math.exp(-9 * elapsed));
+    const aside = -this.madeRoom / 2;
+    this.camera.setViewOffset(innerWidth, innerHeight, aside, 0, innerWidth, innerHeight);
+  }
+
+  private fitWindow(): void {
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, MOST_PIXELS));
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.camera.aspect = innerWidth / innerHeight;
+  }
+}
+
+/** Whether the Warden stands on the line between the camera and a player. */
+function wardenBlocks(camera: Point, player: Point): boolean {
+  const x = player.x - camera.x;
+  const z = player.z - camera.z;
+  const along = -(camera.x * x + camera.z * z) / (x * x + z * z);
+  const nearest = Math.max(0, Math.min(1, along));
+  return Math.hypot(camera.x + x * nearest, camera.z + z * nearest) < tuning.warden.radius - 0.1;
 }
