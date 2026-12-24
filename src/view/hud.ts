@@ -99,6 +99,11 @@ export class Hud {
     setText(find('call-job'), call.job);
   }
 
+  /** Tells the player something for a moment. */
+  tell(text: string): void {
+    this.say(text, '');
+  }
+
   /** Call for everything that happened. `mine` is for what this player did, or what happened to them. */
   react(event: SessionEvent, mine: boolean, { arena, seat, player }: Session, tagSpot: TagSpot): void {
     if (event.type === 'broke') {

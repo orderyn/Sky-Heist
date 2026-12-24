@@ -66,6 +66,10 @@ class Band {
 const FEET = 0.78;
 const FAR = 3.1;
 
+/** The red tiles are warning enough of a Slam that goes past a player at `at`, and of what no parry stops. */
+export const isWorthARing = (attack: Attack, at: Place, arena: Arena) =>
+  canParry(attack.kind) && (attack.kind !== 'slam' || hits(attack, at, arena));
+
 /** The gold rings that warn of a hit. Press parry when the closing ring meets the small one. */
 export class Warnings {
   readonly group = new Group();
@@ -86,12 +90,9 @@ export class Warnings {
     const { warning } = tuning.warden;
     const { cue } = tuning.parry;
     const { parryWindow } = tuning.roles[roleIn(seat)];
-    // The red tiles are warning enough of a Slam that goes past the player, and of what no parry stops.
-    const isWorthARing = (attack: Attack) =>
-      canParry(attack.kind) && (attack.kind !== 'slam' || hits(attack, at, arena));
     const coming = attacks
       .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
-      .filter(isWorthARing)
+      .filter((attack) => isWorthARing(attack, at, arena))
       .sort((a, b) => a.landsAt - b.landsAt);
 
     this.group.position.set(at.x, Math.max(0, at.y) + 0.05, at.z);

@@ -1,36 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import type { Figure } from '../online/teammate';
-import { type Arena, type Cell, createArena, gridToWorld, PILLARS, type Stone } from '../sim/arena';
-import { createPlayer, type PlayerState } from '../sim/player';
-import { type Role, ROLES, roleIn } from '../sim/roles';
+import { type Cell, PILLARS, type Stone } from '../sim/arena';
+import type { PlayerState } from '../sim/player';
+import { type Role, ROLES } from '../sim/roles';
 import type { Strike } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import { callFor } from './calls';
+import { figure, ground, HERE, hole, NOW, strike, THERE } from './test-figures';
 
 type Situation = Parameters<typeof callFor>[0];
 
-const NOW = 1000;
-/** On the first island, and on the second. */
-const HERE = { q: 4, r: 0 };
-const THERE = { q: -4, r: 4 };
 const [TANK, DPS, SUB_DPS, HEALER] = [0, 1, 2, 3];
-
-function figure(seat: number, tile: Cell, state: Partial<PlayerState> = {}, name = ''): Figure {
-  const at = { ...gridToWorld(tile.q, tile.r), y: 0 };
-  return {
-    seat,
-    name,
-    health: 100,
-    revival: 0,
-    away: false,
-    standIn: false,
-    state: { ...createPlayer(at, roleIn(seat)), ...state },
-    at,
-    time: NOW,
-    sinceAttack: Infinity,
-    sinceSkill: Infinity,
-  };
-}
 
 /** Someone at one of the tiles in the middle of a fight, with nothing going on. */
 function situation(role: Role, tile: Cell = HERE, state?: Partial<PlayerState>): Situation {
@@ -49,14 +28,7 @@ function situation(role: Role, tile: Cell = HERE, state?: Partial<PlayerState>):
   };
 }
 
-const ground = (change: Partial<Pick<Arena, 'holes' | 'losses' | 'stones'>> = {}) =>
-  Object.assign(createArena(), { time: NOW }, change);
-
-const strike = (kind: Strike['kind'], landsIn: number, change: Partial<Strike> = {}): Strike => {
-  return { id: 1, kind, ...HERE, startsAt: NOW - 1, landsAt: NOW + steps(landsIn), results: [], ...change };
-};
 const next = (kind: Strike['kind'], seconds: number) => ({ nextBigAttack: { kind, seconds } });
-const hole = { id: 1, ...HERE, fallsAt: NOW + 60, growsAt: NOW + 1200 };
 const pillars = (...goneFor: (number | undefined)[]) =>
   PILLARS.map((cell, index): Stone => {
     const gone = goneFor[index];

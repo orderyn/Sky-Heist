@@ -198,11 +198,22 @@
               <dd><kbd>Space</kbd></dd>
               <dt>Menu</dt>
               <dd><kbd>Esc</kbd></dd>
+              <dt>Sound on or off</dt>
+              <dd><kbd>M</kbd></dd>
             </dl>
             <label class="field">
               Mouse speed
               <input id="mouse-speed" type="range" min="-2" max="2" step="0.1" value="0" />
             </label>
+            <label class="field">
+              Sound
+              <input id="sound" type="range" min="0" max="1" step="0.05" value="0.8" />
+            </label>
+            <label class="field">
+              Music
+              <input id="music" type="range" min="0" max="1" step="0.05" value="0.6" />
+            </label>
+            <p id="muted" hidden>The sound is off. Press <kbd>M</kbd> to turn it on.</p>
             <label id="test">
               <input id="lag" type="checkbox" />
               Add 150 ms of lag, to try parrying on a slow connection

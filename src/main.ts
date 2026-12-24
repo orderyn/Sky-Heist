@@ -4,8 +4,10 @@ import { type Line, LocalLine, SlowLine } from './online/line';
 import { findRoute, forgetRoom, isInvited } from './online/route';
 import { Session } from './online/session';
 import { ROLES } from './sim/roles';
+import { Sound } from './sound/sound';
 import { find, recall, remember, store } from './view/dom';
 import { Hud } from './view/hud';
+import { Moves } from './view/moves';
 import { SceneView } from './view/scene';
 import { type ScreenName, Screens, type Situation } from './view/screens';
 
@@ -18,6 +20,8 @@ const canvas = find<HTMLCanvasElement>('game');
 const lagSwitch = find<HTMLInputElement>('lag');
 const scene = openView();
 const hud = new Hud();
+const sound = new Sound();
+const moves = new Moves();
 const controls = new Controls();
 const screens = new Screens(mainAction, otherAction, pickRole);
 const tagSpot: SceneView['tagSpot'] = (at, height) => scene.tagSpot(at, height);
@@ -145,6 +149,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => {
+  sound.hush(document.hidden);
   if (!document.hidden) return;
   pause();
   now.session.stepOut(now.withFriends ? performance.now() : ownTime);
@@ -166,6 +171,40 @@ remember(speed);
 speed.addEventListener('input', applySpeed);
 applySpeed();
 
+const volume = find<HTMLInputElement>('sound');
+const musicVolume = find<HTMLInputElement>('music');
+let muted = recall('muted') === 'yes';
+
+function applyVolumes(): void {
+  const [effects, music] = [volume, musicVolume].map((slider) => (muted ? 0 : slider.valueAsNumber));
+  sound.setVolumes({ effects: effects!, music: music! });
+  find('muted').hidden = !muted;
+}
+
+function mute(isMuted: boolean): void {
+  muted = isMuted;
+  store('muted', muted ? 'yes' : 'no');
+  applyVolumes();
+}
+
+for (const slider of [volume, musicVolume]) {
+  remember(slider);
+  slider.addEventListener('input', () => mute(false));
+}
+volume.addEventListener('change', () => sound.play('notice'));
+applyVolumes();
+
+for (const press of ['pointerdown', 'keydown']) addEventListener(press, () => sound.start(), true);
+addEventListener('click', ({ target }) => {
+  if (target instanceof Element && target.closest('button')) sound.play('click');
+});
+addEventListener('keydown', ({ code, repeat, target, ctrlKey, metaKey, altKey }) => {
+  const isTyping = target instanceof HTMLInputElement && target.type === 'text';
+  if (code !== 'KeyM' || repeat || isTyping || ctrlKey || metaKey || altKey) return;
+  mute(!muted);
+  hud.tell(muted ? 'Sound off' : 'Sound on');
+});
+
 let lastFrame = performance.now();
 
 function frame(time: number): void {
@@ -183,6 +222,7 @@ function frame(time: number): void {
     if (mine && event.type === 'returned') faceWarden();
     scene.react(event, session);
     hud.react(event, mine, session, tagSpot);
+    sound.react(event, session);
   }
 
   if (withFriends && session.watching) {
@@ -190,8 +230,11 @@ function frame(time: number): void {
     controls.easeTo({ x: -x, z: -z }, elapsed);
   }
   const spot = playing ? session.circleSpot(controls.read()) : undefined;
-  const view = { look: controls.look, menuWidth: screens.width, spot };
+  const steps = moves.look([session.me, ...session.team], elapsed);
+  for (const move of steps) sound.move(move, session);
+  const view = { look: controls.look, menuWidth: screens.width, spot, moves: steps };
   scene.draw(session, view, elapsed);
+  sound.update(session, controls.look, playing, elapsed);
   hud.show(playing);
   if (playing) hud.draw(session, tagSpot);
   screens.draw(now);

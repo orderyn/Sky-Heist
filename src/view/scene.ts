@@ -25,7 +25,7 @@ import { Ground } from './ground';
 import { ROLE_COLORS } from './figures';
 import { createHeroes } from './hero';
 import { Moods } from './mood';
-import { Moves } from './moves';
+import type { Move } from './moves';
 import { Shield } from './shield';
 import { type Kind, Shots } from './shots';
 import { Sky, SUN } from './sky';
@@ -84,6 +84,8 @@ export interface View {
   menuWidth: number;
   /** Where a healer's circle would go right now. */
   spot: Point | undefined;
+  /** What people's feet did since the last frame. */
+  moves: Move[];
 }
 
 /** A place in the window, in pixels. */
@@ -123,7 +125,6 @@ export class SceneView {
   private readonly preview = new Preview();
   private readonly revivals = new Revivals();
   private readonly spectacle = new Spectacle(this.moods.now);
-  private readonly moves = new Moves();
   private picture: Picture | undefined;
   private madeRoom: number | undefined;
 
@@ -429,7 +430,7 @@ export class SceneView {
   }
 
   /** Draws one frame. */
-  draw(picture: Picture, { look, menuWidth, spot }: View, elapsed: number): void {
+  draw(picture: Picture, { look, menuWidth, spot, moves }: View, elapsed: number): void {
     this.picture = picture;
     const { me, team, attacks, circles, arena, changesUntil } = picture;
     const { sight } = this.follow;
@@ -458,7 +459,7 @@ export class SceneView {
     this.preview.draw(spot);
     this.revivals.draw([me, ...team]);
     this.shots.update(elapsed, this.lightUp);
-    this.fillAir(picture, elapsed);
+    this.fillAir(picture, moves, elapsed);
     this.shocks.update(elapsed);
     for (const wave of [this.opening, this.turning, ...this.bursts]) wave.update(elapsed);
     this.chips.update(elapsed);
@@ -473,13 +474,11 @@ export class SceneView {
   };
 
   /** Everything that comes at a steady pace: dust under people's feet, sparks, fire, and what drifts on the wind. */
-  private fillAir(picture: Picture, elapsed: number): void {
-    const { spectacle, giant, moves, skyfall, camera } = this;
+  private fillAir(picture: Picture, moves: Move[], elapsed: number): void {
+    const { spectacle, giant, skyfall, camera } = this;
     const { me, team, strikes, phase, beaten, circles } = picture;
     const figures = [me, ...team];
-    for (const move of moves.look(figures, elapsed)) {
-      spectacle.move(move, ROLE_COLORS[roleIn(move.figure.seat)]);
-    }
+    for (const move of moves) spectacle.move(move, ROLE_COLORS[roleIn(move.figure.seat)]);
     for (const { seat, at, state } of figures) {
       if (state.dashLeft > 0) spectacle.streak(at, ROLE_COLORS[roleIn(seat)], elapsed, seat);
     }
