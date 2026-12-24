@@ -1,0 +1,33 @@
+# Runs Sky Warden on a server of your own. DEPLOY.md explains how.
+name: sky-warden
+
+services:
+  game:
+    image: ghcr.io/orderyn/sky-heist:latest
+    restart: unless-stopped
+    # Only the server itself can reach this port. Everyone else comes in over HTTPS.
+    ports:
+      - "127.0.0.1:${GAME_PORT:-8080}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: &logging
+      options: { max-size: 10m, max-file: "3" }
+
+  # Gets a certificate for the domain by itself, renews it, and passes everything on to the game.
+  https:
+    image: caddy:2-alpine
+    command: caddy reverse-proxy --from ${DOMAIN:?Put DOMAIN=your.domain in a file called .env next to compose.yaml} --to game:8080
+    restart: unless-stopped
+    depends_on:
+      game: { condition: service_healthy }
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - certificates:/data
+    logging: *logging
+
+volumes:
+  certificates:
