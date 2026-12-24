@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { scatter } from '../random';
 import { STEP, steps, tuning } from '../tuning';
-import { startingPlace } from './arena';
+import { startingPlace, tilesApart, worldToGrid } from './arena';
 import { Fight, type Fighter } from './fight';
 import { createPlayer } from './player';
 import { fullHealth, type Role, ROLES, roleIn } from './roles';
 import { StandIn } from './stand-in';
-import { createWarden, distanceFromWarden, isBehind } from './warden';
+import { type AttackResult, createWarden, distanceFromWarden, isBehind, isRed, type StrikeKind } from './warden';
 
 /** A fight of four stand-ins, or of three when one role does nothing. */
 function fightOf({ without, seed = 1 }: { without?: Role; seed?: number } = {}) {
@@ -18,7 +18,7 @@ function fightOf({ without, seed = 1 }: { without?: Role; seed?: number } = {}) 
       playedBy: role === without ? 'person' : 'standIn',
     }),
   );
-  const warden = createWarden(tuning.untilPhases.wardenHealth, startingPlace(0), scatter(seed));
+  const warden = createWarden(tuning.phase.wardenHealth, startingPlace(0), scatter(seed));
   const fight = new Fight(0, warden, fighters);
   fight.outcome = 'fighting';
   const standIns = fighters.flatMap(({ seat }) =>
@@ -36,15 +36,16 @@ function fightOf({ without, seed = 1 }: { without?: Role; seed?: number } = {}) 
 }
 
 describe('stand-ins', () => {
-  it('beat the Warden by themselves, and never fall off', () => {
-    for (const seed of [1, 2, 3]) {
+  it('beat the first phase by themselves in about the time of the design doc, and never fall', () => {
+    for (const seed of [1, 2, 3, 4]) {
       const { fight, fighters, run } = fightOf({ seed });
       let lowest = 0;
       run(300, () => {
         lowest = Math.min(lowest, ...fighters.map(({ position }) => position.y));
       });
       expect(fight.outcome).toBe('won');
-      expect(fight.duration * STEP).toBeGreaterThan(90);
+      expect(fight.duration * STEP).toBeGreaterThan(75);
+      expect(fight.duration * STEP).toBeLessThan(120);
       expect(lowest).toBe(0);
     }
   });
@@ -68,20 +69,104 @@ describe('stand-ins', () => {
     }
   });
 
-  it('save Breaker for the cracks', () => {
-    const { fight, warden, run } = fightOf();
-    const shattered: number[] = [];
-    let cracks = 0;
-    let last = 0;
-    run(60, () => {
-      if (fight.lastBreak && fight.lastBreak.id !== last) {
-        last = fight.lastBreak.id;
-        shattered.push(cracks);
-      }
-      cracks = warden.cracks;
+  it('save Breaker for the cracks, and for the opening after a parried Slam', () => {
+    const blows: { cracks: number; damage: number; at: number }[] = [];
+    let openings = 0;
+    for (const seed of [1, 2, 3]) {
+      const { fight, warden, run } = fightOf({ seed });
+      let cracks = 0;
+      run(100, () => {
+        const { lastBreak, duration } = fight;
+        const count = blows.length;
+        if (lastBreak && lastBreak.id === 1 + blows.filter(({ at }) => at > seed * 1e6).length) {
+          blows.push({ cracks, damage: lastBreak.damage, at: seed * 1e6 + duration });
+        }
+        if (blows.length > count) expect(cracks).toBeGreaterThanOrEqual(4);
+        cracks = warden.cracks;
+      });
+      openings += fight.slams.parried;
+    }
+    expect(openings).toBeGreaterThan(2);
+    // From behind a Warden that reels, five cracks are worth 1350.
+    const big = blows.filter(({ damage }) => damage >= 1125);
+    expect(big.length).toBeGreaterThanOrEqual(openings - 1);
+  });
+
+  /** How the big attacks of one kind ended for each role. */
+  const endings = (kind: StrikeKind, options: { without?: Role; seed?: number }, seconds = 100) => {
+    const { warden, run } = fightOf(options);
+    const all = new Map<number, (AttackResult | undefined)[]>();
+    run(seconds, () => {
+      for (const { id, kind: one, results } of warden.strikes) if (one === kind) all.set(id, results);
     });
-    expect(shattered.length).toBeGreaterThanOrEqual(5);
-    expect(Math.min(...shattered)).toBeGreaterThanOrEqual(4);
+    return (role: Role) => [...all.values()].map((results) => results[ROLES.indexOf(role)]);
+  };
+
+  it('get out of the way of a Slam, except for the tank, who parries about half', () => {
+    const ends = [1, 2, 3, 4, 5, 6].map((seed) => endings('slam', { seed }));
+    const tank = ends.flatMap((of) => of('tank'));
+    expect(tank.length).toBeGreaterThan(12);
+    expect(tank).not.toContain('avoided');
+    const share = tank.filter((result) => result === 'parried').length / tank.length;
+    expect(share).toBeGreaterThan(0.25);
+    expect(share).toBeLessThan(0.75);
+
+    // Without the tank, the fist comes down on the others.
+    const alone = endings('slam', { without: 'tank' });
+    for (const role of ['dps', 'subDps', 'healer'] as const) {
+      expect(alone(role).length).toBeGreaterThan(2);
+      expect(new Set(alone(role))).toEqual(new Set(['avoided']));
+    }
+  });
+
+  it('take their Shockmarks to the edge, far from each other', () => {
+    const { fight, warden, fighters, run } = fightOf();
+    const { arena } = fight;
+    let landed = 0;
+    run(70, () => {
+      const marks = warden.strikes.filter((one) => one.kind === 'mark' && one.landsAt === fight.time);
+      for (const [i, one] of marks.entries()) {
+        landed += 1;
+        const lost = arena.tiles.filter((tile) => tilesApart(tile, one) <= tuning.patch.rings);
+        expect(lost.length).toBeLessThanOrEqual(5);
+        for (const other of marks.slice(i + 1)) expect(tilesApart(one, other)).toBeGreaterThan(2);
+      }
+      // Everyone is hit by their own and by nobody else's.
+      for (const { position } of marks.length ? fighters : []) {
+        const cell = worldToGrid(position.x, position.z);
+        expect(marks.filter((one) => isRed(cell, 'mark', one))).toHaveLength(1);
+      }
+    });
+    expect(landed).toBe(8);
+  });
+
+  it('bring back ground with Mend when nobody needs it more', () => {
+    const { fight, warden, run, of } = fightOf({ without: 'dps' });
+    warden.health = Infinity;
+    fight.bigAttacks = [];
+    of('dps').health = 0;
+    of('dps').respawnLeft = 1e9;
+    run(4);
+    const hole = { id: 99, q: 4, r: 0, fallsAt: 0, growsAt: 1e9 };
+    fight.arena.holes.push(hole);
+    const seconds = () => {
+      const from = fight.duration;
+      while (fight.arena.holes.length > 0 && fight.duration < from + steps(60)) run(STEP);
+      return (fight.duration - from) * STEP;
+    };
+    expect(seconds()).toBeLessThan(tuning.roles.healer.skillWait);
+    expect(of('healer').position.y).toBe(0);
+
+    // Someone who is badly hurt comes first, also when they are too far away at first.
+    run(tuning.roles.healer.skillWait);
+    of('subDps').health = 10;
+    fight.arena.holes.push(hole);
+    run(2.5);
+    const [circle] = fight.circles;
+    const { x, z } = of('subDps').position;
+    expect(Math.hypot(circle!.x - x, circle!.z - z)).toBeLessThan(tuning.mend.radius);
+    expect(of('subDps').health).toBeGreaterThan(20);
+    expect(fight.arena.holes).toHaveLength(1);
   });
 
   it('use every skill, and parry about half of the hits', () => {

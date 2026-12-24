@@ -1,9 +1,7 @@
-import { createArena } from './arena';
 import { type PlayerEvent, stepPlayer } from './combat';
 import { type Fight, reportOf } from './fight';
 import { type Actions, inPlay, type Player } from './player';
-
-const arena = createArena();
+import { attacksOn } from './warden';
 
 /**
  * Moves someone by one step whose side of the rules runs right beside the
@@ -11,15 +9,17 @@ const arena = createArena();
  * step.
  */
 export function stepBeside(fight: Fight, seat: number, player: Player, actions: Actions): PlayerEvent[] {
-  const { warden, fighters } = fight;
+  const { warden, fighters, arena } = fight;
   const fighter = fighters.find((one) => one.seat === seat)!;
   player.health = fighter.health;
+  const time = fight.time + 1;
+  arena.time = time;
   const events = stepPlayer(player, actions, {
-    time: fight.time + 1,
+    time,
     arena,
     heading: warden.heading,
-    // The fight settles the attacks itself, once it has the report.
-    attacks: warden.attacks.filter(({ target }) => target === seat).map((attack) => ({ ...attack })),
+    // These are copies. The fight settles the attacks itself, once it has the report.
+    attacks: attacksOn(warden, seat),
     teammates: fighters.filter((one) => one !== fighter && inPlay(one) && one.playedBy !== 'nobody'),
     fighting: fight.outcome === 'fighting',
   });

@@ -8,7 +8,7 @@ import { standStill } from './player';
 import { fullHealth, type Role, ROLES } from './roles';
 
 const { mostCracks, bulwark, breaker, volley, mend, revive, orbHealing } = tuning;
-const FULL = tuning.untilPhases.wardenHealth;
+const FULL = tuning.phase.wardenHealth;
 const hit: Report = { type: 'hit', behind: false };
 const lost = ({ warden }: Duel) => FULL - warden.health;
 
@@ -192,6 +192,16 @@ describe('the healer', () => {
     it('in front of the Warden rather than under it', () => {
       const { x } = spot(Infinity, inward);
       expect(x).toBeCloseTo(tuning.warden.radius + tuning.body.radius);
+    });
+
+    it('on a teammate on the far side of the Warden too', () => {
+      const from = { x: 4, z: 0 };
+      const tank = at(-3.3, 0.2);
+      const pointAt = (aimDistance: number) =>
+        spotOf(from, { ...standStill(inward), aimDistance }, [tank]);
+      expect(pointAt(7.3)).toEqual(tank.position);
+      expect(pointAt(Infinity)).toEqual(tank.position);
+      expect(pointAt(1).x).toBeGreaterThan(tuning.warden.radius);
     });
 
     it('on the teammate they look at', () => {

@@ -12,6 +12,9 @@ export const tuning = {
   /** Rings of tiles around the middle one. The Warden stands on the rings before the first. */
   island: { firstRing: 2, lastRing: 6 },
 
+  /** Ground falls away one patch at a time: a tile and this many rings around it. */
+  patch: { rings: 1, growsBackAfter: 20 },
+
   run: { speed: 7, groundAcceleration: 70, airAcceleration: 40 },
 
   jump: {
@@ -62,7 +65,7 @@ export const tuning = {
   /** What each of the healer's orbs gives back. */
   orbHealing: 5,
 
-  /** The healer's skill: a circle on the ground that heals everyone in it. */
+  /** The healer's skill: a circle on the ground that heals everyone in it, and brings back the ground. */
   mend: { radius: 3, distance: 8, healingPerSecond: 12, duration: 5 },
 
   revive: {
@@ -119,13 +122,31 @@ export const tuning = {
       returnTime: 0.4,
       returnDamage: 30,
     },
+    /**
+     * Its big attacks hit everyone on the red tiles, which are the tile in the
+     * middle and this many rings around it. The patch in the middle falls
+     * `fallsAfter` seconds later.
+     */
+    slam: { damage: 100, warning: 1.5, rings: 2, fallsAfter: 0.5 },
+    mark: { damage: 30, warning: 4, rings: 1, fallsAfter: 2 },
+    /** A Slam that the tank parries makes it reel. It does nothing then, and takes this much more damage. */
+    reeling: { duration: 4, bonus: 0.5 },
   },
 
-  /** Until the Warden has its big attacks and its three phases, it has less health, and its hits do more damage. */
-  untilPhases: { wardenHealth: 25_000, damage: 2 },
+  /** Until the Warden has all three phases, a fight is over after the first. */
+  phase: {
+    wardenHealth: 15_000,
+    /** Every round takes this long, and has the same big attacks at the same moments. */
+    round: 34.5,
+    /** `at` is when the tiles turn red. */
+    bigAttacks: [
+      { kind: 'slam', at: 8 },
+      { kind: 'mark', at: 22.5 },
+    ] as { kind: 'slam' | 'mark'; at: number }[],
+  },
 
   /** A stand-in parries this share of all hits, and attacks for this share of the time. */
-  standIn: { parries: 0.5, attacks: 0.6 },
+  standIn: { parries: 0.5, attacks: 0.4 },
 
   online: {
     updatesPerSecond: 20,

@@ -1,6 +1,7 @@
 import { scatter } from '../random';
 import { type Actions, standStill } from '../sim/player';
 import { type Role, ROLES } from '../sim/roles';
+import { canBeStopped } from '../sim/combat';
 import type { Attack } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import type { Line } from './line';
@@ -178,7 +179,7 @@ export function parryLikeAPerson(seed = 3): Act {
   return ({ session }) => {
     const { me, attacks } = session;
     for (const attack of attacks) {
-      if (attack.target !== me.seat || presses.has(attack)) continue;
+      if (attack.target !== me.seat || !canBeStopped(attack) || presses.has(attack)) continue;
       const error = Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
       const onCue = attack.landsAt - steps(tuning.parry.cue) + steps(1) * HUMAN_ERROR * error;
       presses.set(attack, Math.max(onCue, me.time + REACTION));

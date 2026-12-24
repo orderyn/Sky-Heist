@@ -1,13 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { distanceBetween } from '../math';
+import { tilesApart, worldToGrid } from '../sim/arena';
 import { fullHealth, type Role, ROLES, TEAM_SIZE } from '../sim/roles';
-import { distanceFromWarden } from '../sim/warden';
+import { distanceFromWarden, isRed } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import { readPlayerUpdate, readRoomUpdate } from './messages';
 import { type Act, Network, type Visitor } from './network';
 
 const { cutOffAfter, goneAfter } = tuning.online;
-const WARDEN_HEALTH = tuning.untilPhases.wardenHealth;
+const WARDEN_HEALTH = tuning.phase.wardenHealth;
 
 /** The direction from someone to the Warden. */
 const inward = ({ session }: Visitor) => {
@@ -123,6 +124,11 @@ describe('joining', () => {
 });
 
 describe('sharing a fight', () => {
+  // These are about swipes and rocks, so the big attacks stay out of it.
+  const { bigAttacks } = tuning.phase;
+  beforeAll(() => void (tuning.phase.bigAttacks = []));
+  afterAll(() => void (tuning.phase.bigAttacks = bigAttacks));
+
   it('counts every hit once, even when messages get lost', () => {
     const network = new Network();
     const team = network.joinAll(
@@ -314,6 +320,176 @@ describe('sharing a fight', () => {
     for (const viewer of [tank, dps, archer, healer]) {
       expect(viewer.sees('down', dps.session.seat)).toHaveLength(1);
       expect(viewer.sees('revived', dps.session.seat)).toHaveLength(1);
+    }
+  });
+});
+
+describe('big attacks', () => {
+  /** When each kind turns the tiles red and when it lands, in seconds since the fight began. */
+  const timesOf = (kind: 'slam' | 'mark') => {
+    const { at } = tuning.phase.bigAttacks.find((one) => one.kind === kind)!;
+    return { red: at, lands: at + tuning.warden[kind].warning };
+  };
+  const [slam, mark] = [timesOf('slam'), timesOf('mark')];
+  /** Nobody is worn down by what this is not about. */
+  const harmless = (...kinds: ('swipe' | 'rock' | 'slam' | 'mark')[]) => {
+    for (const kind of kinds) tuning.warden[kind].damage = 0;
+  };
+  const before = structuredClone(tuning.warden);
+  afterEach(() => void Object.assign(tuning.warden, structuredClone(before)));
+
+  const lags = [{ lag: 20 }, { lag: 150, jitter: 30 }, { lag: 80, loss: 0.05 }, { lag: 250 }];
+  const time = (visitor: Visitor) => visitor.session.me.time;
+  const cellOf = ({ session }: Visitor) => worldToGrid(session.me.at.x, session.me.at.z);
+  /** Runs along a wide circle, away from the Warden. */
+  const patrol: Act = (visitor) => {
+    const { x, z } = visitor.session.player.position;
+    const [distance, speed] = [Math.hypot(x, z), 0.6];
+    const inOrOut = (9 - distance) * 0.5;
+    const move = { x: (-z + x * inOrOut) / distance, z: (x + z * inOrOut) / distance };
+    return { move: { x: move.x * speed, z: move.z * speed } };
+  };
+
+  it('land in the same places for everyone, and break the same ground at the same moment', () => {
+    harmless('swipe', 'rock', 'slam', 'mark');
+    const network = new Network();
+    const team = network.joinAll(...lags);
+    const fallen = team.map(() => new Map<number, object>());
+    const wrong: string[] = [];
+    network.run(40, () => {
+      for (const [i, viewer] of team.entries()) {
+        for (const { id, q, r, fallsAt, growsAt } of viewer.session.holes) {
+          if (time(viewer) < fallsAt) continue;
+          const hole = { q, r, fallsAt, growsAt };
+          // Once it has fallen, it stays the same.
+          const known = fallen[i]!.get(id);
+          if (known && JSON.stringify(known) !== JSON.stringify(hole)) wrong.push(`${i}: ${id}`);
+          fallen[i]!.set(id, hole);
+        }
+      }
+    });
+    expect(wrong).toEqual([]);
+    expect(fallen[0]!.size).toBe(5);
+    for (const [i, viewer] of team.entries()) {
+      expect(fallen[i]).toEqual(fallen[0]);
+      expect(viewer.sees('landed').map(({ kind }) => kind)).toEqual(
+        ['slam', 'mark', 'mark', 'mark', 'mark'],
+      );
+      // Everyone stood still, so the ground broke under each of them, and for some more than once.
+      const { player, seat } = viewer.session;
+      const falls = viewer.sees('fell', seat).length;
+      expect(falls).toBeGreaterThan(0);
+      expect(player.health).toBe(fullHealth(seat) - falls * tuning.fall.damage);
+    }
+  });
+
+  it('follow a player to where they see themselves, however late the others hear of it', () => {
+    harmless('swipe', 'rock', 'slam', 'mark');
+    const network = new Network();
+    const [runner, watcher] = network.joinAll({ lag: 300, jitter: 40 }, { lag: 100 });
+    runner.act = patrol;
+    const trail = new Map<number, { q: number; r: number }>();
+    const markOf = ({ session }: Visitor) => session.strikes.find(({ follows }) => follows === 0);
+    network.run(mark.lands + 0.1, () => {
+      trail.set(Math.round(time(runner)), cellOf(runner));
+      for (const viewer of [runner, watcher]) {
+        const strike = markOf(viewer);
+        if (!strike || time(viewer) >= strike.landsAt - 1) continue;
+        // The red tiles go with the player as this person sees them.
+        const figure = viewer === runner ? runner.session.me : figureOf(watcher, 'An')!;
+        expect(tilesApart(strike, worldToGrid(figure.at.x, figure.at.z))).toBe(0);
+      }
+    });
+    const { id, landsAt } = markOf(runner)!;
+    network.run(1);
+    const last = [landsAt - 1, landsAt].map((step) => trail.get(step)!);
+    for (const viewer of [runner, watcher]) {
+      const hole = viewer.session.holes.find((one) => one.id === id)!;
+      expect(last.map((place) => tilesApart(hole, place))).toContain(0);
+    }
+  });
+
+  it('open the Warden up for everyone when the tank parries a Slam', () => {
+    harmless('swipe', 'rock');
+    const network = new Network();
+    const team = network.joinAll({ lag: 300 }, { lag: 150 }, { lag: 80 }, { lag: 20 });
+    const [tank] = team;
+    // The tank stands in front, and the others behind.
+    const goTo = (x: number, z: number): Act => ({ session }) => {
+      const { position } = session.player;
+      const [dx, dz] = [x - position.x, z - position.z];
+      const left = Math.hypot(dx, dz);
+      return { move: left < 0.3 ? { x: 0, z: 0 } : { x: dx / left, z: dz / left } };
+    };
+    const [front, ...back] = [goTo(4, 0), goTo(-1, 9), goTo(-5, 9), goTo(1, -9)] as const;
+    team.slice(1).forEach((visitor, i) => (visitor.act = back[i]!));
+    tank.act = (visitor) => ({
+      ...front(visitor),
+      parry: visitor.session.attacks.some(({ kind, target, landsAt, result }) => {
+        const left = landsAt - visitor.session.me.time;
+        return kind === 'slam' && target === 0 && !result && left < 6 && left > 0;
+      }),
+    });
+    const parriedAt: number[] = [];
+    const opened = team.map((): number[] => []);
+    let fell = 0;
+    network.run(slam.lands + 3, () => {
+      for (const [i, viewer] of team.entries()) {
+        if (viewer === tank && viewer.sees('parried', 0).length > parriedAt.length) {
+          parriedAt.push(time(viewer));
+        }
+        if (viewer.sees('reeling').length > opened[i]!.length) opened[i]!.push(time(viewer));
+        fell += viewer.session.holes.filter(({ fallsAt }) => fallsAt <= time(viewer)).length;
+      }
+    });
+    expect(parriedAt).toHaveLength(1);
+    // The tank sees it at once, and the others as soon as the news gets to them.
+    expect(opened[0]).toEqual(parriedAt);
+    for (const moments of opened) {
+      expect(moments).toHaveLength(1);
+      expect(moments[0]! - parriedAt[0]!).toBeLessThan(steps(0.4));
+    }
+    expect(fell).toBe(0);
+    for (const { session } of team) {
+      expect(session.room!.slams).toEqual({ parried: 1, total: 1 });
+      expect(session.holes).toEqual([]);
+      expect(session.player.health).toBe(fullHealth(session.seat));
+    }
+    // It ends for everyone too.
+    network.run(2.5);
+    for (const { session } of team) expect(session.reelsUntil).toBeLessThan(session.me.time);
+  });
+
+  it('leave a player alone who opened a menu before the tiles turned red', () => {
+    harmless('swipe', 'rock');
+    const network = new Network();
+    const team = network.joinAll({ lag: 60 }, { lag: 60 }, { lag: 60 }, { lag: 60 });
+    network.run(slam.red - 0.5);
+    // Everybody does, except for whoever the Warden is looking at.
+    const looksAt = ({ session: { me, heading } }: Visitor) =>
+      Math.cos(Math.atan2(me.at.z, me.at.x) - heading);
+    const [watched, ...away] = [...team].sort((a, b) => looksAt(b) - looksAt(a));
+    for (const { session, clockAhead } of away) session.stepOut(network.now + clockAhead);
+    network.run(1.2);
+    const [strike] = watched!.session.strikes;
+    expect(team.filter((one) => isRed(cellOf(one), 'slam', strike!)).length).toBeGreaterThan(1);
+    network.run(0.9);
+    const hurt = watched!.sees('hurt').filter(({ attack: { kind } }) => kind === 'slam');
+    expect(hurt).toMatchObject([{ seat: watched!.session.seat }]);
+  });
+
+  it('are gone when a new fight begins', () => {
+    const network = new Network();
+    const [first, second] = [network.join('An', { role: 'dps' }), network.join('Binh', { lag: 90 })];
+    network.run(mark.lands + 2.5);
+    expect(first.session.holes.length).toBeGreaterThan(0);
+    network.room.leave('An');
+    network.room.leave('Binh');
+    network.run(0.2);
+    for (const { session } of [first, second]) session.enter();
+    network.run(1);
+    for (const { session } of [first, second]) {
+      expect(session).toMatchObject({ fighting: true, strikes: [], holes: [], reelsUntil: -Infinity });
     }
   });
 });

@@ -104,12 +104,14 @@ export class Room {
     }
     room.fight = room.nextFight(Math.floor(update.time));
     const { fight } = room;
-    const { outcome, duration, attacks, circles, lastBreak } = update;
-    Object.assign(fight, { outcome, duration, circles, lastBreak });
+    const { outcome, duration, attacks, strikes, holes, slams, circles, lastBreak } = update;
+    Object.assign(fight, { outcome, duration, slams, circles, lastBreak });
+    fight.arena.holes = holes;
     Object.assign(fight.warden, update.warden, {
       attacks,
+      strikes,
       // Leaves out some numbers, in case the other computer used them after its last update.
-      nextAttackId: 100 + Math.max(0, ...attacks.map(({ id }) => id)),
+      nextAttackId: 100 + Math.max(0, ...[...attacks, ...strikes, ...holes].map(({ id }) => id)),
     });
     return room;
   }
@@ -193,16 +195,19 @@ export class Room {
   /** The message that tells everyone everything. */
   update(now: number): object {
     const { id: room, round, fight, members, fighters } = this;
-    const { outcome, duration, warden, circles, lastBreak } = fight;
-    const { health, fullHealth: full, cracks, heading, attacks } = warden;
+    const { outcome, duration, warden, arena, slams, circles, lastBreak } = fight;
+    const { health, fullHealth: full, cracks, heading, reelsUntil, attacks, strikes } = warden;
     return packRoomUpdate({
       room,
       time: this.clock(now),
       round,
       outcome,
       duration,
-      warden: { health, fullHealth: full, cracks, heading },
+      warden: { health, fullHealth: full, cracks, heading, ...(reelsUntil && { reelsUntil }) },
       attacks,
+      strikes,
+      holes: arena.holes,
+      slams,
       circles,
       ...(lastBreak && { lastBreak }),
       members: members.map(({ id, name, seat, picked, wants, away, cutOff, heard, echo, cameAt }) => {
@@ -326,7 +331,7 @@ export class Room {
 
   private nextFight(time: number): Fight {
     this.standIns = [];
-    const { wardenHealth } = tuning.untilPhases;
+    const { wardenHealth } = tuning.phase;
     const warden = createWarden(wardenHealth, startingPlace(0), this.random);
     return new Fight(time, warden, this.fighters);
   }

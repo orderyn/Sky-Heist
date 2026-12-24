@@ -8,6 +8,13 @@ export const number =
     return value;
   };
 
+export const whole =
+  (least: number, most: number): Check<number> =>
+  (value) => {
+    if (!Number.isInteger(value)) throw new TypeError();
+    return number(least, most)(value);
+  };
+
 export const flag: Check<boolean> = (value) => {
   if (typeof value !== 'boolean') throw new TypeError();
   return value;

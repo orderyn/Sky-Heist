@@ -84,10 +84,10 @@ export function createPlayer(spawn: Point, role: Role): Player {
   };
 }
 
-/** Puts a player who fell off back at their start. */
-export function returnToIsland(player: Player): void {
+/** Puts a player who fell off back on the ground. */
+export function returnToIsland(player: Player, place: Point): void {
   const { spawn, role, health, skillCooldown } = player;
-  Object.assign(player, createPlayer(spawn, role), { health, skillCooldown });
+  Object.assign(player, createPlayer(place, role), { spawn, health, skillCooldown });
 }
 
 /** False for a player who is down, waiting to come back, or already falling past the edge. */

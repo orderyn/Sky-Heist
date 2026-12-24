@@ -56,7 +56,7 @@ function copies(geometry: BufferGeometry, material: Material, list: Copy[]): Ins
   return mesh;
 }
 
-export function createIsland(tiles: Tile[]): Group {
+export function createIsland(tiles: readonly Tile[]): Group {
   const group = new Group();
   const random = scatter(5);
   const corner = tuning.tile.width / Math.sqrt(3);

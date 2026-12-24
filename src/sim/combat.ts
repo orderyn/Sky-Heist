@@ -1,5 +1,14 @@
 import { radians, steps, tuning } from '../tuning';
-import type { Arena, Point } from './arena';
+import {
+  apart,
+  type Arena,
+  gridToWorld,
+  type Hole,
+  isInHole,
+  nearest,
+  type Point,
+  type Tile,
+} from './arena';
 import {
   type Actions,
   countDown,
@@ -10,7 +19,7 @@ import {
   returnToIsland,
   standStill,
 } from './player';
-import { type Attack, distanceFromWarden, isBehind, swipeReaches } from './warden';
+import { type Attack, distanceFromWarden, hits, isBehind } from './warden';
 
 /** Something that happened to a player, or that they did. */
 export type PlayerEvent =
@@ -50,6 +59,8 @@ export interface Surroundings {
 
 /** A parry pressed this long after a hit counts as a late try at it. */
 const LATE = steps(0.3);
+/** Someone who comes back stays at least this far from the others, in metres. */
+const ROOM = 1.5;
 
 /**
  * Advances one player by one step. Their own computer runs this, so lag cannot
@@ -61,7 +72,7 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   if (player.respawnLeft > 0) {
     player.respawnLeft -= 1;
     if (player.respawnLeft > 0) return land(player, around);
-    returnToIsland(player);
+    returnToIsland(player, placeToReturn(player, around));
     return [{ type: 'returned' }, ...land(player, around)];
   }
 
@@ -101,6 +112,22 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   return events;
 }
 
+/**
+ * Where someone comes back after a fall: next to a teammate, on ground that is
+ * not about to break or be hit. The teammate is the one closest to where they
+ * went over the edge. Without any, they go back to their start.
+ */
+function placeToReturn({ position, spawn }: Player, { arena, attacks, teammates }: Surroundings): Point {
+  const isSafe = (tile: Tile) =>
+    arena.standing(tile.q, tile.r) &&
+    !arena.holes.some((hole) => isInHole(tile, hole)) &&
+    !attacks.some((attack) => attack.at && !attack.result && hits(attack, tile));
+  const isFree = (tile: Tile) => teammates.every((one) => apart(one.position, tile) > ROOM);
+  const goal = nearest(teammates.map((one) => one.position), position) ?? spawn;
+  const place = nearest(arena.tiles.filter((tile) => isSafe(tile) && isFree(tile)), goal) ?? spawn;
+  return { x: place.x, z: place.z };
+}
+
 /** Uses the attack and the skill of the player's role, if they ask for it and can. */
 function strike(player: Player, actions: Actions, around: Surroundings): PlayerEvent[] {
   const { role, position } = player;
@@ -121,7 +148,7 @@ function strike(player: Player, actions: Actions, around: Surroundings): PlayerE
     } else {
       player.skillCooldown = steps(skillWait);
       if (role === 'tank') player.bulwarkLeft = steps(tuning.bulwark.duration);
-      events.push({ type: 'skill', behind, spot: spotOf(position, actions, around.teammates) });
+      events.push({ type: 'skill', behind, spot: spotOf(position, actions, around.teammates, around.arena.holes) });
     }
   }
 
@@ -136,24 +163,36 @@ function strike(player: Player, actions: Actions, around: Surroundings): PlayerE
 
 /**
  * Where a healer's circle goes: on the spot they point at, or as far that way
- * as they can reach, but never on the Warden. It locks on to a teammate who is
- * near that spot, or anywhere in reach when the healer points past them.
+ * as they can reach, but never on the Warden. It locks on to a teammate or a
+ * hole near that spot, or anywhere in reach when the healer points past them.
+ * The Warden does not get in the way of that.
  */
-export function spotOf(from: Point, { aim, aimDistance }: Actions, teammates: { position: Point }[]): Point {
+export function spotOf(
+  from: Point,
+  { aim, aimDistance }: Actions,
+  teammates: { position: Point }[],
+  holes: Hole[] = [],
+): Point {
   const { distance: reach, radius } = tuning.mend;
-  const distance = Math.min(aimDistance, reach, distanceToRock(from, aim));
-  const spot = { x: from.x + aim.x * distance, z: from.z + aim.z * distance };
+  const ahead = (distance: number) => ({ x: from.x + aim.x * distance, z: from.z + aim.z * distance });
+  const wanted = Math.min(aimDistance, reach);
+  const pointedAt = ahead(wanted);
 
-  const offsets = teammates.flatMap(({ position }) => {
+  const targets = [
+    ...teammates.map(({ position }) => position),
+    ...holes.map(({ q, r }) => gridToWorld(q, r)),
+  ];
+  const offsets = targets.flatMap((position) => {
     const away = { x: position.x - from.x, z: position.z - from.z };
     const far = Math.hypot(away.x, away.z);
     const off = Math.acos(Math.min(1, (away.x * aim.x + away.z * aim.z) / far));
-    const isNear = Math.hypot(position.x - spot.x, position.z - spot.z) <= radius;
     const isAimedAt = off <= radians(tuning.lockOn) && far <= reach;
-    return isAimedAt && (isNear || aimDistance >= reach) ? [{ position, off }] : [];
+    const isNear = apart(position, pointedAt) <= radius || aimDistance >= reach;
+    return isAimedAt && isNear ? [{ position, off }] : [];
   });
   const [closest] = offsets.sort((a, b) => a.off - b.off);
-  return closest ? { x: closest.position.x, z: closest.position.z } : spot;
+  if (closest) return { x: closest.position.x, z: closest.position.z };
+  return ahead(Math.min(wanted, distanceToRock(from, aim)));
 }
 
 /** How far it is along `aim` until a circle would be mostly under the Warden. */
@@ -165,32 +204,35 @@ function distanceToRock({ x, z }: Point, aim: Point): number {
   return Math.max(0, toClosest - Math.sqrt(edge * edge - aside * aside));
 }
 
+/** A Shockmark comes up from the ground, so neither a parry nor a shield stops it. */
+export const canBeStopped = ({ kind }: Attack) => kind !== 'mark';
+
 /** Decides how the attacks that land on this step end for the player. */
 function land(player: Player, { attacks, teammates, time }: Surroundings): PlayerEvent[] {
   const landing = attacks.filter(({ landsAt, result }) => landsAt === time && !result);
   return landing.map((attack): PlayerEvent => {
-    if (!inPlay(player) || (attack.kind === 'swipe' && !swipeReaches(player.position))) {
+    if (!inPlay(player) || !hits(attack, player.position)) {
       attack.result = 'avoided';
       return { type: 'avoided', attack };
     }
-    if (player.parryLeft > 0) {
+    const canStop = canBeStopped(attack);
+    if (canStop && player.parryLeft > 0) {
       attack.result = 'parried';
       player.parryLeft = 0;
       return { type: 'parried', attack };
     }
-    if ([player, ...teammates].some((one) => shelters(one, player.position))) {
+    if (canStop && [player, ...teammates].some((one) => shelters(one, player.position))) {
       attack.result = 'blocked';
       return { type: 'blocked', attack };
     }
     attack.result = 'hurt';
     player.health = Math.max(0, player.health - damageOf(attack.kind));
     player.sinceHurt = 0;
-    return { type: 'hurt', attack, early: player.stuckLeft > 0 };
+    return { type: 'hurt', attack, early: canStop && player.stuckLeft > 0 };
   });
 }
 
-export const damageOf = (kind: Attack['kind']) =>
-  tuning.warden[kind].damage * tuning.untilPhases.damage;
+export const damageOf = (kind: Attack['kind']) => tuning.warden[kind].damage;
 
 /** Whether the Bulwark of `tank` stands between the Warden and someone at `position`. */
 export function shelters({ position: at, facing, bulwarkLeft }: PlayerState, position: Point): boolean {

@@ -1,13 +1,26 @@
 import { STEP, steps, tuning } from '../tuning';
-import type { Point } from './arena';
+import {
+  apart,
+  type Cell,
+  createArena,
+  gridToWorld,
+  type Hole,
+  type Point,
+  worldToGrid,
+} from './arena';
 import { damageOf, type PlayerEvent } from './combat';
 import { inPlay, type PlayerState } from './player';
-import { fullHealth, roleIn } from './roles';
+import { fullHealth, ROLES, roleIn } from './roles';
 import {
   type AttackKind,
   type AttackResult,
   directWarden,
   holdAttention,
+  isReeling,
+  type Strike,
+  type StrikeKind,
+  startMarks,
+  startSlam,
   type Warden,
 } from './warden';
 
@@ -16,7 +29,14 @@ export type Report =
   /** Their attack or their skill hit the Warden. What that does depends on their role. */
   | { type: 'hit'; behind: boolean }
   | { type: 'skill'; behind: boolean; spot: Point }
-  | { type: 'answer'; attack: number; kind: AttackKind; result: AttackResult }
+  | {
+      type: 'answer';
+      attack: number;
+      kind: AttackKind;
+      result: AttackResult;
+      /** Where a Shockmark landed, as this player saw it. It counts if the mark followed them. */
+      at?: Cell;
+    }
   | { type: 'fell' };
 
 /** Picks out what the fight has to know. The rest matters only to the player it happened to. */
@@ -30,8 +50,9 @@ export function reportOf(event: PlayerEvent): Report | undefined {
     case 'blocked':
     case 'hurt':
     case 'avoided': {
-      const { id, kind } = event.attack;
-      return { type: 'answer', attack: id, kind, result: event.type };
+      const { id, kind, at } = event.attack;
+      const answer = { type: 'answer', attack: id, kind, result: event.type } as const;
+      return kind === 'mark' && at ? { ...answer, at: { q: at.q, r: at.r } } : answer;
     }
     case 'fell':
       return { type: 'fell' };
@@ -77,6 +98,10 @@ export type Outcome = 'waiting' | 'fighting' | 'won' | 'lost';
 const ANSWER_WITHIN = steps(1);
 /** Attacks stay in the list this long after they land, so that every screen can finish showing them. */
 const AFTERMATH = steps(2);
+/** What a player does as the Warden stops reeling still counts, although the news of it takes a moment. */
+const LATE_NEWS = steps(tuning.warden.notice);
+
+const TANK = ROLES.indexOf('tank');
 
 /**
  * What the whole team shares: the Warden, everyone's health and how the fight
@@ -91,6 +116,11 @@ export class Fight {
   duration = 0;
   circles: Circle[] = [];
   lastBreak: Break | undefined;
+  /** How many Slams have landed, and how many of them the tank parried. */
+  slams = { parried: 0, total: 0 };
+  readonly arena = createArena();
+  /** The big attacks of every round. */
+  bigAttacks = tuning.phase.bigAttacks;
   /** The steps on which parried rocks hit the Warden. */
   private returningRocks: number[] = [];
 
@@ -103,32 +133,62 @@ export class Fight {
 
   step(): void {
     this.time += 1;
+    const { warden, arena, time } = this;
+    arena.time = time;
     if (this.outcome === 'fighting' && !this.paused) this.fightOn();
 
-    const { warden, time } = this;
     warden.attacks = warden.attacks.filter(({ landsAt }) => time <= landsAt + AFTERMATH);
     for (const attack of warden.attacks) {
       if (time > attack.landsAt + ANSWER_WITHIN) attack.result ??= 'avoided';
     }
+    warden.strikes = warden.strikes.filter(({ landsAt }) => time <= landsAt + AFTERMATH);
+    for (const { landsAt, results } of warden.strikes) {
+      if (time <= landsAt + ANSWER_WITHIN) continue;
+      for (const { seat } of this.fighters) results[seat] ??= 'avoided';
+    }
+    arena.holes = arena.holes.filter(({ growsAt }) => time < growsAt);
   }
 
   /** Takes in what a player's own computer decided. */
   settle(fighter: Fighter, report: Report): void {
     if (this.outcome !== 'fighting') return;
-    const attack =
-      report.type === 'answer' && this.warden.attacks.find(({ id }) => id === report.attack);
+    const { attacks, strikes } = this.warden;
+    const isAnswered = ({ id }: { id: number }) => report.type === 'answer' && id === report.attack;
+    const attack = attacks.find(isAnswered);
+    const strike = strikes.find(isAnswered);
     // A stand-in may have answered it first, while they were taking over or handing back.
-    if (attack && attack.result) return;
+    if (attack?.result || strike?.results[fighter.seat]) return;
     fighter.health = Math.max(0, fighter.health - costOf(report));
     if (report.type === 'hit') this.hit(fighter, report.behind);
     if (report.type === 'skill') this.useSkill(fighter, report.behind, report.spot);
-    if (report.type !== 'answer' || !attack) return;
+    if (report.type !== 'answer') return;
+    if (strike) this.settleStrike(strike, fighter, report);
+    if (!attack) return;
 
     attack.result = report.result;
     if (attack.kind === 'rock' && attack.result === 'parried') {
       const returnsAt = attack.landsAt + steps(tuning.warden.rock.returnTime);
       this.returningRocks.push(Math.max(returnsAt, this.time + 1));
     }
+  }
+
+  private settleStrike(
+    strike: Strike,
+    { seat }: Fighter,
+    { result, at }: Extract<Report, { type: 'answer' }>,
+  ): void {
+    strike.results[seat] = result;
+    const { warden, arena, time } = this;
+    if (strike.kind === 'slam' && seat === TANK && result === 'parried') {
+      arena.holes = arena.holes.filter(({ id }) => id !== strike.id);
+      warden.reelsUntil = time + steps(tuning.warden.reeling.duration);
+      this.slams.parried += 1;
+    }
+    if (!at || strike.follows !== seat) return;
+    const { q, r } = at;
+    Object.assign(strike, { q, r });
+    const hole = arena.holes.find(({ id }) => id === strike.id);
+    if (hole) Object.assign(hole, { q, r });
   }
 
   private hit({ seat }: Fighter, behind: boolean): void {
@@ -150,10 +210,14 @@ export class Fight {
         return holdAttention(warden, time);
       case 'dps': {
         const { damage, damagePerCrack } = tuning.breaker;
-        const dealt = (damage + damagePerCrack * warden.cracks) * bonus(behind);
+        const blow = (damage + damagePerCrack * warden.cracks) * bonus(behind);
         warden.cracks = 0;
-        this.lastBreak = { id: (this.lastBreak?.id ?? 0) + 1, seat, damage: dealt };
-        return this.hurtWarden(dealt);
+        this.lastBreak = {
+          id: (this.lastBreak?.id ?? 0) + 1,
+          seat,
+          damage: this.hurtWarden(blow),
+        };
+        return;
       }
       case 'subDps':
         return this.crack(tuning.volley.cracks);
@@ -171,7 +235,9 @@ export class Fight {
     for (const { seat, bulwarkLeft } of targets) {
       if (roleIn(seat) === 'tank' && bulwarkLeft > 0) holdAttention(warden, time);
     }
-    directWarden(warden, targets, time);
+    this.startBigAttack(targets);
+    directWarden(warden, targets, time, time + this.untilBigAttack());
+    this.landStrikes();
     this.mend();
     this.revive(targets);
 
@@ -186,13 +252,55 @@ export class Fight {
     } else if (fighters.every(({ health }) => health === 0)) {
       this.outcome = 'lost';
     }
+    if (this.outcome !== 'fighting') {
+      warden.strikes = warden.strikes.filter(({ landsAt }) => landsAt <= time);
+    }
   }
 
-  /** Heals everyone who stands in a circle. */
+  /** Steps until the tiles turn red the next time, for any big attack or for one kind. */
+  untilBigAttack(kind?: StrikeKind): number {
+    const round = steps(tuning.phase.round);
+    const waits = this.bigAttacks
+      .filter((one) => !kind || one.kind === kind)
+      .map(({ at }) => (steps(at) - (this.duration % round) + round) % round);
+    return Math.min(...waits);
+  }
+
+  /** The Warden settles on a big attack a moment before the tiles turn red. */
+  private startBigAttack(targets: Fighter[]): void {
+    const { warden, time } = this;
+    const isDue = (kind: StrikeKind) => this.untilBigAttack(kind) === steps(tuning.warden.notice);
+    if (isDue('slam')) startSlam(warden, time);
+    if (isDue('mark')) startMarks(warden, targets, time);
+  }
+
+  /** Moves the Shockmarks along with their players, and breaks the ground wherever something lands. */
+  private landStrikes(): void {
+    const { warden, arena, fighters, time } = this;
+    for (const strike of warden.strikes) {
+      const { id, kind, follows, landsAt, results } = strike;
+      const followed = fighters.find(({ seat }) => seat === follows);
+      if (followed && inPlay(followed) && time <= landsAt && !results[followed.seat]) {
+        Object.assign(strike, worldToGrid(followed.position.x, followed.position.z));
+      }
+      if (time !== landsAt) continue;
+      if (kind === 'slam') {
+        this.slams.total += 1;
+        if (results[TANK] === 'parried') continue;
+      }
+      const { q, r } = strike;
+      const fallsAt = landsAt + steps(tuning.warden[kind].fallsAfter);
+      arena.holes.push({ id, q, r, fallsAt, growsAt: fallsAt + steps(tuning.patch.growsBackAfter) });
+    }
+  }
+
+  /** Heals everyone who stands in a circle, and brings back the ground under it. */
   private mend(): void {
     this.circles = this.circles.filter(({ endsAt }) => endsAt > this.time);
+    const { arena } = this;
     const { radius, healingPerSecond } = tuning.mend;
     for (const circle of this.circles) {
+      arena.holes = arena.holes.filter((hole) => apart(middleOf(hole), circle) > radius);
       for (const fighter of this.fighters) {
         if (inPlay(fighter) && apart(fighter.position, circle) <= radius) {
           heal(fighter, healingPerSecond * STEP);
@@ -224,14 +332,19 @@ export class Fight {
     warden.cracks = Math.min(tuning.mostCracks, warden.cracks + count);
   }
 
-  private hurtWarden(damage: number): void {
-    this.warden.health = Math.max(0, this.warden.health - damage);
+  /** Gives the damage that it did. */
+  private hurtWarden(damage: number): number {
+    const { warden, time } = this;
+    const bonus = isReeling(warden, time - LATE_NEWS) ? tuning.warden.reeling.bonus : 0;
+    const dealt = damage * (1 + bonus);
+    warden.health = Math.max(0, warden.health - dealt);
+    return dealt;
   }
 }
 
-const bonus = (behind: boolean) => (behind ? 1 + tuning.behind.bonus : 1);
+export const middleOf = ({ q, r }: Hole | Strike): Point => gridToWorld(q, r);
 
-const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+const bonus = (behind: boolean) => (behind ? 1 + tuning.behind.bonus : 1);
 
 function heal(fighter: Fighter, amount: number): void {
   fighter.health = Math.min(fullHealth(fighter.seat), fighter.health + amount);

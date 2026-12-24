@@ -7,9 +7,22 @@ export interface Point {
   z: number;
 }
 
-export interface Tile extends Point {
+/** A place in the grid, whether or not there is a tile. */
+export interface Cell {
   q: number;
   r: number;
+}
+
+export interface Tile extends Cell, Point {}
+
+/**
+ * A patch of ground that falls away for a while. The tile in its middle gives
+ * its place, and the times are steps on the fight's clock.
+ */
+export interface Hole extends Cell {
+  id: number;
+  fallsAt: number;
+  growsAt: number;
 }
 
 export interface IslandShape {
@@ -36,12 +49,30 @@ const SIDES: Point[] = [0, 1, 2, 3, 4, 5].map((i) => ({
   z: Math.sin((i * Math.PI) / 3),
 }));
 
+/** How many metres it is from one place to another. */
+export const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** Whichever of these is closest to a place. */
+export function nearest<T extends Point>(places: T[], to: Point): T | undefined {
+  let best: T | undefined;
+  for (const place of places) if (!best || apart(place, to) < apart(best, to)) best = place;
+  return best;
+}
+
+/** How many tiles it is from one place in the grid to another. */
+export const tilesApart = (a: Cell, b: Cell) =>
+  Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
+
+const MIDDLE: Cell = { q: 0, r: 0 };
+
+export const ringOf = (cell: Cell) => tilesApart(cell, MIDDLE);
+
 export function gridToWorld(q: number, r: number): Point {
   const { width } = tuning.tile;
   return { x: width * (q + r / 2), z: (width * r * ROOT3) / 2 };
 }
 
-export function worldToGrid(x: number, z: number): { q: number; r: number } {
+export function worldToGrid(x: number, z: number): Cell {
   const { width } = tuning.tile;
   const r = z / ((width * ROOT3) / 2);
   const q = x / width - r / 2;
@@ -55,7 +86,8 @@ export function worldToGrid(x: number, z: number): { q: number; r: number } {
   const errorS = Math.abs(roundS - s);
   if (errorQ > errorR && errorQ > errorS) roundQ = -roundR - roundS;
   else if (errorR > errorS) roundR = -roundQ - roundS;
-  return { q: roundQ, r: roundR };
+  // Adding 0 leaves no negative zeros behind.
+  return { q: roundQ + 0, r: roundR + 0 };
 }
 
 /** Where the player in each seat starts: near the edge, side by side and two tiles apart. */
@@ -66,31 +98,60 @@ export function startingPlace(seat: number): Point {
   return gridToWorld(q, r);
 }
 
-const key = (q: number, r: number) => `${q},${r}`;
+/** Whether a tile is part of the patch that falls away in a hole. */
+export const isInHole = (cell: Cell, hole: Hole) => tilesApart(cell, hole) <= tuning.patch.rings;
+
+/** Nobody who runs or dashes into the side of a tile gets this close to its middle, in metres. */
+const DEEP_INSIDE = 0.5;
 
 /** The floating island. All tiles are at height 0. */
 export class Arena {
+  /** The patches that have fallen or are about to. */
+  holes: Hole[] = [];
+  /** The step on the fight's clock at which to look at the ground. */
+  time = 0;
+
+  /** Every tile of the island, also those that have fallen. */
+  readonly tiles: readonly Tile[];
+
   private readonly core: number;
-  private readonly standing = new Map<string, Tile>();
+  private readonly lastRing: number;
+  /** The same tiles, each at the index that belongs to its place. */
+  private readonly places: (Tile | undefined)[] = [];
 
   constructor({ firstRing, lastRing, core }: IslandShape) {
     this.core = core;
+    this.lastRing = lastRing;
     for (let q = -lastRing; q <= lastRing; q++) {
       for (let r = -lastRing; r <= lastRing; r++) {
-        const ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
-        if (ring < firstRing || ring > lastRing) continue;
-        this.standing.set(key(q, r), { q, r, ...gridToWorld(q, r) });
+        const ring = ringOf({ q, r });
+        const isTile = ring >= firstRing && ring <= lastRing;
+        this.places.push(isTile ? { q, r, ...gridToWorld(q, r) } : undefined);
       }
     }
+    this.tiles = this.places.filter((tile) => tile !== undefined);
   }
 
-  get tiles(): Tile[] {
-    return [...this.standing.values()];
-  }
-
+  /** The tile under a point, unless it has fallen. */
   tileAt(x: number, z: number): Tile | undefined {
     const { q, r } = worldToGrid(x, z);
-    return this.standing.get(key(q, r));
+    return this.standing(q, r);
+  }
+
+  standing(q: number, r: number): Tile | undefined {
+    const { lastRing, time } = this;
+    if (Math.abs(q) > lastRing || Math.abs(r) > lastRing) return undefined;
+    const tile = this.places[(q + lastRing) * (2 * lastRing + 1) + r + lastRing];
+    if (!tile) return undefined;
+    for (const hole of this.holes) {
+      if (hole.fallsAt <= time && time < hole.growsAt && isInHole(tile, hole)) return undefined;
+    }
+    return tile;
+  }
+
+  /** The tiles right next to a place that have not fallen. */
+  around({ q, r }: Cell): Tile[] {
+    return NEIGHBOURS.flatMap(([dq, dr]) => this.standing(q + dq, r + dr) ?? []);
   }
 
   /**
@@ -115,7 +176,7 @@ export class Arena {
     for (let pass = 0; pass < 2; pass++) {
       const { q, r } = worldToGrid(position.x, position.z);
       for (const [dq, dr] of [[0, 0] as const, ...NEIGHBOURS]) {
-        const tile = this.standing.get(key(q + dq, r + dr));
+        const tile = this.standing(q + dq, r + dr);
         if (!tile) continue;
         let nearest = SIDES[0]!;
         let distance = -Infinity;
@@ -127,7 +188,8 @@ export class Arena {
           }
         }
         const overlap = tuning.tile.width / 2 + clearance - distance;
-        if (overlap <= 0) continue;
+        // Ground that grows back above someone does not throw them aside.
+        if (overlap <= 0 || distance < DEEP_INSIDE) continue;
         position.x += nearest.x * overlap;
         position.z += nearest.z * overlap;
         stopAgainst(nearest, velocity);

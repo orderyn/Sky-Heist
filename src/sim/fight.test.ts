@@ -10,6 +10,12 @@ import { type AttackKind, createWarden } from './warden';
 const DPS_HEALTH = tuning.roles.dps.health;
 
 describe('the Warden', () => {
+  /** One player and a Warden without big attacks. */
+  const plainDuel = (distance: number) => {
+    const duel = new Duel(distance);
+    duel.fight.bigAttacks = [];
+    return duel;
+  };
   /** Keeps the player alive so that a long run can be watched. */
   const endure = (duel: Duel, seconds: number) => {
     const landings: { kind: AttackKind; at: number }[] = [];
@@ -27,7 +33,7 @@ describe('the Warden', () => {
     landings.slice(1).map(({ at }, i) => (at - landings[i]!.at) * STEP);
 
   it('swipes every 2.5 s and throws a rock every 4 s, up to a short wait to space them out', () => {
-    const landings = endure(new Duel(1), 120);
+    const landings = endure(plainDuel(1), 120);
     for (const [kind, interval] of [
       ['swipe', tuning.warden.swipe.interval],
       ['rock', tuning.warden.rock.interval],
@@ -41,7 +47,7 @@ describe('the Warden', () => {
   });
 
   it('settles on every attack 0.15 s before it starts, and warns 0.8 s before it lands', () => {
-    const duel = new Duel(1);
+    const duel = plainDuel(1);
     const known = new Set<number>();
     for (let i = 0; i < steps(60); i++) {
       duel.health = DPS_HEALTH;
@@ -66,7 +72,7 @@ describe('the Warden', () => {
       duel.run(1);
       const { health } = duel.player;
       duel.run(1);
-      expect(duel.player.health).toBe(health - damage * tuning.untilPhases.damage);
+      expect(duel.player.health).toBe(health - damage);
     }
   });
 
@@ -78,7 +84,7 @@ describe('the Warden', () => {
     expect(swipe.result).toBe('avoided');
     expect(duel.player.health).toBe(DPS_HEALTH);
 
-    const kinds = new Set(endure(new Duel(outOfReach), 20).map(({ kind }) => kind));
+    const kinds = new Set(endure(plainDuel(outOfReach), 20).map(({ kind }) => kind));
     expect([...kinds]).toEqual(['rock']);
   });
 
@@ -122,6 +128,7 @@ function teamFight(...fighters: Fighter[]) {
   const warden = createWarden(1e9, { x: 1, z: 0 }, scatter(7));
   const fight = new Fight(0, warden, fighters);
   fight.outcome = 'fighting';
+  fight.bigAttacks = [];
   const run = (seconds: number, eachStep = () => {}) => {
     for (let i = 0; i < steps(seconds); i++) {
       fight.step();
@@ -239,7 +246,7 @@ describe('the Warden’s attention', () => {
 });
 
 describe('health', () => {
-  it('drops by 30 in a fall, and the player is back at their start after 3 s', () => {
+  it('drops by 30 in a fall, and someone alone is back where they started after 3 s', () => {
     const duel = new Duel(10);
     const { player, warden } = duel;
     const outward = () => ({ move: { x: 1, z: 0 } });
@@ -253,7 +260,8 @@ describe('health', () => {
     expect(duel.run(wait - 1, outward)).toEqual([]);
     expect(warden.attacks).toEqual([]);
     expect(duel.run(1)).toMatchObject([{ type: 'returned' }]);
-    expect(player.position).toEqual({ ...player.spawn, y: 0 });
+    // This is the middle of the tile that they started on.
+    expect(player.position).toEqual({ x: 12, y: 0, z: 0 });
     expect(player.health).toBe(DPS_HEALTH - tuning.fall.damage);
   });
 

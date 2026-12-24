@@ -1,9 +1,21 @@
+import type { Cell, Hole } from '../sim/arena';
 import type { Break, Circle, Outcome, PlayedBy, Report } from '../sim/fight';
 import type { PlayerState } from '../sim/player';
 import { TEAM_SIZE } from '../sim/roles';
-import type { Attack } from '../sim/warden';
+import type { Attack, Strike } from '../sim/warden';
 import { tuning } from '../tuning';
-import { attempt, type Check, flag, list, number, oneOf, optional, shape, text } from './checks';
+import {
+  attempt,
+  type Check,
+  flag,
+  list,
+  number,
+  oneOf,
+  optional,
+  shape,
+  text,
+  whole,
+} from './checks';
 
 /**
  * What goes back and forth between the players and their room. Every message
@@ -86,8 +98,19 @@ export interface RoomUpdate {
   round: number;
   outcome: Outcome;
   duration: number;
-  warden: { health: number; fullHealth: number; cracks: number; heading: number };
+  warden: {
+    health: number;
+    fullHealth: number;
+    cracks: number;
+    heading: number;
+    reelsUntil?: number;
+  };
   attacks: Attack[];
+  strikes: Strike[];
+  /** The ground that has fallen or is about to. */
+  holes: Hole[];
+  /** How many Slams have landed, and how many of them the tank parried. */
+  slams: { parried: number; total: number };
   circles: Circle[];
   lastBreak?: Break;
   members: MemberUpdate[];
@@ -160,10 +183,13 @@ const readState: Check<PlayerState> = (value) => {
   };
 };
 
-const attackKind = oneOf('swipe', 'rock');
+const strikeKind = oneOf('slam', 'mark');
+const attackKind = oneOf('swipe', 'rock', 'slam', 'mark');
 const attackResult = oneOf('hurt', 'parried', 'blocked', 'avoided');
 const seat = number(0, TEAM_SIZE - 1);
 const place = number(-1000, 1000);
+/** The place of a tile in the grid, which can be a little past the edge of the island. */
+const cell = { q: whole(-20, 20), r: whole(-20, 20) };
 
 const readReport: Check<Report> = (value) => {
   const { type } = shape({ type: oneOf('hit', 'skill', 'answer', 'fell') })(value);
@@ -175,7 +201,15 @@ const readReport: Check<Report> = (value) => {
     case 'skill':
       return { type, ...shape({ behind: flag, spot: shape({ x: place, z: place }) })(value) };
     case 'answer':
-      return { type, ...shape({ attack: count, kind: attackKind, result: attackResult })(value) };
+      return {
+        type,
+        ...shape<Omit<Extract<Report, { type: 'answer' }>, 'type'>>({
+          attack: count,
+          kind: attackKind,
+          result: attackResult,
+          at: optional(shape<Cell>(cell)),
+        })(value),
+      };
   }
 };
 
@@ -220,9 +254,10 @@ const roomUpdate = shape<RoomUpdate>({
     fullHealth: count,
     cracks: number(0, tuning.mostCracks),
     heading: number(-1e6, 1e6),
+    reelsUntil: optional(count),
   }),
   attacks: list(
-    shape<Attack>({
+    shape<Omit<Attack, 'at'>>({
       id: count,
       kind: attackKind,
       target: seat,
@@ -232,6 +267,20 @@ const roomUpdate = shape<RoomUpdate>({
     }),
     100,
   ),
+  strikes: list(
+    shape<Strike>({
+      id: count,
+      kind: strikeKind,
+      ...cell,
+      follows: optional(seat),
+      startsAt: count,
+      landsAt: count,
+      results: list(optional(attackResult), TEAM_SIZE),
+    }),
+    20,
+  ),
+  holes: list(shape<Hole>({ id: count, ...cell, fallsAt: count, growsAt: count }), 50),
+  slams: shape({ parried: count, total: count }),
   circles: list(shape<Circle>({ id: count, x: place, z: place, endsAt: count }), 10),
   lastBreak: optional(shape<Break>({ id: count, seat, damage: count })),
   members: list(
@@ -265,6 +314,12 @@ export const packRoomUpdate = (update: RoomUpdate): object => ({
   time: round(update.time, 2),
   warden: { ...update.warden, heading: round(update.warden.heading, 4) },
   attacks: update.attacks.map((attack) => ({ ...attack })),
+  strikes: update.strikes.map((strike) => ({
+    ...strike,
+    // An empty place in a list would not get through.
+    results: strike.results.map((result) => result ?? null),
+  })),
+  holes: update.holes.map((hole) => ({ ...hole })),
   circles: update.circles.map(({ id, x, z, endsAt }) => ({ id, x: round(x, 2), z: round(z, 2), endsAt })),
   members: update.members.map((member) => ({ ...member, held: round(member.held, 1) })),
   fighters: update.fighters.map((fighter) => ({

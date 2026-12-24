@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { distanceBetween } from '../math';
+import type { Hole } from '../sim/arena';
 import { standStill } from '../sim/player';
 import { steps, tuning } from '../tuning';
 import { PageLine, type PageRoom, type Peer } from './page-line';
@@ -191,7 +193,7 @@ it('puts everyone who has the page open in one fight, which one of them runs', (
   relay.run(1);
   const health = pages.map(({ session }) => session.room!.warden.health);
   expect(new Set(health).size).toBe(1);
-  expect(health[0]).toBeLessThan(tuning.untilPhases.wardenHealth - 500);
+  expect(health[0]).toBeLessThan(tuning.phase.wardenHealth - 300);
   for (const { largest, wentBack } of pages) {
     expect(largest).toBeLessThan(MOST_BYTES);
     expect(wentBack).toBe(0);
@@ -223,7 +225,8 @@ it.each([
     expect(page.longestGap).toBeLessThan(longestGap);
     expect(page.wentBack).toBe(0);
   }
-  expect(second.session.player.position).toEqual(place);
+  // A stand-in may have walked into them in the meantime.
+  expect(distanceBetween(second.session.player.position, place)).toBeLessThan(0.5);
   // The fight goes on, with new attacks on those who are left.
   const attacks = new Set<number>();
   relay.run(8, () => {
@@ -232,6 +235,39 @@ it.each([
     }
   });
   expect(attacks.size).toBeGreaterThan(0);
+});
+
+it('goes on with the same red tiles and the same holes on another page', () => {
+  const times = ({ id, fallsAt, growsAt }: Hole) => ({ id, fallsAt, growsAt });
+  const { relay, pages } = threeInAFight();
+  const [first, second, third] = pages;
+  const { bigAttacks } = tuning.phase;
+  const duration = () => second.session.room!.duration;
+  const marks = bigAttacks.find(({ kind }) => kind === 'mark')!;
+  while (duration() < steps(marks.at + 2)) relay.run(0.1);
+  const coming = second.session.strikes.map(({ id, landsAt }) => ({ id, landsAt }));
+  // There is one for everybody who was not down just then.
+  expect(coming.length).toBeGreaterThan(1);
+
+  // The page that ran the room is gone when they land, and the ground falls all the same.
+  relay.close(first);
+  relay.run(tuning.warden.mark.warning + 2);
+  expect(hosts(relay)).toEqual(['An']);
+  const expected = coming.map(({ id, landsAt }) => {
+    const fallsAt = landsAt + steps(tuning.warden.mark.fallsAfter);
+    return { id, fallsAt, growsAt: fallsAt + steps(tuning.patch.growsBackAfter) };
+  });
+  const { holes } = second.session;
+  // The stand-in of the healer may have mended one of them already.
+  expect(holes.length).toBeGreaterThanOrEqual(coming.length - 1);
+  for (const hole of holes) expect(expected).toContainEqual(expect.objectContaining(times(hole)));
+  expect(third.session.holes).toEqual(holes);
+
+  relay.close(second);
+  relay.run(3);
+  expect(hosts(relay)).toEqual(['Binh']);
+  expect(third.session.holes.length).toBeGreaterThanOrEqual(holes.length - 1);
+  for (const hole of third.session.holes) expect(holes).toContainEqual(hole);
 });
 
 it('lets someone come back from the background without taking the room over', () => {

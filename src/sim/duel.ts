@@ -1,10 +1,11 @@
 import { tuning } from '../tuning';
+import type { Cell } from './arena';
 import { stepBeside } from './beside';
 import type { PlayerEvent } from './combat';
 import { Fight, type Fighter, type Outcome } from './fight';
 import { type Actions, createPlayer, type Player, standStill } from './player';
 import { type Role, ROLES } from './roles';
-import { type Attack, type AttackKind, createWarden } from './warden';
+import { type Attack, type AttackKind, createWarden, type Strike, type StrikeKind } from './warden';
 
 const TO_WARDEN = { x: -1, z: 0 };
 
@@ -17,7 +18,7 @@ type DuelEvent = (PlayerEvent | { type: Outcome }) & { at: number };
  */
 export class Duel {
   readonly player: Player;
-  readonly warden = createWarden(tuning.untilPhases.wardenHealth, TO_WARDEN, () => 0);
+  readonly warden = createWarden(tuning.phase.wardenHealth, TO_WARDEN, () => 0);
   readonly fight: Fight;
   private readonly fighter: Fighter;
   private readonly seat: number;
@@ -34,6 +35,7 @@ export class Duel {
   /** Stops the Warden from starting attacks of its own. */
   calm(): this {
     this.warden.swipeCooldown = this.warden.rockCooldown = Infinity;
+    this.fight.bigAttacks = [];
     return this;
   }
 
@@ -57,6 +59,23 @@ export class Duel {
     const attack: Attack = { id, kind, target: this.seat, startsAt: time, landsAt: time + delay };
     this.warden.attacks.push(attack);
     return attack;
+  }
+
+  /** Turns a patch of tiles red that is hit in `delay` steps. */
+  strikeIn(kind: StrikeKind, delay: number, { q, r }: Cell, follows?: number): Strike {
+    const { time } = this.fight;
+    const strike: Strike = {
+      id: this.warden.nextAttackId++,
+      kind,
+      q,
+      r,
+      ...(follows !== undefined && { follows }),
+      startsAt: time,
+      landsAt: time + delay,
+      results: [],
+    };
+    this.warden.strikes.push(strike);
+    return strike;
   }
 
   /** Runs steps and gives everything that happened. */
