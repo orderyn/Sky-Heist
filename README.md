@@ -2,7 +2,7 @@
 
 A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
 
-This is step 3 of the build: the four roles with their attacks and skills, cracks, reviving, and stand-ins for the roles that nobody plays. The Warden still only swipes and throws rocks. Its big attacks and the breaking ground come in later steps.
+This is step 4 of the build: the four roles against the first of the Warden's three phases, with two of its big attacks and ground that falls away. The other two phases come in later steps.
 
 The repository is named after an earlier idea for the game.
 
@@ -24,12 +24,23 @@ A fight always has all four. The computer plays every role that nobody picked, s
 
 | Role | Attack | Skill |
 | --- | --- | --- |
-| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks every hit on the people behind it |
+| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks swipes, rocks and Slams for the people behind it |
 | DPS | Blade. Half as much damage again from behind | Breaker: one heavy blow that shatters the cracks, for 100 more damage each |
 | Sub-DPS | Bow. Every arrow leaves a crack in the Warden, up to five | Volley: three cracks at once |
-| Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle on the ground that heals everyone in it |
+| Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there |
 
 A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time. The fight is lost when all four are down.
+
+## The big attacks
+
+Tiles turn red before the ground is hit. They fill up until the moment it happens, and the dark ones fall away after it. A callout under the Warden's health tells each role what to do, starting six seconds before the tiles turn red.
+
+| Attack | What it does | What the team does |
+| --- | --- | --- |
+| Crushing Slam | A fist hits the 19 tiles in front of the Warden for 100 damage, and the seven in the middle fall | The tank parries it. The ground holds, and the Warden reels for four seconds and takes half as much damage again. Everyone else gets off the red tiles |
+| Shockmarks | A red patch follows every player for four seconds, hits for 30 damage and falls two seconds later. Nothing stops it | Everyone leads their own patch to an edge, and the healer mends the hole that matters most |
+
+Fallen ground grows back after 20 seconds, or at once under a Mend. A fall costs 30 health.
 
 ## Play with friends
 
@@ -62,11 +73,11 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 | Jump | Space |
 | Menu | Esc |
 
-A gold ring closes on you before every hit. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
+A gold ring closes on you before every hit that you can parry. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
 
-## Until the big attacks are built
+## Until the other phases are built
 
-The full fight is meant to have three phases and five big attacks. For now the Warden has half its full health and its ordinary hits do double damage. Both numbers are under `untilPhases` in `src/tuning.ts`.
+The full fight is meant to have three phases and five big attacks. For now it is won at the end of the first phase, when the Warden has lost 15,000 health. That number and the times of the big attacks are under `phase` in `src/tuning.ts`.
 
 ## How it stays fair with lag
 

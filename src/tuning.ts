@@ -55,7 +55,7 @@ export const tuning = {
   /** A target can have this many cracks at once. */
   mostCracks: 5,
 
-  /** The tank's skill: a wide shield that blocks everything for the people behind it. */
+  /** The tank's skill: a wide shield that blocks every hit but a Shockmark for the people behind it. */
   bulwark: { duration: 5, width: 4, ahead: 0.8 },
 
   /** The DPS's skill: one heavy hit that shatters the cracks in the target. */
