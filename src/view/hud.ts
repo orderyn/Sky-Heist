@@ -18,6 +18,8 @@ const MARGIN = 64;
 /** The health of the Warden, of a pillar and of the hand shows this high above the ground, in metres. */
 const CHEST = 4;
 const ABOVE = { pillar: 4.9, hand: 2.95 };
+/** The callout ends this far from the top of the window, in pixels. */
+const CALLOUT_ENDS = 136;
 
 /** What is on screen during a fight, on top of the 3D scene. */
 export class Hud {
@@ -137,7 +139,8 @@ export class Hud {
       setText(part(sign, 'label'), left ? `Back in ${left}` : caught ? `${nameOf(caught)} is caught` : '');
       setBar(part(sign, 'bar'), health, tuning.warden[kind === 'pillar' ? 'pillars' : 'grasp'].health);
       drawCracks(part(sign, 'cracks'), cracks);
-      putAbove(sign, tagSpot({ ...middleOf(stone), y: 0 }, growsAt ? 1.6 : ABOVE[kind]));
+      const spot = tagSpot({ ...middleOf(stone), y: 0 }, growsAt ? 1.6 : ABOVE[kind]);
+      putAbove(sign, spot, CALLOUT_ENDS);
     });
   }
 
@@ -218,10 +221,10 @@ function drawCracks(row: HTMLElement, cracks: number): void {
   row.setAttribute('aria-valuenow', String(cracks));
 }
 
-/** Puts a sign right above a place on screen, and hides it while that is out of view. */
-function putAbove(sign: HTMLElement, { x, y, inView }: Spot): void {
+/** Puts a sign right above a place on screen, or as high as `top` lets it go, and hides it while that is out of view. */
+function putAbove(sign: HTMLElement, { x, y, inView }: Spot, top = 0): void {
   sign.hidden = !inView;
-  if (inView) sign.style.translate = `calc(${x}px - 50%) calc(${y}px - 100%)`;
+  if (inView) sign.style.translate = `calc(${x}px - 50%) max(${top}px, ${y}px - 100%)`;
 }
 
 function aboutShare(count: number, share: number): string {
@@ -240,9 +243,11 @@ const isBeside = (one: Place, other: Place) =>
   Math.hypot(one.x - other.x, one.z - other.z) <= tuning.revive.reach;
 
 /** Something that the player has to know for as long as it lasts. */
-function steadyNote({ standing, player, me, team, fighting, waitingFor }: Session): string {
+function steadyNote({ standing, room, player, me, team, fighting, waitingFor }: Session): string {
   if (standing === 'lost') return 'Connection lost. Trying again…';
-  if (player.respawnLeft > 0) return `You fell. Back in ${Math.ceil(player.respawnLeft * STEP)} s`;
+  // After the last island has fallen, there is nowhere to come back to.
+  const comesBack = player.respawnLeft > 0 && room?.outcome !== 'lost';
+  if (comesBack) return `You fell. Back in ${Math.ceil(player.respawnLeft * STEP)} s`;
   if (fighting && player.health === 0) {
     return me.revival > 0
       ? `Getting back up: ${Math.round(me.revival * 100)}%`

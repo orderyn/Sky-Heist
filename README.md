@@ -2,7 +2,7 @@
 
 A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
 
-This is step 4 of the build: the four roles against the first of the Warden's three phases, with two of its big attacks and ground that falls away. The other two phases come in later steps.
+This is step 5 of the build: the whole fight, with all three phases and all five big attacks. A win takes five to six minutes. The shapes are still plain, and the final look and the sound come in the next step.
 
 The repository is named after an earlier idea for the game.
 
@@ -24,12 +24,24 @@ A fight always has all four. The computer plays every role that nobody picked, s
 
 | Role | Attack | Skill |
 | --- | --- | --- |
-| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks swipes, rocks and Slams for the people behind it |
+| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks everything but Shockmarks and Skyfall for the people behind it |
 | DPS | Blade. Half as much damage again from behind | Breaker: one heavy blow that shatters the cracks, for 100 more damage each |
-| Sub-DPS | Bow. Every arrow leaves a crack in the Warden, up to five | Volley: three cracks at once |
+| Sub-DPS | Bow. Every arrow leaves a crack in what it hits, up to five | Volley: three cracks at once in everything ahead |
 | Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there |
 
-A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time. The fight is lost when all four are down.
+A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time.
+
+## The three phases
+
+| Phase | Starts at | What happens to the ground | Big attacks |
+| --- | --- | --- | --- |
+| 1 | Full health | Patches fall away and grow back | Crushing Slam, Shockmarks |
+| 2 | 70% of the Warden's health | Three pillars rise | Pillars, Grasp, Crushing Slam |
+| 3 | 35% | It splits into three islands | Crushing Slam, Shockmarks, Skyfall |
+
+Each phase repeats its big attacks in the same order until the Warden is low enough for the next one. Between two phases the ground changes for five seconds, and nobody can hurt the Warden in that time.
+
+The fight is won when the Warden has no health left. It is lost when all four players are down, or when the last of the three islands falls.
 
 ## The big attacks
 
@@ -39,8 +51,11 @@ Tiles turn red before the ground is hit. They fill up until the moment it happen
 | --- | --- | --- |
 | Crushing Slam | A fist hits the 19 tiles in front of the Warden for 100 damage, and the seven in the middle fall | The tank parries it. The ground holds, and the Warden reels for four seconds and takes half as much damage again. Everyone else gets off the red tiles |
 | Shockmarks | A red patch follows every player for four seconds, hits for 30 damage and falls two seconds later. Nothing stops it | Everyone leads their own patch to an edge, and the healer mends the hole that matters most |
+| Pillars | Three pillars keep the Warden from all damage. After eight seconds, a blast hits everyone without cover for 90 damage | Everyone hides behind a pillar. After the blast, the team breaks all three within six seconds of each other, or the first one grows back. The Warden then reels for eight seconds |
+| Grasp | The tile under one player shakes for a second. Then a hand comes up, holds them and takes 10 health a second. It never goes for the tank | A dash gets away from it when the tile turns white. If the hand catches them, the others have eight seconds to break it before it throws them off the island |
+| Skyfall | Arrows light up the island the Warden is facing, and six seconds later a rock lands there for 240 damage. Three seconds after that, the island falls for good | The tank picks the island by where they stand. Everyone gathers there to share the damage, and then jumps to the next one. If nobody is there, all four take 80 damage |
 
-Fallen ground grows back after 20 seconds, or at once under a Mend. A fall costs 30 health.
+Fallen ground grows back after 20 seconds, or at once under a Mend. Ground lost in phase 3 never comes back. A fall costs 30 health.
 
 ## Play with friends
 
@@ -75,10 +90,6 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 
 A gold ring closes on you before every hit that you can parry. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
 
-## Until the other phases are built
-
-The full fight is meant to have three phases and five big attacks. For now it is won at the end of the first phase, when the Warden has lost 15,000 health. That number and the times of the big attacks are under `phase` in `src/tuning.ts`.
-
 ## How it stays fair with lag
 
 Each player's own computer decides where that player is and whether they parried, dodged or hit, so lag cannot turn a well-timed parry into a hit. The room decides what the Warden does, how much health everyone has, how many cracks there are and how the fight ends. It also plays the stand-ins, which take over from anyone who loses the connection or keeps a menu open for three seconds. It settles every attack a moment before the attack starts, so the full warning still shows when messages are slow.
@@ -87,7 +98,7 @@ The start menu has a switch that adds 150 ms of lag, to try this out alone.
 
 ## Where things are
 
-- `src/tuning.ts` holds every speed, timer, distance and damage number. Change the feel of the game here.
+- `src/tuning.ts` holds every speed, timer, distance and damage number, and the order of the big attacks in each phase. Change the feel of the game here.
 - `src/sim` holds the rules. It runs at 60 steps a second and uses neither Three.js nor the browser, so the server runs the same code.
 - `src/online` holds the room that a team shares, and each player's side of it. `line.ts`, `socket-line.ts` and `page-line.ts` are the ways to reach a room: in the same page, on a server, or on a Claude page.
 - `server` serves the game and runs the rooms.

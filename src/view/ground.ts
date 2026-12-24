@@ -170,8 +170,9 @@ export class Ground {
     this.group.add(this.tops, this.earth, this.fills, this.rims, this.hiddenRims, this.arrows);
 
     // The stone floor under the Warden and the island's deep middle, which nobody falls into.
-    add(this.group, new CylinderGeometry(3.1, 3.1, TILE_THICKNESS, 12), flat(WORN), 0, -0.37, 0);
-    add(this.group, new CylinderGeometry(3, 1.2, 10, 9), flat(EARTH[1]!), 0, -5.7, 0);
+    const [floor, core] = [new CylinderGeometry(3.1, 3.1, TILE_THICKNESS, 12), new CylinderGeometry(3, 1.2, 10, 9)];
+    add(this.group, floor, flat(WORN), 0, -0.02 - TILE_THICKNESS / 2, 0);
+    add(this.group, core, flat(EARTH[1]!), 0, -5 - TILE_THICKNESS, 0);
   }
 
   draw({ strikes, arena, me: { time } }: Picture, elapsed: number): void {

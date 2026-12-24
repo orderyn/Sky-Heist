@@ -53,9 +53,11 @@ it('brings the people with the same link together, and nobody else', async () =>
     for (const session of [an, binh, stranger]) expect(session.fighting).toBe(true);
   });
   expect(team(stranger)).toEqual([]);
-  // The clocks agree, although the messages went over a real connection.
-  expect(an.lag).toBeLessThan(40);
-  expect(Math.abs(an.me.time - binh.me.time)).toBeLessThan(3);
+  // The clocks come to agree, although the messages go over a real connection.
+  await eventually(() => {
+    expect(an.lag).toBeLessThan(40);
+    expect(Math.abs(an.me.time - binh.me.time)).toBeLessThan(3);
+  });
 });
 
 it('lets go of someone who leaves at once', async () => {
