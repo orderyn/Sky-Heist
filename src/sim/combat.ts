@@ -4,10 +4,11 @@ import {
   type Arena,
   gridToWorld,
   type Hole,
-  isInHole,
   nearest,
   type Point,
+  stoneRadius,
   type Tile,
+  worldToGrid,
 } from './arena';
 import {
   type Actions,
@@ -18,27 +19,34 @@ import {
   type PlayerState,
   returnToIsland,
   standStill,
+  throwOff,
 } from './player';
-import { type Attack, distanceFromWarden, hits, isBehind } from './warden';
+import type { Role } from './roles';
+import { type Attack, type AttackKind, hits, isBehind } from './warden';
+
+/** What a player hits goes by a number. The Warden is this one, and a pillar or the hand has its own `id`. */
+export const WARDEN = 0;
 
 /** Something that happened to a player, or that they did. */
 export type PlayerEvent =
-  /** The player used the attack of their role. `behind` is for a DPS who stands behind the target. */
-  | { type: 'attacked'; hit: boolean; behind: boolean }
+  /** The player used the attack of their role, and hit a target if there is one. `behind` is for a DPS who stands behind the Warden. */
+  | { type: 'attacked'; target?: number; behind: boolean }
   /** The same for the skill. `spot` is where a healer puts their circle. */
-  | { type: 'skill'; behind: boolean; spot: Point }
+  | { type: 'skill'; targets: number[]; behind: boolean; spot: Point }
   /** There was nothing in reach for the skill to hit, so it was not used up. */
   | { type: 'outOfReach' }
   | { type: 'parried'; attack: Attack }
   /** A Bulwark took the hit. */
   | { type: 'blocked'; attack: Attack }
-  /** `early` means the player did press parry, but too soon. */
+  /** `early` means the player did press parry, but too soon. A Grasp holds them from now on. */
   | { type: 'hurt'; attack: Attack; early: boolean }
   | { type: 'avoided'; attack: Attack }
   /** The player pressed parry just after a hit landed. */
   | { type: 'late' }
   /** A parry cancelled nothing, and no hit had just landed either. */
   | { type: 'missed' }
+  /** The hand has had enough of them. */
+  | { type: 'thrown' }
   | { type: 'fell' }
   | { type: 'returned' };
 
@@ -53,8 +61,12 @@ export interface Surroundings {
   attacks: Attack[];
   /** Everyone else who is standing. */
   teammates: PlayerState[];
-  /** False before a fight and after it, when the Warden cannot be hurt. */
+  /** False before a fight and after it, when nothing can be hurt. */
   fighting: boolean;
+  /** Pillars protect the Warden, or the ground is changing. */
+  shielded: boolean;
+  /** The hand that held this player is gone. */
+  freed: boolean;
 }
 
 /** A parry pressed this long after a hit counts as a late try at it. */
@@ -77,7 +89,15 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   }
 
   const events: PlayerEvent[] = [];
-  const able = player.health > 0 && player.stuckLeft === 0;
+  if (player.heldLeft > 0) {
+    player.heldLeft = around.freed || player.health === 0 ? 0 : player.heldLeft - 1;
+    const isOver = player.heldLeft === 0 && !around.freed && player.health > 0;
+    if (isOver) {
+      throwOff(player);
+      events.push({ type: 'thrown' });
+    }
+  }
+  const able = player.health > 0 && player.stuckLeft === 0 && player.heldLeft === 0 && !player.thrown;
   const actions = able ? asked : standStill(asked.aim);
   player.stuckLeft = countDown(player.stuckLeft);
   player.sinceHurt += 1;
@@ -91,7 +111,7 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
 
   movePlayer(player, actions, around.arena);
   // Someone who is down stays where they are, or whoever comes to help would push them along.
-  if (player.health > 0) makeWay(player.position, around.teammates);
+  if (player.health > 0 && player.heldLeft === 0 && !player.thrown) makeWay(player.position, around.teammates);
   if (player.position.y < -tuning.fall.depth) {
     player.respawnLeft = steps(tuning.fall.respawnDelay);
     player.health = Math.max(0, player.health - tuning.fall.damage);
@@ -119,12 +139,15 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
  */
 function placeToReturn({ position, spawn }: Player, { arena, attacks, teammates }: Surroundings): Point {
   const isSafe = (tile: Tile) =>
-    arena.standing(tile.q, tile.r) &&
-    !arena.holes.some((hole) => isInHole(tile, hole)) &&
-    !attacks.some((attack) => attack.at && !attack.result && hits(attack, tile));
-  const isFree = (tile: Tile) => teammates.every((one) => apart(one.position, tile) > ROOM);
+    !arena.isFalling(tile) &&
+    !attacks.some((one) => one.at && one.kind !== 'grasp' && !one.result && hits(one, tile, arena));
+  const isFree = (tile: Tile) =>
+    teammates.every((one) => apart(one.position, tile) > ROOM) &&
+    arena.standingStones.every((stone) => apart(gridToWorld(stone.q, stone.r), tile) > ROOM);
   const goal = nearest(teammates.map((one) => one.position), position) ?? spawn;
-  const place = nearest(arena.tiles.filter((tile) => isSafe(tile) && isFree(tile)), goal) ?? spawn;
+  const standing = arena.tiles.filter(({ q, r }) => arena.standing(q, r));
+  const free = standing.filter(isFree);
+  const place = nearest(free.filter(isSafe), goal) ?? nearest(free, goal) ?? nearest(standing, goal) ?? spawn;
   return { x: place.x, z: place.z };
 }
 
@@ -132,6 +155,7 @@ function placeToReturn({ position, spawn }: Player, { arena, attacks, teammates 
 function strike(player: Player, actions: Actions, around: Surroundings): PlayerEvent[] {
   const { role, position } = player;
   const { interval, reach, skillWait } = tuning.roles[role];
+  const { arena, fighting, shielded } = around;
   const events: PlayerEvent[] = [];
   const behind = role === 'dps' && isBehind(position, around.heading);
   player.attackCooldown = countDown(player.attackCooldown);
@@ -140,23 +164,31 @@ function strike(player: Player, actions: Actions, around: Surroundings): PlayerE
 
   if (actions.skill && player.bulwarkLeft > 0) {
     player.bulwarkLeft = 0;
-  } else if (actions.skill && player.skillCooldown === 0 && around.fighting) {
-    const needsTarget = role === 'dps' || role === 'subDps';
-    const arc = role === 'subDps' ? tuning.volley.arc : tuning.lockOn;
-    if (needsTarget && !reaches(position, actions.aim, reach, arc)) {
+  } else if (actions.skill && player.skillCooldown === 0 && fighting) {
+    const targets = skillTargets(role, position, actions.aim, arena, shielded);
+    if (targets?.length === 0) {
       events.push({ type: 'outOfReach' });
     } else {
       player.skillCooldown = steps(skillWait);
       if (role === 'tank') player.bulwarkLeft = steps(tuning.bulwark.duration);
-      events.push({ type: 'skill', behind, spot: spotOf(position, actions, around.teammates, around.arena.holes) });
+      events.push({
+        type: 'skill',
+        targets: targets ?? [],
+        behind: behind && targets?.[0] === WARDEN,
+        spot: spotOf(position, actions, around.teammates, arena.holes),
+      });
     }
   }
 
   // The tank holds the Bulwark with both hands.
   if (actions.attack && player.attackCooldown === 0 && player.bulwarkLeft === 0) {
     player.attackCooldown = steps(interval);
-    const hit = around.fighting && reaches(position, actions.aim, reach);
-    events.push({ type: 'attacked', hit, behind });
+    const [target] = fighting ? targetsAhead(position, actions.aim, reach, arena, shielded) : [];
+    events.push({
+      type: 'attacked',
+      ...(target !== undefined && { target }),
+      behind: behind && target === WARDEN,
+    });
   }
   return events;
 }
@@ -204,35 +236,69 @@ function distanceToRock({ x, z }: Point, aim: Point): number {
   return Math.max(0, toClosest - Math.sqrt(edge * edge - aside * aside));
 }
 
-/** A Shockmark comes up from the ground, so neither a parry nor a shield stops it. */
-export const canBeStopped = ({ kind }: Attack) => kind !== 'mark';
+/** Only what comes from the Warden's own fists has a gold ring, and can be parried. */
+export const canParry = (kind: AttackKind) => kind === 'swipe' || kind === 'rock' || kind === 'slam';
+
+/** A shield also helps against the blast, but not against what comes out of the ground or down from the sky. */
+export const canBlock = (kind: AttackKind) => canParry(kind) || kind === 'pillars';
 
 /** Decides how the attacks that land on this step end for the player. */
-function land(player: Player, { attacks, teammates, time }: Surroundings): PlayerEvent[] {
+function land(player: Player, { attacks, teammates, arena, time }: Surroundings): PlayerEvent[] {
   const landing = attacks.filter(({ landsAt, result }) => landsAt === time && !result);
   return landing.map((attack): PlayerEvent => {
-    if (!inPlay(player) || !hits(attack, player.position)) {
+    const { kind } = attack;
+    const isThere = inPlay(player) && player.heldLeft === 0 && hits(attack, player.position, arena);
+    if (!isThere || (kind === 'grasp' && dodges(player, arena))) {
       attack.result = 'avoided';
       return { type: 'avoided', attack };
     }
-    const canStop = canBeStopped(attack);
-    if (canStop && player.parryLeft > 0) {
+    if (canParry(kind) && player.parryLeft > 0) {
       attack.result = 'parried';
       player.parryLeft = 0;
       return { type: 'parried', attack };
     }
-    if (canStop && [player, ...teammates].some((one) => shelters(one, player.position))) {
+    if (canBlock(kind) && [player, ...teammates].some((one) => shelters(one, player.position))) {
       attack.result = 'blocked';
       return { type: 'blocked', attack };
     }
     attack.result = 'hurt';
-    player.health = Math.max(0, player.health - damageOf(attack.kind));
+    if (kind === 'grasp') hold(player, attack);
+    player.health = Math.max(0, player.health - damageOf(kind));
     player.sinceHurt = 0;
-    return { type: 'hurt', attack, early: canStop && player.stuckLeft > 0 };
+    return { type: 'hurt', attack, early: canParry(kind) && player.stuckLeft > 0 };
   });
 }
 
-export const damageOf = (kind: Attack['kind']) => tuning.warden[kind].damage;
+/** The hand follows a player who runs or jumps, but not one who has just dashed off. It needs ground to come up from. */
+const dodges = ({ dashCooldown, position }: Player, arena: Arena) =>
+  dashCooldown > steps(tuning.dash.cooldown) - steps(tuning.warden.grasp.dodge) ||
+  !arena.tileAt(position.x, position.z);
+
+/** The hand closes around a player, in the middle of the tile under them. */
+function hold(player: Player, attack: Attack): void {
+  const { x, z } = player.position;
+  const cell = worldToGrid(x, z);
+  if (attack.at) Object.assign(attack.at, cell);
+  Object.assign(player, {
+    position: { ...gridToWorld(cell.q, cell.r), y: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    grounded: true,
+    dashLeft: 0,
+    parryLeft: 0,
+    stuckLeft: 0,
+    heldLeft: steps(tuning.warden.grasp.holds),
+  });
+}
+
+/** What a Breaker does to a target with this many cracks. */
+export const breakerDamage = (cracks: number) =>
+  tuning.breaker.damage + tuning.breaker.damagePerCrack * cracks;
+
+/** Health that a hit takes from the player at once. The share of a Skyfall depends on how many there are. */
+export function damageOf(kind: AttackKind): number {
+  const attack = tuning.warden[kind];
+  return 'damage' in attack ? attack.damage : 0;
+}
 
 /** Whether the Bulwark of `tank` stands between the Warden and someone at `position`. */
 export function shelters({ position: at, facing, bulwarkLeft }: PlayerState, position: Point): boolean {
@@ -264,14 +330,54 @@ function makeWay(position: PlayerState['position'], teammates: PlayerState[]): v
 }
 
 /**
- * Whether someone who aims along `aim` hits the Warden. It fills a wide angle
- * up close, so the aim only has to fall within `arc` degrees of its edge.
+ * What someone hits who aims along `aim`, with the target that they aim at
+ * most directly first. Targets are wide up close, so the aim only has to fall
+ * within `arc` degrees of the edge of one. While the Warden is shielded, a
+ * stone that they could mean instead comes first.
  */
-export function reaches(position: Point, aim: Point, reach: number, arc = tuning.lockOn): boolean {
-  const { x, z } = position;
-  if (distanceFromWarden(position) > reach) return false;
-  const distance = Math.hypot(x, z);
-  const off = Math.acos(Math.max(-1, Math.min(1, -(aim.x * x + aim.z * z) / distance)));
-  const edge = Math.asin(Math.min(1, tuning.warden.radius / distance));
-  return off <= edge + radians(arc);
+export function targetsAhead(
+  { x, z }: Point,
+  aim: Point,
+  reach: number,
+  arena: Arena,
+  shielded = false,
+  arc = tuning.lockOn,
+): number[] {
+  const { radius } = tuning.warden;
+  const stones = arena.standingStones.map(({ id, kind, q, r }) => {
+    return { id, at: gridToWorld(q, r), radius: stoneRadius(kind) };
+  });
+  const inReach = [{ id: WARDEN, at: { x: 0, z: 0 }, radius }, ...stones].flatMap((target) => {
+    const [dx, dz] = [target.at.x - x, target.at.z - z];
+    const distance = Math.hypot(dx, dz);
+    if (distance - target.radius > reach) return [];
+    // The Warden stands in the way of whatever is behind it.
+    const toMiddle = -(x * dx + z * dz) / distance;
+    const isHidden = toMiddle > 0 && toMiddle < distance && Math.abs(x * dz - z * dx) / distance < radius;
+    if (target.id !== WARDEN && isHidden) return [];
+    const off = Math.acos(Math.max(-1, Math.min(1, (aim.x * dx + aim.z * dz) / distance)));
+    const past = Math.max(0, off - Math.asin(Math.min(1, target.radius / distance)));
+    const isUseless = shielded && target.id === WARDEN;
+    return past <= radians(arc) ? [{ id: target.id, past, distance, isUseless }] : [];
+  });
+  return inReach
+    .sort((a, b) => Number(a.isUseless) - Number(b.isUseless) || a.past - b.past || a.distance - b.distance)
+    .map(({ id }) => id);
+}
+
+/** What a skill would hit, or nothing for one that needs no target. It would be wasted on a shielded Warden. */
+export function skillTargets(
+  role: Role,
+  position: Point,
+  aim: Point,
+  arena: Arena,
+  shielded: boolean,
+): number[] | undefined {
+  if (role !== 'dps' && role !== 'subDps') return undefined;
+  const { reach } = tuning.roles[role];
+  const arc = role === 'subDps' ? tuning.volley.arc : tuning.lockOn;
+  const targets = targetsAhead(position, aim, reach, arena, shielded, arc);
+  const useful = targets.filter((target) => target !== WARDEN || !shielded);
+  // Breaker is a single blow, and Volley a lot of arrows.
+  return role === 'dps' ? useful.slice(0, 1) : useful;
 }

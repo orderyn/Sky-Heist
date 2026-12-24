@@ -1,19 +1,11 @@
 import { radians, steps, tuning } from '../tuning';
-import {
-  apart,
-  gridToWorld,
-  isInHole,
-  nearest,
-  type Point,
-  startingPlace,
-  type Tile,
-  tilesApart,
-} from './arena';
+import { apart, gridToWorld, nearest, type Point, startingPlace, type Tile, tilesApart } from './arena';
 import { stepBeside } from './beside';
-import { canBeStopped, reaches, shelters } from './combat';
+import { breakerDamage, canParry, shelters, targetsAhead } from './combat';
 import { type Fight, type Fighter, middleOf, mostHurt } from './fight';
-import { findWay, reachFrom } from './paths';
-import { type Actions, createPlayer, inPlay, type Player, standStill } from './player';
+import { chooseGoal, type Goal, goalsOf, isTimeToFinish, isWorthHitting } from './goals';
+import { findWay, reachFrom, type Way } from './paths';
+import { type Actions, createPlayer, isFree, type Player, standStill } from './player';
 import { fullHealth, type Role, roleIn } from './roles';
 import { type Attack, attacksOn, cellAhead, hits, isRed, isReeling, type Strike } from './warden';
 
@@ -33,10 +25,17 @@ const BESIDE = 1;
 /** They look for a new way this often, and when they are this close to a corner of it. */
 const LOOK_AGAIN = steps(0.1);
 const CORNER = 0.3;
+/** They slow down this close to the end of the way, and jump when there is no ground this far ahead. */
+const SLOW_DOWN = 1;
+const EDGE = 0.3;
+/** Nobody stands still this close to an edge, where a teammate could push them off. */
+const CAREFUL = 0.6;
 /** A stand-in attacks for a while and then takes a break, once in this time. */
 const ROUND = steps(2.5);
 /** The tank raises the Bulwark this long before a hit. */
 const RAISE = steps(0.3);
+/** Someone who gets away from the hand dashes this long before it comes. */
+const DODGE = steps(0.15);
 /** Mend is for someone with less than this share of their health, and then for holes. */
 const HURT = 0.65;
 /** A hole that grows back within this time is not worth a Mend. */
@@ -52,6 +51,8 @@ const REACTION = steps(0.35);
 const CARRY = steps(2.6);
 /** They stay out of the way of someone else's for this long before it lands. */
 const MAKE_WAY = steps(1);
+/** They run behind a pillar this long before the blast. */
+const TAKE_COVER = steps(3);
 /** Two Shockmarks that are this many tiles apart break none of the same ground. */
 const NO_OVERLAP = 2 * tuning.warden.mark.rings + 1;
 /** Bringing a Shockmark closer to another than that is as bad as a detour of this many metres. */
@@ -64,15 +65,21 @@ const directionTo = (from: Point, to: Point): Point => {
 };
 const MIDDLE: Point = { x: 0, z: 0 };
 
+const inDirection = (degrees: number): Point => ({ x: Math.cos(radians(degrees)), z: Math.sin(radians(degrees)) });
+const ALL_AROUND = Array.from({ length: 12 }, (_, i) => inDirection(30 * i));
+
 /** Plays one role by a simple script, for a role that nobody picked or whose player is gone for a while. */
 export class StandIn {
   private readonly player: Player;
   private walking = false;
-  private way = { stop: MIDDLE, end: MIDDLE, until: -Infinity };
+  private way: Way = { stop: MIDDLE, leaps: false, end: MIDDLE };
+  private lookAgainAt = -Infinity;
   /** The Shockmark that is on its way to the edge, and where there. */
   private carrying: { id: number; to: Tile } | undefined;
-  /** The hits that they have made up their mind about, and whether they will parry them. */
+  /** The attacks that they have made up their mind about, and whether they will be quick enough for them. */
   private readonly plans = new Map<number, boolean>();
+  /** The step on which the Warden began to reel. */
+  private reelsFrom: number | undefined;
 
   /** Carries on from the state that the fighter in `seat` is in. */
   constructor(
@@ -94,24 +101,30 @@ export class StandIn {
 
   private decide(): Actions {
     const { fight, player } = this;
-    if (fight.outcome !== 'fighting' || !inPlay(player)) return standStill(player.facing);
-    const aim = directionTo(player.position, MIDDLE);
-    const canReach = reaches(player.position, aim, tuning.roles[player.role].reach);
+    const { position, role } = player;
+    this.reelsFrom = isReeling(fight.warden, fight.time) ? (this.reelsFrom ?? fight.time) : undefined;
+    if (fight.outcome !== 'fighting' || !isFree(player)) return standStill(player.facing);
+
+    const goal = chooseGoal(fight, role, position);
+    const aim = directionTo(position, goal.at);
+    const [first] = targetsAhead(position, aim, tuning.roles[role].reach, fight.arena, fight.isShielded);
+    const ahead = goalsOf(fight).find(({ id }) => id === first);
+    const canHit = ahead !== undefined && isWorthHitting(fight, ahead);
     return {
       ...standStill(aim),
-      move: this.walk(),
-      attack: canReach && this.isAttacking(),
+      attack: canHit && this.isAttacking(),
+      ...this.walk(goal, canHit),
       ...this.answerAttacks(),
-      ...this.useSkill(),
+      ...this.useSkill(canHit ? ahead : undefined),
     };
   }
 
   /**
-   * Getting out of danger comes first, and then taking a Shockmark to the edge
-   * and helping someone up. Otherwise everyone has their own place around the
-   * Warden.
+   * Getting out of danger comes first. Then a Shockmark has to go to the edge,
+   * a Skyfall has to be shared, and someone may need help. Otherwise everyone
+   * goes for a stone if there is one, or to their own place around the Warden.
    */
-  private walk(): Point {
+  private walk(goal: Goal, canHit: boolean): Partial<Actions> {
     const { fight, player } = this;
     const { position } = player;
     const under = fight.arena.tileAt(position.x, position.z);
@@ -120,52 +133,96 @@ export class StandIn {
     const mark = this.markToCarry();
     if (mark) return this.walkTo(this.edgeFor(mark), CLOSE, CLOSE);
 
+    const shared = this.placeToGather();
+    if (shared) return this.walkTo(shared, CLOSE, CLOSE);
+
     const down = fight.fighters.find(({ health, respawnLeft }) => health === 0 && respawnLeft === 0);
     if (down && this.isNextToHelp(down)) return this.walkTo(down.position, BESIDE, BESIDE);
 
     const toMend = this.placeToMend();
     if (toMend && apart(position, toMend) > tuning.mend.distance) return this.walkTo(toMend, 0, 0);
 
-    const { angle, distance } = POSTS[player.role];
-    const bearing = fight.warden.heading + radians(angle);
+    if (goal.kind === 'warden') return this.walkTo(this.post, FAR, CLOSE);
+    return canHit ? this.stay() : this.walkTo(goal.at, 0, 0);
+  }
+
+  /** Their own place around the Warden. */
+  private get post(): Point {
+    const { angle, distance } = POSTS[this.player.role];
+    const bearing = this.fight.warden.heading + radians(angle);
     const out = tuning.warden.radius + distance;
-    return this.walkTo({ x: Math.cos(bearing) * out, z: Math.sin(bearing) * out }, FAR, CLOSE);
+    return { x: Math.cos(bearing) * out, z: Math.sin(bearing) * out };
   }
 
   /** One stand-in goes to help: the healer if they can, or else the nearest. */
   private isNextToHelp({ position }: Fighter): boolean {
-    const free = this.fight.fighters.filter((one) => one.playedBy === 'standIn' && inPlay(one));
+    const free = this.fight.fighters.filter((one) => one.playedBy === 'standIn' && isFree(one));
     const healer = free.find(({ seat }) => roleIn(seat) === 'healer');
     const [closest] = free.sort((a, b) => apart(a.position, position) - apart(b.position, position));
     return (healer ?? closest)?.seat === this.seat;
   }
 
-  /** The direction to go in, or none when they are close enough. */
-  private walkTo(goal: Point, far: number, close: number): Point {
+  /** Runs there and over the gaps on the way, or stays when they are close enough. */
+  private walkTo(goal: Point, far: number, close: number): Partial<Actions> {
     const { fight, player } = this;
-    const { position } = player;
-    if (fight.time >= this.way.until || apart(position, this.way.stop) < CORNER) {
-      const way = findWay(fight.arena, position, goal, this.isSafe);
-      this.way = { ...way, until: fight.time + LOOK_AGAIN };
+    const { position, grounded } = player;
+    // Nobody changes their mind halfway through a jump.
+    const isJumping = this.way.leaps && !grounded;
+    const isDue = fight.time >= this.lookAgainAt || apart(position, this.way.stop) < CORNER;
+    if (isDue && !isJumping) {
+      this.way = findWay(fight.arena, position, goal, this.isSafe);
+      this.lookAgainAt = fight.time + LOOK_AGAIN;
     }
-    const { stop, end } = this.way;
-    this.walking = apart(position, end) > (this.walking ? close : far);
-    return this.walking ? directionTo(position, stop) : MIDDLE;
+    const { stop, leaps, end } = this.way;
+    this.walking = isJumping || apart(position, end) > (this.walking ? close : far);
+    if (!this.walking) return this.stay();
+    if (!leaps && stop !== end) return { move: directionTo(position, stop) };
+    const isAtEdge = !this.groundAt(directionTo(position, stop), EDGE);
+    return { move: this.slowlyTo(stop), jump: leaps && grounded && isAtEdge };
+  }
+
+  /** Stands still, or steps back from the edge. */
+  private stay(): Partial<Actions> {
+    const under = this.groundAt(MIDDLE, 0);
+    const isAtEdge = ALL_AROUND.some((way) => !this.groundAt(way, CAREFUL));
+    return under && isAtEdge ? { move: this.slowlyTo(under) } : {};
+  }
+
+  /** The way to run to a place and end up right there. */
+  private slowlyTo(place: Point): Point {
+    const { x, z } = directionTo(this.player.position, place);
+    const pace = Math.min(1, apart(this.player.position, place) / SLOW_DOWN);
+    return { x: x * pace, z: z * pace };
+  }
+
+  /** The tile this far away from them. */
+  private groundAt({ x, z }: Point, distance: number): Tile | undefined {
+    const { position } = this.player;
+    return this.fight.arena.tileAt(position.x + x * distance, position.z + z * distance);
   }
 
   /** Whether a tile is neither about to be hit nor about to fall. */
   private readonly isSafe = (tile: Tile): boolean => {
-    const { arena, warden, time } = this.fight;
-    const falls = arena.holes.some((hole) => time < hole.fallsAt && isInHole(tile, hole));
-    return !falls && !warden.strikes.some((one) => this.avoids(one) && isRed(tile, one.kind, one));
+    const { arena, warden } = this.fight;
+    return !arena.isFalling(tile) && !warden.strikes.some((one) => this.avoids(one) && isRed(tile, one, arena));
   };
 
   private avoids(strike: Strike): boolean {
     const { time } = this.fight;
     const { kind, follows, startsAt, landsAt } = strike;
     if (time > landsAt || time < startsAt + REACTION) return false;
-    if (kind === 'slam') return !this.standsUpTo(strike);
-    return follows !== this.seat && landsAt - time <= MAKE_WAY;
+    switch (kind) {
+      case 'slam':
+        return !this.standsUpTo(strike);
+      case 'mark':
+        return follows !== this.seat && landsAt - time <= MAKE_WAY;
+      case 'pillars':
+        return landsAt - time <= TAKE_COVER;
+      // The hand finds its player wherever they are, and a Skyfall has to be shared.
+      case 'grasp':
+      case 'skyfall':
+        return false;
+    }
   }
 
   /** The tank stays for a Slam, unless that would be the end of them. */
@@ -179,8 +236,8 @@ export class StandIn {
   private markToCarry(): Strike | undefined {
     const { warden, time } = this.fight;
     return warden.strikes.find(
-      ({ follows, landsAt }) =>
-        follows === this.seat && time <= landsAt && landsAt - time <= CARRY,
+      ({ kind, follows, landsAt }) =>
+        kind === 'mark' && follows === this.seat && time <= landsAt && landsAt - time <= CARRY,
     );
   }
 
@@ -207,61 +264,88 @@ export class StandIn {
     return best.tile;
   }
 
+  /** The tile closest to their own place on the island that a Skyfall is about to hit. */
+  private placeToGather(): Point | undefined {
+    const { warden, arena, time } = this.fight;
+    const rock = warden.strikes.find(({ kind, landsAt }) => kind === 'skyfall' && time <= landsAt);
+    if (!rock || time < rock.startsAt + REACTION) return undefined;
+    const lit = arena.tiles.filter((tile) => isRed(tile, rock, arena) && this.isSafe(tile));
+    return nearest(lit, this.post);
+  }
+
   /** Where the healer wants their next circle: on someone who is badly hurt, or else on the hole closest to the Warden. */
   private placeToMend(): Point | undefined {
     const { fighters, arena, time } = this.fight;
     const { role, skillCooldown } = this.player;
     if (role !== 'healer' || skillCooldown > 0) return undefined;
     const hurt = mostHurt(fighters);
-    if (hurt && hurt.health <= HURT * fullHealth(hurt.seat)) return hurt.position;
+    if (hurt && hurt.health <= HURT * fullHealth(hurt.seat)) {
+      const under = arena.tileAt(hurt.position.x, hurt.position.z);
+      // Someone who has to leave would get nothing out of it.
+      if (under && !arena.isFalling(under)) return hurt.position;
+    }
     const holes = arena.holes.filter(({ growsAt }) => growsAt - time > SOON_WHOLE);
     return nearest(holes.map(middleOf), MIDDLE);
   }
 
   /** Whether the Warden reels, and they have had the time to see it. */
-  private isOpening(): boolean {
-    const { warden, time } = this.fight;
-    const { reelsUntil = -Infinity } = warden;
-    const began = reelsUntil - steps(tuning.warden.reeling.duration);
-    return isReeling(warden, time) && time >= began + REACTION;
+  private get isOpening(): boolean {
+    return this.reelsFrom !== undefined && this.fight.time >= this.reelsFrom + REACTION;
   }
 
-  /** They take a short break now and then, each at a different moment, but not while the Warden reels. */
+  /** They take a short break now and then, each at a different moment, but not when every hit counts. */
   private isAttacking(): boolean {
-    const { time } = this.fight;
-    if (this.isOpening()) return true;
-    return ((time + this.seat * ROUND * 0.4) % ROUND) / ROUND < tuning.standIn.attacks;
+    const { fight, seat } = this;
+    const isHolding = fight.arena.standingStones.some(({ kind }) => kind === 'hand');
+    if (this.isOpening || isHolding || isTimeToFinish(fight)) return true;
+    return ((fight.time + seat * ROUND * 0.4) % ROUND) / ROUND < tuning.standIn.attacks;
   }
 
   private answerAttacks(): Partial<Actions> {
     const { fight, seat, player } = this;
     const { position, role } = player;
     const sheltered = [player, ...fight.fighters].some((one) => shelters(one, position));
-    const parry = attacksOn(fight.warden, seat).some((attack) => {
-      const { id, kind, landsAt, result } = attack;
-      if (result || landsAt - fight.time !== steps(tuning.parry.cue)) return false;
+    const attacks = attacksOn(fight.warden, seat).filter(({ result }) => !result);
+    const landsIn = ({ landsAt }: Attack) => landsAt - fight.time;
+
+    const isGrabbed = attacks.some((one) => one.kind === 'grasp' && landsIn(one) === DODGE && this.willDodge(one.id));
+    const move = isGrabbed ? this.wayToDash() : undefined;
+    const parry = attacks.some((attack) => {
+      const { id, kind } = attack;
+      if (landsIn(attack) !== steps(tuning.parry.cue)) return false;
       // Only the tank's parry of a Slam does more than a shield would.
       const isWorthIt = !sheltered || (kind === 'slam' && role === 'tank');
-      return isWorthIt && canBeStopped(attack) && hits(attack, position) && this.willParry(id);
+      return isWorthIt && canParry(kind) && hits(attack, position, fight.arena) && this.willParry(id);
     });
-    return { parry };
+    return { parry, ...(move && { move, dash: true }) };
   }
 
-  private useSkill(): Partial<Actions> {
-    const { fight, player } = this;
-    const { warden, time } = fight;
-    if (player.skillCooldown > 0) return {};
+  /** A direction in which they are still on safe ground after a dash. */
+  private wayToDash(): Point | undefined {
+    const far = tuning.dash.distance + SLOW_DOWN;
+    return ALL_AROUND.find((way) =>
+      [far / 2, far].every((distance) => {
+        const tile = this.groundAt(way, distance);
+        return tile && this.isSafe(tile);
+      }),
+    );
+  }
+
+  /** `ahead` is what they would hit from here, if that helps. */
+  private useSkill(ahead: Goal | undefined): Partial<Actions> {
+    const { player } = this;
     const { position, role } = player;
+    const toWarden = directionTo(position, MIDDLE);
+    // The Bulwark only shelters anyone while it faces the Warden.
+    if (player.bulwarkLeft > 0) return { aim: toWarden };
+    if (player.skillCooldown > 0) return {};
     switch (role) {
-      case 'tank': {
-        const isComing = ({ landsAt }: Attack | Strike) => time < landsAt && landsAt - time <= RAISE;
-        const slam = warden.strikes.some((one) => one.kind === 'slam' && isComing(one) && !this.willParry(one.id));
-        return { skill: slam || warden.attacks.some((attack) => !attack.result && isComing(attack)) };
-      }
+      case 'tank':
+        return this.isTimeForBulwark() ? { skill: true, aim: toWarden } : {};
       case 'dps':
-        return { skill: this.isTimeForBreaker() };
+        return { skill: ahead !== undefined && this.isTimeForBreaker(ahead) };
       case 'subDps':
-        return { skill: warden.cracks < ENOUGH_CRACKS - 1 };
+        return { skill: ahead !== undefined && this.isTimeForVolley(ahead) };
       case 'healer': {
         const goal = this.placeToMend();
         const aimDistance = goal ? apart(position, goal) : Infinity;
@@ -271,28 +355,61 @@ export class StandIn {
     }
   }
 
-  /** The DPS keeps it for the opening that comes after a parried Slam, if that is not far off. */
-  private isTimeForBreaker(): boolean {
-    const { fight, player } = this;
-    const { warden, fighters, time } = fight;
-    const { position } = player;
-    if (!reaches(position, directionTo(position, MIDDLE), tuning.roles.dps.reach)) return false;
+  private isTimeForBulwark(): boolean {
+    const { warden, arena, time } = this.fight;
+    const { x, z } = this.player.position;
+    const isComing = ({ landsAt }: Attack | Strike) => time < landsAt && landsAt - time <= RAISE;
+    const under = arena.tileAt(x, z);
+    const isThreat = ({ kind, id }: Strike) =>
+      (kind === 'slam' && !this.willParry(id)) || (kind === 'pillars' && !(under && arena.isCovered(under)));
+    return (
+      warden.strikes.some((one) => isComing(one) && isThreat(one)) ||
+      warden.attacks.some((attack) => !attack.result && isComing(attack))
+    );
+  }
 
-    const isThere = (role: Role) => fighters.some((one) => roleIn(one.seat) === role && inPlay(one));
-    const isWorthIt = warden.cracks >= (isThere('subDps') ? ENOUGH_CRACKS : 0);
-    if (this.isOpening()) return isWorthIt || !isReeling(warden, time + LAST_CHANCE);
-    const slam = warden.strikes.find(({ kind }) => kind === 'slam');
+  /** The DPS keeps it for the next opening, if that is not far off. */
+  private isTimeForBreaker({ kind, health, cracks }: Goal): boolean {
+    const { fight } = this;
+    const { warden, time } = fight;
+    // One blow can free whoever the hand holds.
+    if (kind === 'hand') return breakerDamage(cracks) >= health || !this.isThere('subDps');
+    // Used before the blast, it is back for the opening. The pillar has to survive it, as cover.
+    if (kind === 'pillar') return fight.isBlastDue && cracks > 1 && breakerDamage(cracks) < health;
+
+    const isWorthIt = cracks >= (this.isThere('subDps') ? ENOUGH_CRACKS : 0);
+    if (this.isOpening) return isWorthIt || !isReeling(warden, time + LAST_CHANCE);
+    const slam = warden.strikes.find((one) => one.kind === 'slam');
     // The news of a parry takes a moment too.
     const isUnderWay = slam && time <= slam.landsAt + 2 * REACTION;
     const landsIn = fight.untilBigAttack('slam') + steps(tuning.warden.slam.warning);
     const isNear = isUnderWay || landsIn < steps(tuning.roles.dps.skillWait);
-    return isWorthIt && !(isNear && isThere('tank'));
+    return isWorthIt && !(isNear && this.isThere('tank'));
   }
 
-  /** Decided by chance, once for each hit. */
+  private isTimeForVolley({ kind, cracks }: Goal): boolean {
+    if (kind === 'hand') return this.isThere('dps');
+    if (kind === 'pillar') return this.fight.isBlastDue && cracks < ENOUGH_CRACKS - 1;
+    return cracks < ENOUGH_CRACKS - 1;
+  }
+
+  /** Whether the player with a role can do anything at the moment. */
+  private isThere(role: Role): boolean {
+    return this.fight.fighters.some((one) => roleIn(one.seat) === role && isFree(one));
+  }
+
   private willParry(attack: number): boolean {
+    return this.isQuickEnough(attack, tuning.standIn.parries);
+  }
+
+  private willDodge(attack: number): boolean {
+    return this.isQuickEnough(attack, tuning.standIn.dodges);
+  }
+
+  /** Decided by chance, once for each attack. */
+  private isQuickEnough(attack: number, chance: number): boolean {
     const { plans } = this;
-    if (!plans.has(attack)) plans.set(attack, this.fight.warden.random() < tuning.standIn.parries);
+    if (!plans.has(attack)) plans.set(attack, this.fight.warden.random() < chance);
     return plans.get(attack)!;
   }
 }

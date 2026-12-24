@@ -1,10 +1,21 @@
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { distanceBetween } from '../math';
+import { scatter } from '../random';
 import { apart, type Point } from '../sim/arena';
 import { middleOf } from '../sim/fight';
-import { standStill } from '../sim/player';
+import { createPlayer, standStill } from '../sim/player';
 import { steps, tuning } from '../tuning';
+import {
+  packPlayerUpdate,
+  packRoomUpdate,
+  type PlayerUpdate,
+  readPlayerUpdate,
+  readRoomUpdate,
+  type RoomUpdate,
+} from './messages';
+import { Network } from './network';
 import { PageLine, type PageRoom, type Peer } from './page-line';
+import { Room } from './room';
 import { Session } from './session';
 
 const FRAME = 1000 / 60;
@@ -16,6 +27,15 @@ const MOST_BYTES = 4096;
 const START = Date.UTC(2027, 0, 1);
 beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'] }));
 afterAll(() => void vi.useRealTimers());
+
+const { phases } = tuning;
+const { health: wardenHealth, pillars } = tuning.warden;
+afterEach(() => {
+  tuning.phases = phases;
+  Object.assign(tuning.warden, { health: wardenHealth, pillars });
+});
+
+const bytesIn = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 /** One open copy of the page. */
 class Page implements PageRoom {
@@ -53,7 +73,7 @@ class Page implements PageRoom {
   presence(patch: Record<string, unknown>): Promise<void> {
     const told = Object.entries({ ...this.told, ...patch }).filter(([, value]) => value !== null);
     const text = JSON.stringify(Object.fromEntries(told));
-    this.largest = Math.max(this.largest, new TextEncoder().encode(text).length);
+    this.largest = Math.max(this.largest, bytesIn(this.told));
     this.told = JSON.parse(text);
     this.changed = true;
     this.seen.set(this.name, { peer: this.name, sameTab: true, presence: this.told });
@@ -194,7 +214,7 @@ it('puts everyone who has the page open in one fight, which one of them runs', (
   relay.run(1);
   const health = pages.map(({ session }) => session.room!.warden.health);
   expect(new Set(health).size).toBe(1);
-  expect(health[0]).toBeLessThan(tuning.phase.wardenHealth - 300);
+  expect(health[0]).toBeLessThan(tuning.warden.health - 300);
   for (const { largest, wentBack } of pages) {
     expect(largest).toBeLessThan(MOST_BYTES);
     expect(wentBack).toBe(0);
@@ -246,14 +266,14 @@ it('goes on with the same red tiles and the same holes on another page', () => {
     const mended = new Set<number>();
     const reach = tuning.mend.radius + 0.01;
     relay.run(seconds, () => {
-      for (const patch of [...session.strikes, ...session.holes]) {
+      for (const patch of [...session.strikes, ...session.arena.holes]) {
         const covers = (circle: Point) => apart(middleOf(patch), circle) <= reach;
         if (session.circles.some(covers)) mended.add(patch.id);
       }
     });
     return ({ id }: { id: number }) => !mended.has(id);
   };
-  const { bigAttacks } = tuning.phase;
+  const { bigAttacks } = tuning.phases[0]!;
   const duration = () => second.session.room!.duration;
   const marks = bigAttacks.find(({ kind }) => kind === 'mark')!;
   while (duration() < steps(marks.at + 2)) relay.run(0.1);
@@ -268,18 +288,118 @@ it('goes on with the same red tiles and the same holes on another page', () => {
   relay.close(first);
   const isLeft = runOn(tuning.warden.mark.warning + 2, second);
   expect(hosts(relay)).toEqual(['An']);
-  const { holes } = second.session;
+  const { holes } = second.session.arena;
   const times = holes.map(({ id, fallsAt, growsAt }) => ({ id, fallsAt, growsAt }));
   expect(times).toEqual(expect.arrayContaining(coming.filter(isLeft)));
   expect(coming).toEqual(expect.arrayContaining(times));
-  const known = third.session.holes;
+  const known = third.session.arena.holes;
   expect(known.filter(isLeft)).toEqual(holes.filter(isLeft));
 
   relay.close(second);
   const isStillLeft = runOn(3, third);
   expect(hosts(relay)).toEqual(['Binh']);
-  expect(third.session.holes).toEqual(expect.arrayContaining(known.filter(isStillLeft)));
-  expect(known).toEqual(expect.arrayContaining(third.session.holes));
+  expect(third.session.arena.holes).toEqual(expect.arrayContaining(known.filter(isStillLeft)));
+  expect(known).toEqual(expect.arrayContaining(third.session.arena.holes));
+});
+
+it('goes on with the same phase, the same pillars and the same islands on another page', () => {
+  tuning.warden.health = 1000;
+  tuning.warden.pillars = { ...pillars, health: 60 };
+  tuning.phases = [
+    { until: 0.9, round: 1000, bigAttacks: [] },
+    { until: 0, splits: true, round: 1000, bigAttacks: [{ kind: 'pillars', at: 1 }] },
+  ];
+  const { relay, pages } = threeInAFight();
+  const [first, second, third] = pages;
+  second.attacking = true;
+  while (second.session.phase === 0) relay.run(0.1);
+  second.attacking = false;
+  relay.run(tuning.phaseChange + 3);
+  const { stones, losses } = second.session.arena;
+  const { health } = second.session.room!.warden;
+  expect(stones).toHaveLength(3);
+  expect(losses).toHaveLength(1);
+
+  relay.close(first);
+  relay.run(2);
+  expect(hosts(relay)).toEqual(['An']);
+  for (const { session } of [second, third]) {
+    expect(session).toMatchObject({ phase: 1, isShielded: true });
+    expect(session.arena.losses).toEqual(losses);
+    expect(session.arena.stones.map(({ id }) => id)).toEqual(stones.map(({ id }) => id));
+    expect(session.room!.warden.health).toBe(health);
+  }
+  // The stand-ins have only just begun to break them.
+  const isShielded = () => third.session.isShielded;
+  for (let i = 0; i < 300 && isShielded(); i++) relay.run(0.1);
+  expect(isShielded()).toBe(false);
+  expect(third.session.reelsUntil).toBe(second.session.reelsUntil);
+  expect(third.session.reelsUntil).toBeGreaterThan(third.session.me.time);
+});
+
+it('can carry on at any moment of a fight without losing any of it', () => {
+  tuning.warden.health = 16_000;
+  const network = new Network();
+  const player = network.join('An', { role: 'tank' });
+  network.run(1);
+  while (player.session.room!.outcome === 'fighting') {
+    network.run(1.3);
+    const { now, room } = network;
+    const hear = (from: Room) => readRoomUpdate(JSON.parse(JSON.stringify(from.update(now))))!;
+    const update = hear(room);
+    const resumed = hear(Room.resume(update, 0, now, scatter(1)));
+    const members = update.members.map((member) => ({ ...member, held: 0 }));
+    expect(resumed).toEqual({ ...update, members });
+  }
+  expect(player.session.phase).toBe(2);
+});
+
+it('has space for the busiest moment there can be, with the longest names', () => {
+  const time = 999_999;
+  const at = { q: -6, r: -6 };
+  const name = '\u{1f98a}'.repeat(16);
+  const state = createPlayer({ x: -10.123, z: -10.123 }, 'dps');
+  Object.assign(state.velocity, { x: -12.34, y: -12.34, z: -12.34 });
+  Object.assign(state, { attackCooldown: 24, skillCooldown: 600, bulwarkLeft: 300, respawnLeft: 180 });
+  const update: RoomUpdate = {
+    room: 2 ** 32,
+    time: time + 0.12,
+    round: 99,
+    outcome: 'fighting',
+    duration: time,
+    phase: 2,
+    clock: time,
+    changesUntil: time,
+    warden: { health: 49_999.5, fullHealth: 50_000, cracks: 5, heading: -12.3456, reelsUntil: time },
+    attacks: Array(5).fill({ id: 9999, kind: 'swipe', target: 3, startsAt: time, landsAt: time, result: 'avoided' }),
+    strikes: Array(4).fill({
+      ...{ id: 9999, kind: 'skyfall', ...at, follows: 3, startsAt: time, landsAt: time, share: 80 },
+      results: Array(4).fill('avoided'),
+    }),
+    holes: Array(6).fill({ id: 9999, ...at, fallsAt: time, growsAt: time }),
+    losses: Array(4).fill({ island: 2, fallsAt: time }),
+    stones: Array(4).fill({
+      ...{ id: 9999, kind: 'pillar', ...at, risesAt: time, health: 499.5, cracks: 5, goneAt: time, holds: 3 },
+    }),
+    slams: { parried: 99, total: 99 },
+    circles: Array(2).fill({ id: 99, x: -12.34, z: -12.34, endsAt: time }),
+    lastBreak: { id: 99, seat: 1, target: 9999, damage: 1350 },
+    members: Array(4).fill({
+      ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, wants: 99 },
+      ...{ away: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
+    }),
+    fighters: Array(4).fill({ health: 199.99, revival: 0.123, playedBy: 'standIn', time, state }),
+  };
+  const spot = { x: -1.2345678901234567, z: -1.2345678901234567 };
+  const player: PlayerUpdate = {
+    ...{ name, pick: { number: 99, seat: 3 }, room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false },
+    ...{ sentAt: 12_345_678.9, time, state },
+    reports: Array(4).fill({ number: 9999, report: { type: 'skill', targets: [9999, 9999, 9999], behind: false, spot } }),
+  };
+  const [packedRoom, packedPlayer] = [packRoomUpdate(update), packPlayerUpdate(player)];
+  expect(readRoomUpdate(packedRoom)).toMatchObject({ stones: update.stones, strikes: update.strikes });
+  expect(readPlayerUpdate(packedPlayer)).toMatchObject({ reports: player.reports });
+  expect(bytesIn({ ticket: START, player: packedPlayer, room: packedRoom })).toBeLessThan(MOST_BYTES);
 });
 
 it('lets someone come back from the background without taking the room over', () => {

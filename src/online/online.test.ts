@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { distanceBetween } from '../math';
-import { tilesApart, worldToGrid } from '../sim/arena';
+import { createArena, tilesApart, worldToGrid } from '../sim/arena';
+import { WARDEN } from '../sim/combat';
 import { fullHealth, type Role, ROLES, TEAM_SIZE } from '../sim/roles';
 import { distanceFromWarden, isRed } from '../sim/warden';
 import { steps, tuning } from '../tuning';
@@ -8,7 +9,7 @@ import { readPlayerUpdate, readRoomUpdate } from './messages';
 import { type Act, Network, type Visitor } from './network';
 
 const { cutOffAfter, goneAfter } = tuning.online;
-const WARDEN_HEALTH = tuning.phase.wardenHealth;
+const WARDEN_HEALTH = tuning.warden.health;
 
 /** The direction from someone to the Warden. */
 const inward = ({ session }: Visitor) => {
@@ -125,9 +126,9 @@ describe('joining', () => {
 
 describe('sharing a fight', () => {
   // These are about swipes and rocks, so the big attacks stay out of it.
-  const { bigAttacks } = tuning.phase;
-  beforeAll(() => void (tuning.phase.bigAttacks = []));
-  afterAll(() => void (tuning.phase.bigAttacks = bigAttacks));
+  const { phases } = tuning;
+  beforeAll(() => void (tuning.phases = [{ until: 0, round: 1, bigAttacks: [] }]));
+  afterAll(() => void (tuning.phases = phases));
 
   it('counts every hit once, even when messages get lost', () => {
     const network = new Network();
@@ -144,9 +145,9 @@ describe('sharing a fight', () => {
     const attacks = team.map((player) => player.sees('attacked', player.session.seat));
     for (const own of attacks) expect(own.length).toBeGreaterThan(8);
     let damage = 0;
-    for (const { hit, behind, seat } of attacks.flat()) {
+    for (const { target, behind, seat } of attacks.flat()) {
       const bonus = behind ? tuning.behind.bonus : 0;
-      if (hit) damage += tuning.roles[ROLES[seat]!].damage * (1 + bonus);
+      if (target === WARDEN) damage += tuning.roles[ROLES[seat]!].damage * (1 + bonus);
     }
     for (const { session } of team) expect(WARDEN_HEALTH - session.room!.warden.health).toBe(damage);
     // Everyone sees the others attack as often as they did.
@@ -327,7 +328,7 @@ describe('sharing a fight', () => {
 describe('big attacks', () => {
   /** When each kind turns the tiles red and when it lands, in seconds since the fight began. */
   const timesOf = (kind: 'slam' | 'mark') => {
-    const { at } = tuning.phase.bigAttacks.find((one) => one.kind === kind)!;
+    const { at } = tuning.phases[0]!.bigAttacks.find((one) => one.kind === kind)!;
     return { red: at, lands: at + tuning.warden[kind].warning };
   };
   const [slam, mark] = [timesOf('slam'), timesOf('mark')];
@@ -358,7 +359,7 @@ describe('big attacks', () => {
     const wrong: string[] = [];
     network.run(40, () => {
       for (const [i, viewer] of team.entries()) {
-        for (const { id, q, r, fallsAt, growsAt } of viewer.session.holes) {
+        for (const { id, q, r, fallsAt, growsAt } of viewer.session.arena.holes) {
           if (time(viewer) < fallsAt) continue;
           const hole = { q, r, fallsAt, growsAt };
           // Once it has fallen, it stays the same.
@@ -404,7 +405,7 @@ describe('big attacks', () => {
     network.run(1);
     const last = [landsAt - 1, landsAt].map((step) => trail.get(step)!);
     for (const viewer of [runner, watcher]) {
-      const hole = viewer.session.holes.find((one) => one.id === id)!;
+      const hole = viewer.session.arena.holes.find((one) => one.id === id)!;
       expect(last.map((place) => tilesApart(hole, place))).toContain(0);
     }
   });
@@ -439,7 +440,7 @@ describe('big attacks', () => {
           parriedAt.push(time(viewer));
         }
         if (viewer.sees('reeling').length > opened[i]!.length) opened[i]!.push(time(viewer));
-        fell += viewer.session.holes.filter(({ fallsAt }) => fallsAt <= time(viewer)).length;
+        fell += viewer.session.arena.holes.filter(({ fallsAt }) => fallsAt <= time(viewer)).length;
       }
     });
     expect(parriedAt).toHaveLength(1);
@@ -452,7 +453,7 @@ describe('big attacks', () => {
     expect(fell).toBe(0);
     for (const { session } of team) {
       expect(session.room!.slams).toEqual({ parried: 1, total: 1 });
-      expect(session.holes).toEqual([]);
+      expect(session.arena.holes).toEqual([]);
       expect(session.player.health).toBe(fullHealth(session.seat));
     }
     // It ends for everyone too.
@@ -472,7 +473,7 @@ describe('big attacks', () => {
     for (const { session, clockAhead } of away) session.stepOut(network.now + clockAhead);
     network.run(1.2);
     const [strike] = watched!.session.strikes;
-    expect(team.filter((one) => isRed(cellOf(one), 'slam', strike!)).length).toBeGreaterThan(1);
+    expect(team.filter((one) => isRed(cellOf(one), strike!, createArena())).length).toBeGreaterThan(1);
     network.run(0.9);
     const hurt = watched!.sees('hurt').filter(({ attack: { kind } }) => kind === 'slam');
     expect(hurt).toMatchObject([{ seat: watched!.session.seat }]);
@@ -482,14 +483,15 @@ describe('big attacks', () => {
     const network = new Network();
     const [first, second] = [network.join('An', { role: 'dps' }), network.join('Binh', { lag: 90 })];
     network.run(mark.lands + 2.5);
-    expect(first.session.holes.length).toBeGreaterThan(0);
+    expect(first.session.arena.holes.length).toBeGreaterThan(0);
     network.room.leave('An');
     network.room.leave('Binh');
     network.run(0.2);
     for (const { session } of [first, second]) session.enter();
     network.run(1);
     for (const { session } of [first, second]) {
-      expect(session).toMatchObject({ fighting: true, strikes: [], holes: [], reelsUntil: -Infinity });
+      expect(session).toMatchObject({ fighting: true, strikes: [], reelsUntil: -Infinity });
+      expect(session.arena).toMatchObject({ holes: [], losses: [], stones: [] });
     }
   });
 });
@@ -778,7 +780,7 @@ describe('trouble', () => {
       away: false,
       sentAt: 1e9,
       time: 5,
-      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       reports: [],
     };
     expect(readPlayerUpdate(good)).toBeDefined();
@@ -804,8 +806,9 @@ describe('trouble', () => {
       { ...good, reports: 'all' },
       { ...good, reports: [{ number: 1, report: { type: 'win' } }] },
       { ...good, reports: [{ number: 1, report: { type: 'answer', attack: 1 } }] },
-      { ...good, reports: [{ number: 1, report: { type: 'hit' } }] },
-      { ...good, reports: [{ number: 1, report: { type: 'skill', behind: true } }] },
+      { ...good, reports: [{ number: 1, report: { type: 'hit', behind: true } }] },
+      { ...good, reports: [{ number: 1, report: { type: 'skill', targets: [], behind: true } }] },
+      { ...good, reports: [{ number: 1, report: { type: 'skill', targets: Array(99).fill(1), behind: true, spot: { x: 0, z: 0 } } }] },
       { ...good, reports: Array(1000).fill({ number: 1, report: { type: 'fell' } }) },
     ];
     for (const message of bad) {

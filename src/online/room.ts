@@ -104,15 +104,14 @@ export class Room {
     }
     room.fight = room.nextFight(Math.floor(update.time));
     const { fight } = room;
-    const { outcome, duration, attacks, strikes, holes, slams, circles, lastBreak } = update;
-    Object.assign(fight, { outcome, duration, slams, circles, lastBreak });
-    fight.arena.holes = holes;
-    Object.assign(fight.warden, update.warden, {
-      attacks,
-      strikes,
-      // Leaves out some numbers, in case the other computer used them after its last update.
-      nextAttackId: 100 + Math.max(0, ...[...attacks, ...strikes, ...holes].map(({ id }) => id)),
-    });
+    const { outcome, duration, phase, clock, changesUntil = -Infinity } = update;
+    const { attacks, strikes, holes, losses, stones, slams, circles, lastBreak } = update;
+    Object.assign(fight, { outcome, duration, phase, clock, changesUntil, slams, circles, lastBreak });
+    Object.assign(fight.arena, { holes, losses, stones });
+    const used = [...attacks, ...strikes, ...holes, ...stones].map(({ id }) => id);
+    // Leaves out some numbers, in case the other computer used them after its last update.
+    const nextAttackId = 100 + Math.max(0, ...used);
+    Object.assign(fight.warden, update.warden, { attacks, strikes, nextAttackId });
     return room;
   }
 
@@ -195,7 +194,8 @@ export class Room {
   /** The message that tells everyone everything. */
   update(now: number): object {
     const { id: room, round, fight, members, fighters } = this;
-    const { outcome, duration, warden, arena, slams, circles, lastBreak } = fight;
+    const { outcome, duration, phase, clock, changesUntil } = fight;
+    const { warden, arena, slams, circles, lastBreak } = fight;
     const { health, fullHealth: full, cracks, heading, reelsUntil, attacks, strikes } = warden;
     return packRoomUpdate({
       room,
@@ -203,10 +203,15 @@ export class Room {
       round,
       outcome,
       duration,
+      phase,
+      clock,
+      ...(phase > 0 && { changesUntil }),
       warden: { health, fullHealth: full, cracks, heading, ...(reelsUntil && { reelsUntil }) },
       attacks,
       strikes,
       holes: arena.holes,
+      losses: arena.losses,
+      stones: arena.stones,
       slams,
       circles,
       ...(lastBreak && { lastBreak }),
@@ -331,8 +336,7 @@ export class Room {
 
   private nextFight(time: number): Fight {
     this.standIns = [];
-    const { wardenHealth } = tuning.phase;
-    const warden = createWarden(wardenHealth, startingPlace(0), this.random);
+    const warden = createWarden(tuning.warden.health, startingPlace(0), this.random);
     return new Fight(time, warden, this.fighters);
   }
 }

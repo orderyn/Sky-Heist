@@ -57,6 +57,22 @@ export const shape =
     return Object.fromEntries(entries.map(([key, check]) => [key, check(given[key])])) as T;
   };
 
+/**
+ * A fixed set of fields that is sent as a plain list of values, in this order.
+ * Without the names of the fields, it is about half as long.
+ */
+export const row = <T extends object>(fields: { [Key in keyof T]-?: Check<T[Key]> }) => {
+  const entries = Object.entries(fields as Record<string, Check<unknown>>);
+  const read: Check<T> = (value) => {
+    if (!Array.isArray(value) || value.length !== entries.length) throw new TypeError();
+    return Object.fromEntries(entries.map(([key, check], i) => [key, check(value[i])])) as T;
+  };
+  // An empty place in a list would not get through.
+  const pack = (item: { [Key in keyof T]?: unknown }): unknown[] =>
+    entries.map(([key]) => (item as Record<string, unknown>)[key] ?? null);
+  return { pack, read };
+};
+
 /** Gives nothing for a value that does not pass. */
 export function attempt<T>(check: Check<T>, value: unknown): T | undefined {
   try {

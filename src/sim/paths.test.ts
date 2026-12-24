@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tuning } from '../tuning';
-import { apart, type Cell, createArena, gridToWorld, type Point, tilesApart } from './arena';
+import { apart, type Cell, createArena, gridToWorld, PILLARS, type Point, tilesApart } from './arena';
 import { findWay, type IsSafe, reachFrom } from './paths';
 
 const everywhere: IsSafe = () => true;
@@ -33,7 +33,7 @@ function walk(arena: ReturnType<typeof createArena>, from: Point, goal: Point, i
 describe('finding a way', () => {
   it('goes straight there when nothing is in between', () => {
     const goal = { x: 8, z: 6 };
-    expect(findWay(createArena(), { x: 8, z: -6 }, goal, everywhere)).toEqual({ stop: goal, end: goal });
+    expect(findWay(createArena(), { x: 8, z: -6 }, goal, everywhere)).toEqual({ stop: goal, leaps: false, end: goal });
   });
 
   it('leads around the Warden', () => {
@@ -94,8 +94,67 @@ describe('finding a way', () => {
     expect(reached.some(({ tile }) => tile === end)).toBe(true);
   });
 
+  describe('over the gaps between the islands', () => {
+    const split = () => {
+      const arena = createArena();
+      arena.losses = [{ fallsAt: 0 }];
+      return arena;
+    };
+
+    it('gets from any tile to any other, in jumps of no more than two tiles', () => {
+      const arena = split();
+      const standing = arena.tiles.filter(({ q, r }) => arena.standing(q, r));
+      for (const from of standing) {
+        const reached = reachFrom(arena, from, everywhere);
+        expect(reached).toHaveLength(standing.length);
+        for (const { tile, from: before, leaps } of reached) {
+          if (!before) continue;
+          expect(tilesApart(tile, before.tile)).toBe(leaps ? 2 : 1);
+          expect(leaps).toBe(tile.island !== before.tile.island);
+          // The Warden is not in the way of the jump.
+          const middle = Math.hypot(tile.x + before.tile.x, tile.z + before.tile.z) / 2;
+          expect(middle).toBeGreaterThan(tuning.warden.radius + tuning.body.radius);
+        }
+      }
+    });
+
+    it('walks up to the gap first, and never jumps twice where once will do', () => {
+      const arena = split();
+      const [from, goal] = [gridToWorld(5, -1), gridToWorld(-2, 5)];
+      const first = findWay(arena, from, goal, everywhere);
+      expect(first).toMatchObject({ leaps: false, end: goal });
+      const second = findWay(arena, first.stop, goal, everywhere);
+      expect(second).toMatchObject({ leaps: true, end: goal });
+      expect(findWay(arena, second.stop, goal, everywhere)).toEqual({ stop: goal, leaps: false, end: goal });
+    });
+
+    it('does not get to an island with a wider gap around it', () => {
+      const arena = split();
+      arena.losses.push({ island: 0, fallsAt: 0 });
+      // The patches along both sides of the first island that is left.
+      arena.holes = [[-3, 0], [-6, 1], [-1, 2], [-2, 5]].map(([q, r], id) => ({ id, q: q!, r: r!, fallsAt: 0, growsAt: 1e9 }));
+      const reached = reachFrom(arena, gridToWorld(-4, 3), everywhere);
+      expect(new Set(reached.map(({ tile }) => tile.island))).toEqual(new Set([1]));
+    });
+  });
+
+  it('leads around the pillars', () => {
+    const arena = createArena();
+    arena.stones = PILLARS.map((cell, id) => ({ id, kind: 'pillar', ...cell, risesAt: 0, health: 1, cracks: 0 }));
+    for (const { q, r } of PILLARS) {
+      const at = gridToWorld(q, r);
+      const [from, goal] = [{ x: at.x * 1.6, z: at.z * 1.6 }, { x: at.x * 0.65, z: at.z * 0.65 }];
+      const { stop } = findWay(arena, from, goal, everywhere);
+      expect(stop).not.toEqual(goal);
+      expect(apart(walk(arena, from, goal).at, goal)).toBeLessThan(1e-6);
+      // Whoever wants to be where one stands ends up right next to it.
+      const beside = findWay(arena, from, at, everywhere).end;
+      expect(apart(beside, at)).toBeCloseTo(tuning.tile.width);
+    }
+  });
+
   it('stays put when there is nowhere to go', () => {
     const from = { x: 8, z: 0 };
-    expect(findWay(createArena(), from, { x: -8, z: 0 }, () => false)).toEqual({ stop: from, end: from });
+    expect(findWay(createArena(), from, { x: -8, z: 0 }, () => false)).toEqual({ stop: from, leaps: false, end: from });
   });
 });

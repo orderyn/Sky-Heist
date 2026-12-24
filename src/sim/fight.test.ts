@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { scatter } from '../random';
 import { STEP, steps, tuning } from '../tuning';
-import { Duel } from './duel';
+import { WARDEN } from './combat';
+import { Duel, NOTHING } from './duel';
 import { Fight, type Fighter } from './fight';
 import { createPlayer } from './player';
 import { fullHealth, type Role, ROLES, roleIn } from './roles';
@@ -13,7 +14,7 @@ describe('the Warden', () => {
   /** One player and a Warden without big attacks. */
   const plainDuel = (distance: number) => {
     const duel = new Duel(distance);
-    duel.fight.bigAttacks = [];
+    duel.fight.phases = [NOTHING];
     return duel;
   };
   /** Keeps the player alive so that a long run can be watched. */
@@ -128,7 +129,7 @@ function teamFight(...fighters: Fighter[]) {
   const warden = createWarden(1e9, { x: 1, z: 0 }, scatter(7));
   const fight = new Fight(0, warden, fighters);
   fight.outcome = 'fighting';
-  fight.bigAttacks = [];
+  fight.phases = [NOTHING];
   const run = (seconds: number, eachStep = () => {}) => {
     for (let i = 0; i < steps(seconds); i++) {
       fight.step();
@@ -222,11 +223,11 @@ describe('the Warden’s attention', () => {
     team.warden.swipeCooldown = Infinity;
     team.run(1);
     expect(lookingAt(team, dps)).toBeCloseTo(1);
-    team.fight.settle(dps, { type: 'hit', behind: false });
+    team.fight.settle(dps, { type: 'hit', target: WARDEN, behind: false });
     team.run(0.5);
     expect(lookingAt(team, dps)).toBeCloseTo(1);
 
-    team.fight.settle(tank, { type: 'hit', behind: false });
+    team.fight.settle(tank, { type: 'hit', target: WARDEN, behind: false });
     team.run(2);
     expect(lookingAt(team, tank)).toBeCloseTo(1);
     team.run(1.9);
@@ -284,6 +285,7 @@ describe('the end', () => {
   it('comes when the Warden has no health left, and calls off what it had started', () => {
     const duel = new Duel(1);
     const { warden, fight } = duel;
+    fight.phases = [{ ...tuning.phases[0]!, until: 0 }];
     while (!warden.attacks.length) duel.run(1);
     warden.health = tuning.roles.dps.damage;
     const last = duel.run(1, () => ({ attack: true }));
@@ -298,13 +300,14 @@ describe('the end', () => {
     expect(fight.duration).toBe(duration);
   });
 
-  it('comes when nobody is left standing, and attacks under way land on nobody', () => {
+  it('comes when nobody is left standing, and calls off the same', () => {
     const duel = new Duel(1).calm();
     duel.health = 10;
     duel.attackIn('swipe', 10);
-    duel.attackIn('rock', 46);
+    const rock = duel.attackIn('rock', 46);
     const events = duel.run(60);
-    expect(events.map(({ type }) => type)).toEqual(['hurt', 'lost', 'avoided']);
+    expect(events.map(({ type }) => type)).toEqual(['hurt', 'lost']);
+    expect(rock.result).toBe('avoided');
     expect(duel.fight.duration).toBe(10);
   });
 

@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { STEP, steps, tuning } from '../tuning';
 import type { Point } from './arena';
-import { spotOf } from './combat';
+import { spotOf, WARDEN } from './combat';
 import { Duel } from './duel';
-import type { Report } from './fight';
 import { standStill } from './player';
+import type { Report } from './report';
 import { fullHealth, type Role, ROLES } from './roles';
 
 const { mostCracks, bulwark, breaker, volley, mend, revive, orbHealing } = tuning;
-const FULL = tuning.phase.wardenHealth;
-const hit: Report = { type: 'hit', behind: false };
+const FULL = tuning.warden.health;
+const hit: Report = { type: 'hit', target: WARDEN, behind: false };
 const lost = ({ warden }: Duel) => FULL - warden.health;
 
 describe('the skill', () => {
@@ -60,7 +60,7 @@ describe('cracks', () => {
     duel.run(1, () => ({ skill: true }));
     expect(lost(duel)).toBe(breaker.damage + 5 * breaker.damagePerCrack);
     expect(duel.warden.cracks).toBe(0);
-    expect(duel.fight.lastBreak).toEqual({ id: 1, seat: ROLES.indexOf('dps'), damage: 600 });
+    expect(duel.fight.lastBreak).toEqual({ id: 1, seat: ROLES.indexOf('dps'), target: WARDEN, damage: 600 });
     duel.run(steps(tuning.roles.dps.skillWait), () => ({ skill: true }));
     expect(duel.fight.lastBreak).toMatchObject({ id: 2, damage: breaker.damage });
   });

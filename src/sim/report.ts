@@ -1,0 +1,49 @@
+import { tuning } from '../tuning';
+import type { Cell, Point } from './arena';
+import { damageOf, type PlayerEvent } from './combat';
+import type { AttackKind, AttackResult } from './warden';
+
+/** What a player's own computer tells the fight, once each. */
+export type Report =
+  /** Their attack or their skill hit something. What that does depends on their role. */
+  | { type: 'hit'; target: number; behind: boolean }
+  | { type: 'skill'; targets: number[]; behind: boolean; spot: Point }
+  | {
+      type: 'answer';
+      attack: number;
+      kind: AttackKind;
+      result: AttackResult;
+      /** Where a Shockmark landed or the hand came up, as this player saw it. It counts if that followed them. */
+      at?: Cell;
+    }
+  | { type: 'fell' };
+
+/** Picks out what the fight has to know. The rest matters only to the player it happened to. */
+export function reportOf(event: PlayerEvent): Report | undefined {
+  switch (event.type) {
+    case 'attacked': {
+      const { target, behind } = event;
+      return target === undefined ? undefined : { type: 'hit', target, behind };
+    }
+    case 'skill':
+      return event;
+    case 'parried':
+    case 'blocked':
+    case 'hurt':
+    case 'avoided': {
+      const { id, kind, at } = event.attack;
+      const answer = { type: 'answer', attack: id, kind, result: event.type } as const;
+      const follows = kind === 'mark' || kind === 'grasp';
+      return follows && at ? { ...answer, at: { q: at.q, r: at.r } } : answer;
+    }
+    case 'fell':
+      return { type: 'fell' };
+  }
+}
+
+/** Health that a player loses by what they report. */
+export function costOf(report: Report): number {
+  if (report.type === 'fell') return tuning.fall.damage;
+  if (report.type === 'answer' && report.result === 'hurt') return damageOf(report.kind);
+  return 0;
+}

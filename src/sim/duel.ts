@@ -5,9 +5,12 @@ import type { PlayerEvent } from './combat';
 import { Fight, type Fighter, type Outcome } from './fight';
 import { type Actions, createPlayer, type Player, standStill } from './player';
 import { type Role, ROLES } from './roles';
-import { type Attack, type AttackKind, createWarden, type Strike, type StrikeKind } from './warden';
+import { type Attack, type AttackKind, createWarden, type Phase, type Strike, type StrikeKind } from './warden';
 
 const TO_WARDEN = { x: -1, z: 0 };
+
+/** For tests: a phase without big attacks, which lasts until the Warden is down. */
+export const NOTHING: Phase = { until: 0, round: 1, bigAttacks: [] };
 
 type DuelEvent = (PlayerEvent | { type: Outcome }) & { at: number };
 
@@ -18,7 +21,7 @@ type DuelEvent = (PlayerEvent | { type: Outcome }) & { at: number };
  */
 export class Duel {
   readonly player: Player;
-  readonly warden = createWarden(tuning.phase.wardenHealth, TO_WARDEN, () => 0);
+  readonly warden = createWarden(tuning.warden.health, TO_WARDEN, () => 0);
   readonly fight: Fight;
   private readonly fighter: Fighter;
   private readonly seat: number;
@@ -35,7 +38,7 @@ export class Duel {
   /** Stops the Warden from starting attacks of its own. */
   calm(): this {
     this.warden.swipeCooldown = this.warden.rockCooldown = Infinity;
-    this.fight.bigAttacks = [];
+    this.fight.phases = [NOTHING];
     return this;
   }
 

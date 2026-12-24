@@ -1,44 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { scatter } from '../random';
 import { STEP, steps, tuning } from '../tuning';
-import { startingPlace, tilesApart, worldToGrid } from './arena';
-import { Fight, type Fighter } from './fight';
-import { createPlayer } from './player';
-import { fullHealth, type Role, ROLES, roleIn } from './roles';
+import { tilesApart, worldToGrid } from './arena';
+import { type Drill, drill } from './drill';
+import { NOTHING } from './duel';
+import { fullHealth, type Role, ROLES } from './roles';
 import { StandIn } from './stand-in';
-import { type AttackResult, createWarden, distanceFromWarden, isBehind, isRed, type StrikeKind } from './warden';
+import { type AttackResult, distanceFromWarden, isBehind, isRed, type StrikeKind } from './warden';
 
-/** A fight of four stand-ins, or of three when one role does nothing. */
-function fightOf({ without, seed = 1 }: { without?: Role; seed?: number } = {}) {
-  const fighters = ROLES.map(
-    (role, seat): Fighter => ({
-      ...createPlayer(startingPlace(seat), role),
-      seat,
-      revival: 0,
-      playedBy: role === without ? 'person' : 'standIn',
-    }),
-  );
-  const warden = createWarden(tuning.phase.wardenHealth, startingPlace(0), scatter(seed));
-  const fight = new Fight(0, warden, fighters);
-  fight.outcome = 'fighting';
-  const standIns = fighters.flatMap(({ seat }) =>
-    roleIn(seat) === without ? [] : [new StandIn(fight, seat)],
-  );
-  const run = (seconds: number, eachStep = () => {}) => {
-    for (let i = 0; i < steps(seconds) && fight.outcome === 'fighting'; i++) {
-      for (const standIn of standIns) standIn.step();
-      fight.step();
-      eachStep();
-    }
-  };
-  const of = (role: Role) => fighters[ROLES.indexOf(role)]!;
-  return { fight, warden, fighters, run, of };
-}
-
-describe('stand-ins', () => {
-  it('beat the first phase by themselves in about the time of the design doc, and never fall', () => {
+describe('stand-ins in the first phase', () => {
+  it('beat it by themselves in about the time of the design doc, and never fall', () => {
     for (const seed of [1, 2, 3, 4]) {
-      const { fight, fighters, run } = fightOf({ seed });
+      const { fight, fighters, run } = drill({ phase: 0, seed });
       let lowest = 0;
       run(300, () => {
         lowest = Math.min(lowest, ...fighters.map(({ position }) => position.y));
@@ -51,7 +23,7 @@ describe('stand-ins', () => {
   });
 
   it('keep to their places: the tank in front, the DPS behind, the others out of reach of swipes', () => {
-    const { warden, run, of } = fightOf();
+    const { warden, run, of } = drill({ phase: 0 });
     run(4);
     const count = { front: 0, behind: 0, far: 0, all: 0 };
     run(40, () => {
@@ -73,7 +45,7 @@ describe('stand-ins', () => {
     const blows: { cracks: number; damage: number; at: number }[] = [];
     let openings = 0;
     for (const seed of [1, 2, 3]) {
-      const { fight, warden, run } = fightOf({ seed });
+      const { fight, warden, run } = drill({ phase: 0, seed });
       let cracks = 0;
       run(100, () => {
         const { lastBreak, duration } = fight;
@@ -93,8 +65,8 @@ describe('stand-ins', () => {
   });
 
   /** How the big attacks of one kind ended for each role. */
-  const endings = (kind: StrikeKind, options: { without?: Role; seed?: number }, seconds = 100) => {
-    const { warden, run } = fightOf(options);
+  const endings = (kind: StrikeKind, options: Drill, seconds = 100) => {
+    const { warden, run } = drill({ phase: 0, ...options });
     const all = new Map<number, (AttackResult | undefined)[]>();
     run(seconds, () => {
       for (const { id, kind: one, results } of warden.strikes) if (one === kind) all.set(id, results);
@@ -120,7 +92,7 @@ describe('stand-ins', () => {
   });
 
   it('take their Shockmarks to the edge, far from each other', () => {
-    const { fight, warden, fighters, run } = fightOf();
+    const { fight, warden, fighters, run } = drill({ phase: 0 });
     const { arena } = fight;
     let landed = 0;
     run(70, () => {
@@ -134,16 +106,16 @@ describe('stand-ins', () => {
       // Everyone is hit by their own and by nobody else's.
       for (const { position } of marks.length ? fighters : []) {
         const cell = worldToGrid(position.x, position.z);
-        expect(marks.filter((one) => isRed(cell, 'mark', one))).toHaveLength(1);
+        expect(marks.filter((one) => isRed(cell, one, arena))).toHaveLength(1);
       }
     });
     expect(landed).toBe(8);
   });
 
   it('bring back ground with Mend when nobody needs it more', () => {
-    const { fight, warden, run, of } = fightOf({ without: 'dps' });
+    const { fight, warden, run, of } = drill({ phase: 0, without: 'dps' });
     warden.health = Infinity;
-    fight.bigAttacks = [];
+    fight.phases = [NOTHING];
     of('dps').health = 0;
     of('dps').respawnLeft = 1e9;
     run(4);
@@ -170,7 +142,7 @@ describe('stand-ins', () => {
   });
 
   it('use every skill, and parry about half of the hits', () => {
-    const { warden, run, of } = fightOf();
+    const { warden, run, of } = drill({ phase: 0 });
     const parried = new Map<number, boolean>();
     const used = new Set<Role>();
     run(90, () => {
@@ -186,7 +158,7 @@ describe('stand-ins', () => {
   });
 
   it.each(ROLES)('get the %s back on their feet', (role) => {
-    const { fight, run, of } = fightOf({ without: role });
+    const { fight, run, of } = drill({ phase: 0, without: role });
     const { position } = of(role);
     // Close to the edge, where help could push them off.
     Object.assign(position, { x: 11, z: 0 });
@@ -199,7 +171,7 @@ describe('stand-ins', () => {
   });
 
   it('carry on from where a player was', () => {
-    const { fight, fighters } = fightOf();
+    const { fight, fighters } = drill({ phase: 0 });
     const seat = ROLES.indexOf('healer');
     Object.assign(fighters[seat]!, { skillCooldown: 300, health: 12 });
     fighters[seat]!.position.x = 7;

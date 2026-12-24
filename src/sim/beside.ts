@@ -1,6 +1,7 @@
 import { type PlayerEvent, stepPlayer } from './combat';
-import { type Fight, reportOf } from './fight';
+import type { Fight } from './fight';
 import { type Actions, inPlay, type Player } from './player';
+import { reportOf } from './report';
 import { attacksOn } from './warden';
 
 /**
@@ -22,6 +23,8 @@ export function stepBeside(fight: Fight, seat: number, player: Player, actions: 
     attacks: attacksOn(warden, seat),
     teammates: fighters.filter((one) => one !== fighter && inPlay(one) && one.playedBy !== 'nobody'),
     fighting: fight.outcome === 'fighting',
+    shielded: fight.isShielded,
+    freed: !arena.standingStones.some(({ holds }) => holds === seat),
   });
   const { health, ...state } = player;
   Object.assign(fighter, state);

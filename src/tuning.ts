@@ -1,4 +1,4 @@
-import type { BigAttack } from './sim/warden';
+import type { Phase } from './sim/warden';
 
 /**
  * Every speed, timer and distance in the game. Distances are in metres, times
@@ -55,7 +55,7 @@ export const tuning = {
   /** A target can have this many cracks at once. */
   mostCracks: 5,
 
-  /** The tank's skill: a wide shield that blocks every hit but a Shockmark for the people behind it. */
+  /** The tank's skill: a wide shield that blocks every hit but Shockmarks and Skyfall for the people behind it. */
   bulwark: { duration: 5, width: 4, ahead: 0.8 },
 
   /** The DPS's skill: one heavy hit that shatters the cracks in the target. */
@@ -97,6 +97,7 @@ export const tuning = {
   },
 
   warden: {
+    health: 50_000,
     radius: 2.8,
     turnPerSecond: 120,
     /** It looks at the tank for this long after each of their hits. */
@@ -125,30 +126,92 @@ export const tuning = {
       returnDamage: 30,
     },
     /**
-     * Its big attacks hit everyone on the red tiles, which are the tile in the
-     * middle and this many rings around it. The patch in the middle falls
+     * Its big attacks hit everyone on the red tiles, and `warning` is how long
+     * those are red before that. A Slam and a Shockmark cover the tile in the
+     * middle and this many rings around it, and the patch in the middle falls
      * `fallsAfter` seconds later.
      */
     slam: { damage: 100, warning: 1.5, rings: 2, fallsAfter: 0.5 },
     mark: { damage: 30, warning: 4, rings: 1, fallsAfter: 2 },
+    /**
+     * Three pillars protect the Warden for as long as one of them stands. At
+     * the end of the warning, a blast hits everyone who is not behind one.
+     */
+    pillars: {
+      damage: 90,
+      warning: 8,
+      /** No swipe or rock lands this shortly before the blast. */
+      calm: 3,
+      health: 500,
+      radius: 1,
+      /** The blast leaves them with this share of their health. Those that grow back later have no more than that. */
+      leftByBlast: 0.5,
+      /** A broken one grows back after this time, unless the others are broken by then too. */
+      growsBackAfter: 6,
+      /** The Warden reels for this long once all three are broken. */
+      reeling: 8,
+    },
+    /** The tile under one player shakes, and then a hand comes up and holds them until the team breaks it. */
+    grasp: {
+      warning: 1,
+      /** A dash that began at most this long before the hand comes gets a player away from it. */
+      dodge: 0.3,
+      health: 240,
+      radius: 0.8,
+      /** Health that it takes from the player every second. */
+      drain: 10,
+      /** After this time it throws them off the island, this fast. */
+      holds: 8,
+      throwSpeed: { out: 16, up: 9 },
+    },
+    /** A rock falls on a whole island. Everyone there shares the damage. If nobody is there, everyone takes `missed`. */
+    skyfall: { shared: 240, missed: 80, warning: 6, fallsAfter: 3 },
     /** A Slam that the tank parries makes it reel. It does nothing then, and takes this much more damage. */
     reeling: { duration: 4, bonus: 0.5 },
   },
 
-  /** Until the Warden has all three phases, a fight is over after the first. */
-  phase: {
-    wardenHealth: 15_000,
-    /** Every round takes this long, and has the same big attacks at the same moments. */
-    round: 34.5,
-    /** `at` is when the tiles turn red. */
-    bigAttacks: [
-      { kind: 'slam', at: 8 },
-      { kind: 'mark', at: 22.5 },
-    ] as BigAttack[],
-  },
+  /**
+   * Each phase lasts until the Warden is down to `until` of its health. It goes
+   * round and round, with the same big attacks every time: `at` is how many
+   * seconds into a round each one starts. The clock for that stands still while
+   * pillars are left after their blast, and while a hand holds someone. The
+   * ground `splits` into three islands before the last phase.
+   */
+  phases: [
+    {
+      until: 0.7,
+      round: 34.5,
+      bigAttacks: [
+        { kind: 'slam', at: 8 },
+        { kind: 'mark', at: 22.5 },
+      ],
+    },
+    {
+      until: 0.35,
+      round: 40.5,
+      bigAttacks: [
+        { kind: 'pillars', at: 4 },
+        { kind: 'grasp', at: 26 },
+        { kind: 'slam', at: 32 },
+      ],
+    },
+    {
+      until: 0,
+      splits: true,
+      round: 42.5,
+      bigAttacks: [
+        { kind: 'slam', at: 6 },
+        { kind: 'mark', at: 19.5 },
+        { kind: 'skyfall', at: 33.5 },
+      ],
+    },
+  ] as Phase[],
 
-  /** A stand-in parries this share of all hits, and attacks for this share of the time. */
-  standIn: { parries: 0.5, attacks: 0.4 },
+  /** Between two phases, the ground changes for this long. The Warden does nothing then, and nobody can hurt it. */
+  phaseChange: 5,
+
+  /** A stand-in parries this share of all hits, gets away from this share of all Grasps, and attacks for this share of the time. */
+  standIn: { parries: 0.5, dodges: 0.3, attacks: 0.4 },
 
   online: {
     updatesPerSecond: 20,

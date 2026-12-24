@@ -1,23 +1,34 @@
 import { clamp01, mixAngle, type Place } from '../math';
-import { createArena, type Hole, type Point, startingPlace, worldToGrid } from '../sim/arena';
-import { type PlayerEvent, reaches, spotOf, stepPlayer } from '../sim/combat';
-import { type Circle, costOf, middleOf, type Report, reportOf } from '../sim/fight';
+import { createArena, type Point, startingPlace, type Stone } from '../sim/arena';
+import {
+  type PlayerEvent,
+  skillTargets,
+  spotOf,
+  stepPlayer,
+  targetsAhead,
+  WARDEN,
+} from '../sim/combat';
+import { type Circle, middleOf } from '../sim/fight';
 import {
   type Actions,
   createPlayer,
+  inPlay,
+  isFree,
   type Player,
   type PlayerState,
   standStill,
 } from '../sim/player';
+import { costOf, type Report, reportOf } from '../sim/report';
 import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
 import {
   type Attack,
+  attacksOf,
+  follow,
   isBehind,
   isReeling,
   nextBigAttack,
   type Strike,
   type StrikeKind,
-  strikeOn,
 } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import type { Line } from './line';
@@ -39,12 +50,21 @@ import { alongTheWay, type Figure, Teammate } from './teammate';
 export type SessionEvent =
   | (PlayerEvent & { seat: number })
   | { type: 'rockReturned'; seat: number }
-  /** What a Breaker did to the Warden. */
-  | { type: 'broke'; seat: number; damage: number }
+  /** What a Breaker did to its target. */
+  | { type: 'broke'; seat: number; target: number; damage: number }
   /** A big attack hit the ground. */
   | { type: 'landed'; kind: StrikeKind; at: Point }
-  /** The tank has parried a Slam. */
+  /** What a Skyfall took from each of those in `seats`, or from everyone if nobody was there. */
+  | { type: 'shared'; seats: number[]; share: number }
+  /** The tank has parried a Slam, or the team has broken all the pillars. */
   | { type: 'reeling' }
+  /** A pillar or a hand came up out of the ground, or it went, and `broken` says whether the team did that. */
+  | { type: 'rose'; kind: Stone['kind']; at: Point }
+  | { type: 'gone'; kind: Stone['kind']; at: Point; broken: boolean }
+  /** One of the islands is lost, or the ground between them. */
+  | { type: 'split'; island?: number }
+  /** The next phase begins, with the ground changing. */
+  | { type: 'phase'; phase: number }
   | { type: 'down'; seat: number }
   | { type: 'revived'; seat: number }
   | { type: 'began' }
@@ -70,6 +90,8 @@ interface ShownStrike extends Strike {
 
 /** A room that says nothing for this long is out of reach, in ms. */
 const SILENCE = 2000;
+/** What happened longer ago than this many steps is no news to someone who has just joined. */
+const OLD_NEWS = steps(1);
 /** After a stall longer than this many steps, the time in between is skipped. */
 const LONG_STALL = steps(0.25);
 /** An attack that lag hides for longer than this does nothing, because nobody could be ready for it. */
@@ -112,8 +134,9 @@ export class Session {
   /** The big attacks themselves. A Shockmark is wherever this player sees the one it follows. */
   strikes: ShownStrike[] = [];
   tally = emptyTally();
+  /** The ground, the pillars and the hand, as this player sees them. */
+  readonly arena = createArena();
 
-  private readonly arena = createArena();
   private readonly pace = new Pace();
   private clock = new SharedClock();
   private heardAt = -Infinity;
@@ -134,8 +157,11 @@ export class Session {
   private turning = new Playback<number>();
   private events: SessionEvent[] = [];
   /** A Breaker that is still to be shown, and the step on which the room told of it. */
-  private broke: { time: number; seat: number; damage: number } | undefined;
+  private broke: { time: number; seat: number; target: number; damage: number } | undefined;
   private wasReeling = false;
+  /** The stones that stood a frame ago, and how much ground was lost by then. */
+  private stood: Stone[] = [];
+  private lost = 0;
 
   constructor(
     /** What the room knows this player by. */
@@ -174,16 +200,32 @@ export class Session {
     return this.room?.circles ?? [];
   }
 
-  /** The ground that has fallen or is about to. */
-  get holes(): Hole[] {
-    return this.arena.holes;
+  /** Which phase the fight is in, from 0. */
+  get phase(): number {
+    return this.room?.phase ?? 0;
   }
 
-  /** The next big attack, and how many seconds it is until its tiles turn red. */
+  /** The step at which the ground was or will be done changing for this phase. */
+  get changesUntil(): number {
+    return this.room?.changesUntil ?? -Infinity;
+  }
+
+  /** Whether nothing can hurt the Warden right now. */
+  get isShielded(): boolean {
+    return this.time < this.changesUntil || this.arena.hasPillar;
+  }
+
+  /**
+   * The next big attack, and how many seconds it is until its tiles turn red.
+   * There is none for as long as the phase waits for the team.
+   */
   get nextBigAttack(): { kind: StrikeKind; seconds: number } | undefined {
-    const { room, me, fighting } = this;
+    const { room, me, arena, fighting } = this;
     if (!room || !fighting) return undefined;
-    const next = nextBigAttack(tuning.phase.bigAttacks, room.duration + me.time - room.time);
+    const isBlastDue = room.strikes.some(({ kind, landsAt }) => kind === 'pillars' && me.time < landsAt);
+    if (arena.standingStones.length > 0 && !isBlastDue) return undefined;
+    const since = me.time - Math.max(room.time, this.changesUntil);
+    const next = nextBigAttack(tuning.phases[room.phase]!, room.clock + since);
     return next && { kind: next.kind, seconds: next.wait * STEP };
   }
 
@@ -214,10 +256,9 @@ export class Session {
   /** Where a circle would go right now, if this player is a healer who can use one. */
   circleSpot(actions: Actions): Point | undefined {
     const { player, fighting } = this;
-    const { role, skillCooldown, health, respawnLeft } = player;
-    const ready = role === 'healer' && skillCooldown === 0 && health > 0 && respawnLeft === 0;
-    if (!fighting || !ready) return undefined;
-    return spotOf(player.position, actions, this.standingTeammates(), this.holes);
+    const isReady = player.role === 'healer' && player.skillCooldown === 0 && isFree(player);
+    if (!fighting || !isReady) return undefined;
+    return spotOf(player.position, actions, this.standingTeammates(), this.arena.holes);
   }
 
   /** Asks for a role. The room gives it if nobody else needs it. */
@@ -319,11 +360,16 @@ export class Session {
   }
 
   /** Finds out what has happened since the last update. */
-  private compare(before: RoomUpdate, { time, outcome, lastBreak, fighters }: RoomUpdate): void {
+  private compare(before: RoomUpdate, { time, outcome, phase, lastBreak, fighters }: RoomUpdate): void {
     if (before.outcome !== 'fighting') return;
+    if (phase !== before.phase) {
+      this.reelsUntil = -Infinity;
+      this.events.push({ type: 'phase', phase });
+    }
     if (outcome === 'won' || outcome === 'lost') this.events.push({ type: outcome });
     if (lastBreak && lastBreak.id !== before.lastBreak?.id) {
-      this.broke = { time, seat: lastBreak.seat, damage: lastBreak.damage };
+      const { seat, target, damage } = lastBreak;
+      this.broke = { time, seat, target, damage };
     }
     for (const [seat, { health }] of fighters.entries()) {
       const had = before.fighters[seat]!.health;
@@ -357,16 +403,22 @@ export class Session {
   private forgetAttacks(): void {
     this.attacks = [];
     this.strikes = [];
-    this.arena.holes = [];
+    Object.assign(this.arena, { holes: [], losses: [], stones: [] });
     this.reelsUntil = -Infinity;
+    this.stood = [];
+    this.lost = 0;
   }
 
-  private hearOfStrikes({ strikes, holes }: RoomUpdate, clock: number): void {
+  private hearOfStrikes({ strikes, holes, losses, stones }: RoomUpdate, clock: number): void {
     this.strikes = strikes.map((strike) => {
       const known = this.strikes.find(({ id }) => id === strike.id);
       if (!known) return { ...strike, landed: strike.landsAt < clock };
-      const { follows, results, q, r } = strike;
-      known.results = results;
+      const { follows, results, share, q, r } = strike;
+      if (share !== undefined && known.share === undefined) {
+        const seats = results.flatMap((result, seat) => (result === 'hurt' ? [seat] : []));
+        this.events.push({ type: 'shared', seats, share });
+      }
+      Object.assign(known, { results, share });
       // The one it follows has the last word on where it landed.
       if (follows !== undefined && results[follows]) Object.assign(known, { q, r });
       return known;
@@ -379,11 +431,11 @@ export class Session {
       const onTank = this.attacks.find(({ id, target }) => id === hole.id && target === TANK);
       return kind === 'slam' && onTank?.result === 'parried' ? [] : [{ ...hole, q, r }];
     });
+    Object.assign(this.arena, { losses, stones });
   }
 
   private hearOfAttacks(ordinary: Attack[], clock: number): void {
-    const big = this.strikes.flatMap((strike) => ROLES.map((_, seat) => strikeOn(strike, seat)));
-    this.attacks = [...ordinary, ...big].map((attack) => {
+    this.attacks = [...ordinary, ...this.strikes.flatMap(attacksOf)].map((attack) => {
       const { id, target, landsAt, result } = attack;
       const known = this.attacks.find((one) => one.id === id && one.target === target);
       if (known) {
@@ -423,18 +475,19 @@ export class Session {
   private walk(present: number, act: (() => Actions) | undefined): void {
     if (Math.abs(present - this.time) > LONG_STALL) this.time = present - 1;
     if (this.watching) this.time = present;
+    this.arena.time = this.time;
     const teammates = this.standingTeammates();
 
     while (this.time < present) {
       this.time += 1;
-      const { player, time, arena, heading, fighting } = this;
-      arena.time = time;
+      this.arena.time = this.time;
+      const { player, time, arena, heading, fighting, isShielded: shielded, isFreed: freed } = this;
       this.before = { ...player.position };
       const attacks = this.attacks.filter((attack) => this.isOnMe(attack));
       for (const attack of attacks) if (attack.landsAt < time) this.avoid(attack);
 
       const actions = act?.() ?? standStill(player.facing);
-      const around = { time, arena, heading, attacks, teammates, fighting };
+      const around = { time, arena, heading, attacks, teammates, fighting, shielded, freed };
       for (const event of stepPlayer(player, actions, around)) this.note(event);
     }
   }
@@ -442,8 +495,14 @@ export class Session {
   /** The others who can be bumped into, sheltered behind or healed, where this player sees them. */
   private standingTeammates(): PlayerState[] {
     return this.team
-      .filter(({ health, away, state }) => health > 0 && !away && state.respawnLeft === 0)
+      .filter(({ health, away, state }) => !away && inPlay({ ...state, health }))
       .map(({ state, at }) => ({ ...state, position: at }));
+  }
+
+  /** Whether no hand holds this player any more. The room has to hear first that one did. */
+  private get isFreed(): boolean {
+    const isNews = this.reports.some(({ report }) => report.type === 'answer' && report.kind === 'grasp');
+    return !isNews && !this.arena.standingStones.some(({ holds }) => holds === this.seat);
   }
 
   /** Settles an attack that this player never got to see. */
@@ -460,7 +519,7 @@ export class Session {
     const { attack } = event;
     const { kind } = attack;
     (attack as ShownAttack).ended = true;
-    if (kind === 'slam' || kind === 'mark') {
+    if (kind !== 'swipe' && kind !== 'rock') {
       // The room says the same a moment later.
       const isOpening = kind === 'slam' && event.type === 'parried' && this.seat === TANK;
       if (isOpening) this.reelsUntil = this.time + steps(tuning.warden.reeling.duration);
@@ -504,17 +563,14 @@ export class Session {
     for (const [seat, teammate] of this.figures) {
       const { attacked, usedSkill } = teammate.show(clock);
       if (seat === this.seat && !this.watching) continue;
-      const { position, facing } = teammate.figure.state;
-      const behind = roleIn(seat) === 'dps' && isBehind(position, this.heading);
-      const fighting = this.room?.outcome === 'fighting';
-      const hit = fighting && reaches(position, facing, tuning.roles[roleIn(seat)].reach);
-      if (attacked) this.events.push({ type: 'attacked', seat, hit, behind });
-      if (usedSkill) this.events.push({ type: 'skill', seat, behind, spot: position });
+      if (attacked) this.showAttack(teammate.figure);
+      if (usedSkill) this.showSkill(teammate.figure);
     }
     const standIn = this.watching && this.figures.get(this.seat)?.figure;
     this.me = standIn || this.lookAtMyself(clamp01(clock - this.time));
 
     this.showStrikes();
+    this.showGround();
     for (const attack of this.attacks) this.showEnd(attack);
     const reeling = isReeling(this, this.me.time);
     if (reeling && !this.wasReeling) this.events.push({ type: 'reeling' });
@@ -524,8 +580,26 @@ export class Session {
     const { broke } = this;
     const breaker = broke && [this.me, ...this.team].find(({ seat }) => seat === broke.seat);
     if (!broke || (breaker && breaker.time < broke.time)) return;
-    this.events.push({ type: 'broke', seat: broke.seat, damage: broke.damage });
+    const { seat, target, damage } = broke;
+    this.events.push({ type: 'broke', seat, target, damage });
     this.broke = undefined;
+  }
+
+  /** Works out what a teammate's attack hits from where they are drawn. */
+  private showAttack({ seat, state: { position, facing } }: Figure): void {
+    const { arena, isShielded } = this;
+    const role = roleIn(seat);
+    const ahead = targetsAhead(position, facing, tuning.roles[role].reach, arena, isShielded);
+    const target = this.room?.outcome === 'fighting' ? ahead[0] : undefined;
+    const behind = role === 'dps' && target === WARDEN && isBehind(position, this.heading);
+    this.events.push({ type: 'attacked', seat, ...(target !== undefined && { target }), behind });
+  }
+
+  private showSkill({ seat, state: { position, facing } }: Figure): void {
+    const role = roleIn(seat);
+    const targets = skillTargets(role, position, facing, this.arena, this.isShielded) ?? [];
+    const behind = role === 'dps' && targets[0] === WARDEN && isBehind(position, this.heading);
+    this.events.push({ type: 'skill', seat, targets, behind, spot: position });
   }
 
   /** `portion` is how far the moment to draw is between the last two steps. */
@@ -550,19 +624,41 @@ export class Session {
     };
   }
 
-  /** Moves the Shockmarks along with their players, and shows what has just landed. */
+  /** Moves the Shockmarks and the Grasp along with their players, and shows what has just landed. */
   private showStrikes(): void {
     for (const strike of this.strikes) {
       const { kind, follows, landsAt } = strike;
       if (this.time < landsAt) {
         const figure = [this.me, ...this.team].find(({ seat }) => seat === follows);
-        const canFollow = figure && figure.health > 0 && figure.state.respawnLeft === 0;
-        if (canFollow) Object.assign(strike, worldToGrid(figure.at.x, figure.at.z));
+        if (figure) follow(strike, { ...figure.state, position: figure.at, health: figure.health }, this.time);
       } else if (!strike.landed && this.me.time >= landsAt) {
         strike.landed = true;
         this.events.push({ type: 'landed', kind, at: middleOf(strike) });
       }
     }
+  }
+
+  /** Tells of the stones that have come up or gone, and of the ground that has fallen for good. */
+  private showGround(): void {
+    const { stones, losses, standingStones: standing } = this.arena;
+    const isIn = (list: Stone[], stone: Stone) => list.some(({ id }) => id === stone.id);
+    const isNews = (at: number) => this.time - at <= OLD_NEWS;
+    for (const stone of standing) {
+      if (isIn(this.stood, stone) || !isNews(stone.risesAt)) continue;
+      this.events.push({ type: 'rose', kind: stone.kind, at: middleOf(stone) });
+    }
+    for (const stone of this.stood) {
+      if (isIn(standing, stone)) continue;
+      const broken = stones.some(({ id, health }) => id === stone.id && health === 0);
+      this.events.push({ type: 'gone', kind: stone.kind, at: middleOf(stone), broken });
+    }
+    this.stood = standing;
+
+    const fallen = losses.filter(({ fallsAt }) => fallsAt <= this.time);
+    for (const { island, fallsAt } of fallen.slice(this.lost)) {
+      if (isNews(fallsAt)) this.events.push({ type: 'split', ...(island !== undefined && { island }) });
+    }
+    this.lost = fallen.length;
   }
 
   /** Shows how an attack ended at the moment its target is drawn at that point. */

@@ -1,6 +1,7 @@
-import type { Cell, Hole } from '../sim/arena';
-import type { Break, Circle, Outcome, PlayedBy, Report } from '../sim/fight';
+import { type Cell, type Hole, ISLANDS, type Loss, type Stone } from '../sim/arena';
+import type { Break, Circle, Outcome, PlayedBy } from '../sim/fight';
 import type { PlayerState } from '../sim/player';
+import type { Report } from '../sim/report';
 import { TEAM_SIZE } from '../sim/roles';
 import type { Attack, Strike } from '../sim/warden';
 import { tuning } from '../tuning';
@@ -12,6 +13,7 @@ import {
   number,
   oneOf,
   optional,
+  row,
   shape,
   text,
   whole,
@@ -98,6 +100,11 @@ export interface RoomUpdate {
   round: number;
   outcome: Outcome;
   duration: number;
+  /** Which phase it is, and how many steps its clock has counted. */
+  phase: number;
+  clock: number;
+  /** The step at which the ground was or will be done changing for this phase. The first one starts without that. */
+  changesUntil?: number;
   warden: {
     health: number;
     fullHealth: number;
@@ -107,8 +114,11 @@ export interface RoomUpdate {
   };
   attacks: Attack[];
   strikes: Strike[];
-  /** The ground that has fallen or is about to. */
+  /** The ground that has fallen or is about to, for a while and for good. */
   holes: Hole[];
+  losses: Loss[];
+  /** The pillars and the hand. */
+  stones: Stone[];
   /** How many Slams have landed, and how many of them the tank parried. */
   slams: { parried: number; total: number };
   circles: Circle[];
@@ -138,9 +148,11 @@ type PackedState = [
   bulwarkLeft: number,
   parryLeft: number,
   stuckLeft: number,
+  heldLeft: number,
+  thrown: number,
   respawnLeft: number,
 ];
-const PACKED_LENGTH: PackedState['length'] = 16;
+const PACKED_LENGTH: PackedState['length'] = 18;
 
 const packState = ({ position, velocity, facing, ...rest }: PlayerState): PackedState => [
   round(position.x, 3),
@@ -158,6 +170,8 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
   rest.bulwarkLeft,
   rest.parryLeft,
   rest.stuckLeft,
+  rest.heldLeft,
+  Number(rest.thrown),
   rest.respawnLeft,
 ];
 
@@ -166,8 +180,9 @@ const readState: Check<PlayerState> = (value) => {
   if (numbers.length !== PACKED_LENGTH) throw new TypeError();
   const [x, y, z, speedX, speedY, speedZ, facingX, facingZ, grounded, ...timers] =
     numbers as PackedState;
-  const [dashLeft, attackCooldown, skillCooldown, bulwarkLeft, parryLeft, stuckLeft, respawnLeft] =
+  const [dashLeft, attackCooldown, skillCooldown, bulwarkLeft, parryLeft, stuckLeft, ...more] =
     timers;
+  const [heldLeft, thrown, respawnLeft] = more;
   return {
     position: { x, y, z },
     velocity: { x: speedX, y: speedY, z: speedZ },
@@ -179,17 +194,22 @@ const readState: Check<PlayerState> = (value) => {
     bulwarkLeft,
     parryLeft,
     stuckLeft,
+    heldLeft,
+    thrown: thrown === 1,
     respawnLeft,
   };
 };
 
-const strikeKind = oneOf('slam', 'mark');
-const attackKind = oneOf('swipe', 'rock', 'slam', 'mark');
+const strikeKind = oneOf('slam', 'mark', 'pillars', 'grasp', 'skyfall');
+const attackKind = oneOf('swipe', 'rock', 'slam', 'mark', 'pillars', 'grasp', 'skyfall');
 const attackResult = oneOf('hurt', 'parried', 'blocked', 'avoided');
-const seat = number(0, TEAM_SIZE - 1);
+const seat = whole(0, TEAM_SIZE - 1);
 const place = number(-1000, 1000);
 /** The place of a tile in the grid, which can be a little past the edge of the island. */
 const cell = { q: whole(-20, 20), r: whole(-20, 20) };
+
+/** Three pillars and a hand, and one to spare. */
+const MOST_STONES = 5;
 
 const readReport: Check<Report> = (value) => {
   const { type } = shape({ type: oneOf('hit', 'skill', 'answer', 'fell') })(value);
@@ -197,9 +217,11 @@ const readReport: Check<Report> = (value) => {
     case 'fell':
       return { type };
     case 'hit':
-      return { type, ...shape({ behind: flag })(value) };
-    case 'skill':
-      return { type, ...shape({ behind: flag, spot: shape({ x: place, z: place }) })(value) };
+      return { type, ...shape({ target: count, behind: flag })(value) };
+    case 'skill': {
+      const spot = shape({ x: place, z: place });
+      return { type, ...shape({ targets: list(count, MOST_STONES + 1), behind: flag, spot })(value) };
+    }
     case 'answer':
       return {
         type,
@@ -230,15 +252,59 @@ const playerUpdate = shape<PlayerUpdate>({
   reports: list(shape<NumberedReport>({ number: count, report: readReport }), MOST_REPORTS),
 });
 
+const attackRow = row<Omit<Attack, 'at'>>({
+  id: count,
+  kind: attackKind,
+  target: seat,
+  startsAt: count,
+  landsAt: count,
+  result: optional(attackResult),
+});
+const strikeRow = row<Omit<Strike, 'lost'>>({
+  id: count,
+  kind: strikeKind,
+  ...cell,
+  follows: optional(seat),
+  startsAt: count,
+  landsAt: count,
+  results: list(optional(attackResult), TEAM_SIZE),
+  share: optional(number(0, 1000)),
+});
+const holeRow = row<Hole>({ id: count, ...cell, fallsAt: count, growsAt: count });
+const lossRow = row<Loss>({ island: optional(whole(0, ISLANDS.length - 1)), fallsAt: count });
+const stoneRow = row<Stone>({
+  id: count,
+  kind: oneOf('pillar', 'hand'),
+  ...cell,
+  risesAt: count,
+  health: count,
+  cracks: number(0, tuning.mostCracks),
+  goneAt: optional(count),
+  holds: optional(seat),
+});
+const circleRow = row<Circle>({ id: count, x: place, z: place, endsAt: count });
+const memberRow = row<MemberUpdate>({
+  id: text(100),
+  name: text(100),
+  seat,
+  picked: count,
+  wants: count,
+  away: flag,
+  cutOff: flag,
+  heard: count,
+  echo: count,
+  held: count,
+});
+const fighterRow = row<FighterUpdate>({
+  health: number(0, 1000),
+  revival: number(0, 1),
+  playedBy: oneOf('person', 'standIn', 'nobody'),
+  time: count,
+  state: readState,
+});
+
 const readFighters: Check<FighterUpdate[]> = (value) => {
-  const fighter = shape<FighterUpdate>({
-    health: number(0, 1000),
-    revival: number(0, 1),
-    playedBy: oneOf('person', 'standIn', 'nobody'),
-    time: count,
-    state: readState,
-  });
-  const fighters = list(fighter, TEAM_SIZE)(value);
+  const fighters = list(fighterRow.read, TEAM_SIZE)(value);
   if (fighters.length !== TEAM_SIZE) throw new TypeError();
   return fighters;
 };
@@ -249,6 +315,9 @@ const roomUpdate = shape<RoomUpdate>({
   round: count,
   outcome: oneOf('waiting', 'fighting', 'won', 'lost'),
   duration: count,
+  phase: whole(0, tuning.phases.length - 1),
+  clock: count,
+  changesUntil: optional(count),
   warden: shape({
     health: count,
     fullHealth: count,
@@ -256,48 +325,15 @@ const roomUpdate = shape<RoomUpdate>({
     heading: number(-1e6, 1e6),
     reelsUntil: optional(count),
   }),
-  attacks: list(
-    shape<Omit<Attack, 'at'>>({
-      id: count,
-      kind: attackKind,
-      target: seat,
-      startsAt: count,
-      landsAt: count,
-      result: optional(attackResult),
-    }),
-    100,
-  ),
-  strikes: list(
-    shape<Strike>({
-      id: count,
-      kind: strikeKind,
-      ...cell,
-      follows: optional(seat),
-      startsAt: count,
-      landsAt: count,
-      results: list(optional(attackResult), TEAM_SIZE),
-    }),
-    20,
-  ),
-  holes: list(shape<Hole>({ id: count, ...cell, fallsAt: count, growsAt: count }), 50),
+  attacks: list(attackRow.read, 100),
+  strikes: list(strikeRow.read, 20),
+  holes: list(holeRow.read, 50),
+  losses: list(lossRow.read, ISLANDS.length + 1),
+  stones: list(stoneRow.read, MOST_STONES),
   slams: shape({ parried: count, total: count }),
-  circles: list(shape<Circle>({ id: count, x: place, z: place, endsAt: count }), 10),
-  lastBreak: optional(shape<Break>({ id: count, seat, damage: count })),
-  members: list(
-    shape<MemberUpdate>({
-      id: text(100),
-      name: text(100),
-      seat,
-      picked: count,
-      wants: count,
-      away: flag,
-      cutOff: flag,
-      heard: count,
-      echo: count,
-      held: count,
-    }),
-    TEAM_SIZE,
-  ),
+  circles: list(circleRow.read, 10),
+  lastBreak: optional(shape<Break>({ id: count, seat, target: count, damage: count })),
+  members: list(memberRow.read, TEAM_SIZE),
   fighters: readFighters,
 });
 
@@ -313,21 +349,25 @@ export const packRoomUpdate = (update: RoomUpdate): object => ({
   ...update,
   time: round(update.time, 2),
   warden: { ...update.warden, heading: round(update.warden.heading, 4) },
-  attacks: update.attacks.map((attack) => ({ ...attack })),
-  strikes: update.strikes.map((strike) => ({
-    ...strike,
-    // An empty place in a list would not get through.
-    results: strike.results.map((result) => result ?? null),
-  })),
-  holes: update.holes.map((hole) => ({ ...hole })),
-  circles: update.circles.map(({ id, x, z, endsAt }) => ({ id, x: round(x, 2), z: round(z, 2), endsAt })),
-  members: update.members.map((member) => ({ ...member, held: round(member.held, 1) })),
-  fighters: update.fighters.map((fighter) => ({
-    ...fighter,
-    health: round(fighter.health, 2),
-    revival: round(fighter.revival, 3),
-    state: packState(fighter.state),
-  })),
+  attacks: update.attacks.map(attackRow.pack),
+  strikes: update.strikes.map((strike) =>
+    strikeRow.pack({ ...strike, results: strike.results.map((result) => result ?? null) }),
+  ),
+  holes: update.holes.map(holeRow.pack),
+  losses: update.losses.map(lossRow.pack),
+  stones: update.stones.map((stone) => stoneRow.pack({ ...stone, health: round(stone.health, 1) })),
+  circles: update.circles.map((circle) =>
+    circleRow.pack({ ...circle, x: round(circle.x, 2), z: round(circle.z, 2) }),
+  ),
+  members: update.members.map((member) => memberRow.pack({ ...member, held: round(member.held, 1) })),
+  fighters: update.fighters.map((fighter) =>
+    fighterRow.pack({
+      ...fighter,
+      health: round(fighter.health, 2),
+      revival: round(fighter.revival, 3),
+      state: packState(fighter.state),
+    }),
+  ),
 });
 
 const LONGEST_NAME = 16;

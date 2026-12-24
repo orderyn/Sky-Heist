@@ -1,4 +1,5 @@
-import { defineConfig, type ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
+import { defineConfig } from 'vitest/config';
 import type { Rooms } from './server/rooms';
 
 /** Gives the development server the same rooms as the real one. */
@@ -23,4 +24,6 @@ export default defineConfig({
   // Three.js takes up most of this, and the game can show nothing without it.
   build: { chunkSizeWarningLimit: 800 },
   plugins: [{ name: 'rooms', configureServer: serveRooms }],
+  // Some tests play whole fights, which takes a busy computer a while.
+  test: { testTimeout: 30_000 },
 });

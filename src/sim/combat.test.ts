@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { steps, tuning } from '../tuning';
 import { Arena, type Point } from './arena';
-import { stepPlayer } from './combat';
+import { stepPlayer, WARDEN } from './combat';
 import { Duel } from './duel';
 import { createPlayer, standStill } from './player';
 import { ROLES } from './roles';
 
-const FULL = tuning.phase.wardenHealth;
+const FULL = tuning.warden.health;
 
 const direction = (degrees: number): Point => ({
   x: Math.cos((degrees * Math.PI) / 180),
   z: Math.sin((degrees * Math.PI) / 180),
 });
+
+/** What the first attack of a duel hits, if anything. */
+const targetOf = (duel: Duel, aim = direction(180)) => {
+  const [event] = duel.calm().run(1, () => ({ attack: true, aim }));
+  if (event?.type !== 'attacked') throw new Error('there was no attack');
+  return event.target;
+};
 
 describe('attacks', () => {
   it.each(ROLES)('of the %s come as fast as in the design doc, for as long as the button is held', (role) => {
@@ -26,12 +33,11 @@ describe('attacks', () => {
 
   it.each(ROLES)('of the %s hit only within their reach', (role) => {
     const { reach } = tuning.roles[role];
-    for (const [distance, hit] of [
-      [reach - 0.01, true],
-      [reach + 0.01, false],
+    for (const [distance, target] of [
+      [reach - 0.01, WARDEN],
+      [reach + 0.01, undefined],
     ] as const) {
-      const duel = new Duel(distance, role).calm();
-      expect(duel.run(1, () => ({ attack: true }))).toMatchObject([{ type: 'attacked', hit }]);
+      expect(targetOf(new Duel(distance, role))).toBe(target);
     }
   });
 
@@ -40,13 +46,12 @@ describe('attacks', () => {
     const edge =
       (Math.asin(tuning.warden.radius / (tuning.warden.radius + reach)) * 180) / Math.PI;
     for (const side of [-1, 1]) {
-      for (const [past, hit] of [
-        [tuning.lockOn - 1, true],
-        [tuning.lockOn + 1, false],
+      for (const [past, target] of [
+        [tuning.lockOn - 1, WARDEN],
+        [tuning.lockOn + 1, undefined],
       ] as const) {
         const aim = direction(180 + side * (edge + past));
-        const duel = new Duel(reach).calm();
-        expect(duel.run(1, () => ({ attack: true, aim }))).toMatchObject([{ hit }]);
+        expect(targetOf(new Duel(reach), aim)).toBe(target);
       }
     }
   });
@@ -139,13 +144,14 @@ describe('two players', () => {
   const arena = new Arena({ firstRing: 0, lastRing: 9, core: 0 });
   /** One walks into the other for a second. */
   const meet = (health: number) => {
+    const around = { time: 1, arena, heading: 0, attacks: [], fighting: false, shielded: false, freed: false };
     const left = createPlayer({ x: -4, z: 0 }, 'tank');
     const right = { ...createPlayer({ x: -1, z: 0 }, 'dps'), health };
     const walk = (player: typeof left, teammates: (typeof left)[], x: number) =>
       stepPlayer(
         player,
         { ...standStill({ x: 1, z: 0 }), move: { x, z: 0 } },
-        { time: 1, arena, heading: 0, attacks: [], teammates, fighting: false },
+        { ...around, teammates },
       );
     for (let i = 0; i < 60; i++) {
       walk(left, health > 0 ? [right] : [], 1);

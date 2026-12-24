@@ -38,6 +38,10 @@ export interface PlayerState {
   parryLeft: number;
   /** Steps left of being stuck after a parry that cancelled nothing. */
   stuckLeft: number;
+  /** Steps until the hand that holds the player throws them off the island, or 0 while nothing holds them. */
+  heldLeft: number;
+  /** It has, and they cannot do anything about where they fly. */
+  thrown: boolean;
   /** Steps until the player comes back after a fall, or 0 while they are in play. */
   respawnLeft: number;
 }
@@ -78,6 +82,8 @@ export function createPlayer(spawn: Point, role: Role): Player {
     bulwarkLeft: 0,
     parryLeft: 0,
     stuckLeft: 0,
+    heldLeft: 0,
+    thrown: false,
     sinceHurt: Infinity,
     respawnLeft: 0,
     spawn,
@@ -90,9 +96,24 @@ export function returnToIsland(player: Player, place: Point): void {
   Object.assign(player, createPlayer(place, role), { spawn, health, skillCooldown });
 }
 
-/** False for a player who is down, waiting to come back, or already falling past the edge. */
+/** Sends a player over the edge of the island, from wherever they are. */
+export function throwOff(player: Player): void {
+  const { position, velocity } = player;
+  const { out, up } = tuning.warden.grasp.throwSpeed;
+  const distance = Math.hypot(position.x, position.z) || 1;
+  velocity.x = (position.x / distance) * out;
+  velocity.y = up;
+  velocity.z = (position.z / distance) * out;
+  player.grounded = false;
+  player.thrown = true;
+}
+
+/** False for a player who is down, waiting to come back, on their way off the island, or already falling past the edge. */
 export const inPlay = (player: PlayerState & { health: number }) =>
-  player.health > 0 && player.respawnLeft === 0 && player.position.y >= 0;
+  player.health > 0 && player.respawnLeft === 0 && !player.thrown && player.position.y >= 0;
+
+/** Whether a player can do anything. */
+export const isFree = (player: PlayerState & { health: number }) => inPlay(player) && player.heldLeft === 0;
 
 /** What a player does when they ask for nothing, or are not able to act. */
 export const standStill = (aim: Point): Actions => ({
@@ -115,9 +136,13 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena): void
   const { position, velocity } = player;
 
   player.dashCooldown = countDown(player.dashCooldown);
+  if (player.heldLeft > 0) {
+    player.facing = actions.aim;
+    return;
+  }
   if (actions.jump) player.jumpPressLeft = steps(tuning.jump.earlyPress) + 1;
 
-  steer(player, actions);
+  if (!player.thrown) steer(player, actions);
   const dashing = player.dashLeft > 0;
 
   const heightBefore = position.y;
@@ -130,6 +155,7 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena): void
   }
 
   arena.pushOutOfCore(position, velocity, tuning.body.radius);
+  if (position.y >= 0 && !player.thrown) arena.pushOutOfStones(position, velocity, tuning.body.radius);
   settle(player, arena, heightBefore);
 
   player.jumpPressLeft = countDown(player.jumpPressLeft);
@@ -194,6 +220,7 @@ function settle(player: Player, arena: Arena, heightBefore: number): void {
     position.y = 0;
     velocity.y = 0;
     player.grounded = true;
+    player.thrown = false;
     return;
   }
 

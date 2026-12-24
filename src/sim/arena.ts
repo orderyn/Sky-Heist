@@ -1,4 +1,4 @@
-import { tuning } from '../tuning';
+import { steps, tuning } from '../tuning';
 
 const ROOT3 = Math.sqrt(3);
 
@@ -13,7 +13,10 @@ export interface Cell {
   r: number;
 }
 
-export interface Tile extends Cell, Point {}
+export interface Tile extends Cell, Point {
+  /** Which of the three islands of the last phase it is part of. The tiles between them have none. */
+  island?: number;
+}
 
 /**
  * A patch of ground that falls away for a while. The tile in its middle gives
@@ -23,6 +26,25 @@ export interface Hole extends Cell {
   id: number;
   fallsAt: number;
   growsAt: number;
+}
+
+/** Ground that falls for good: one of the three islands, or all the tiles between them. */
+export interface Loss {
+  island?: number;
+  fallsAt: number;
+}
+
+/** Something that the Warden raises out of a tile, and that the team can break. */
+export interface Stone extends Cell {
+  id: number;
+  kind: 'pillar' | 'hand';
+  risesAt: number;
+  health: number;
+  cracks: number;
+  /** The step on which it broke or went back into the ground. Until then it stands. */
+  goneAt?: number;
+  /** The seat of the player that a hand holds. */
+  holds?: number;
 }
 
 export interface IslandShape {
@@ -101,13 +123,49 @@ export function startingPlace(seat: number): Point {
 /** Whether a tile is part of the patch that falls away in a hole. */
 export const isInHole = (cell: Cell, hole: Hole) => tilesApart(cell, hole) <= tuning.patch.rings;
 
+/** The tile in the middle of each of the three islands. They lie at 0, 120 and 240 degrees. */
+export const ISLANDS: readonly Cell[] = [
+  { q: 4, r: 0 },
+  { q: -4, r: 4 },
+  { q: 0, r: -4 },
+];
+
+/** Which island a tile is part of once the ground has split along the three lines between them. */
+export function islandOf({ q, r }: Cell): number | undefined {
+  if (q > 0 && q + r > 0) return 0;
+  if (q < 0 && r > 0) return 1;
+  if (r < 0 && q + r < 0) return 2;
+  return undefined;
+}
+
+/** The tiles that the pillars rise from, on the lines between the islands. */
+export const PILLARS: readonly Cell[] = [
+  { q: 0, r: 3 },
+  { q: -3, r: 0 },
+  { q: 3, r: -3 },
+];
+
+/** Whether a tile lies behind a pillar as seen from the Warden, in a straight line. */
+export const isBehindPillar = (cell: Cell, { q, r }: Cell) =>
+  cell.q * r === cell.r * q && cell.q * q + cell.r * r > 0 && ringOf(cell) > ringOf({ q, r });
+
+export const isUp = ({ risesAt, goneAt }: Stone, time: number) =>
+  risesAt <= time && goneAt === undefined;
+
 /** Nobody who runs or dashes into the side of a tile gets this close to its middle, in metres. */
 const DEEP_INSIDE = 0.5;
+/** A stone that has just come up moves whoever stood there out of its way, this many metres a step for so long. */
+const NUDGE = 0.15;
+const NUDGED_FOR = steps(0.3);
 
 /** The floating island. All tiles are at height 0. */
 export class Arena {
   /** The patches that have fallen or are about to. */
   holes: Hole[] = [];
+  /** The ground that has fallen for good or is about to. */
+  losses: Loss[] = [];
+  /** The pillars and the hand, also for a moment after they are gone. */
+  stones: Stone[] = [];
   /** The step on the fight's clock at which to look at the ground. */
   time = 0;
 
@@ -126,7 +184,9 @@ export class Arena {
       for (let r = -lastRing; r <= lastRing; r++) {
         const ring = ringOf({ q, r });
         const isTile = ring >= firstRing && ring <= lastRing;
-        this.places.push(isTile ? { q, r, ...gridToWorld(q, r) } : undefined);
+        const island = islandOf({ q, r });
+        const tile = { q, r, ...gridToWorld(q, r), ...(island !== undefined && { island }) };
+        this.places.push(isTile ? tile : undefined);
       }
     }
     this.tiles = this.places.filter((tile) => tile !== undefined);
@@ -143,10 +203,46 @@ export class Arena {
     if (Math.abs(q) > lastRing || Math.abs(r) > lastRing) return undefined;
     const tile = this.places[(q + lastRing) * (2 * lastRing + 1) + r + lastRing];
     if (!tile) return undefined;
+    for (const { island, fallsAt } of this.losses) {
+      if (fallsAt <= time && island === tile.island) return undefined;
+    }
     for (const hole of this.holes) {
       if (hole.fallsAt <= time && time < hole.growsAt && isInHole(tile, hole)) return undefined;
     }
     return tile;
+  }
+
+  /** Whether a tile has fallen or is about to. */
+  isFalling(tile: Tile): boolean {
+    return (
+      this.losses.some(({ island }) => island === tile.island) ||
+      this.holes.some((hole) => this.time < hole.growsAt && isInHole(tile, hole))
+    );
+  }
+
+  /** Whether an island has not fallen for good, however many holes it has. */
+  hasIsland(island: number): boolean {
+    return !this.losses.some((loss) => loss.island === island && loss.fallsAt <= this.time);
+  }
+
+  /** Whether any of the three islands is left. */
+  get hasGround(): boolean {
+    return ISLANDS.some((_, island) => this.hasIsland(island));
+  }
+
+  /** The pillars and the hand that stand right now. */
+  get standingStones(): Stone[] {
+    return this.stones.filter((stone) => isUp(stone, this.time));
+  }
+
+  /** Nothing can hurt the Warden while there is one. */
+  get hasPillar(): boolean {
+    return this.standingStones.some(({ kind }) => kind === 'pillar');
+  }
+
+  /** Whether a pillar covers a tile from the Warden's blast. */
+  isCovered(cell: Cell): boolean {
+    return this.standingStones.some(({ kind, q, r }) => kind === 'pillar' && isBehindPillar(cell, { q, r }));
   }
 
   /** The tiles right next to a place that have not fallen. */
@@ -160,14 +256,15 @@ export class Arena {
    * `velocity` heading in.
    */
   pushOutOfCore(position: Point, velocity: Point, clearance: number): void {
-    const closest = this.core + clearance;
-    const distance = Math.hypot(position.x, position.z);
-    if (this.core === 0 || distance >= closest) return;
-    const out =
-      distance > 0 ? { x: position.x / distance, z: position.z / distance } : { x: 1, z: 0 };
-    position.x = out.x * closest;
-    position.z = out.z * closest;
-    stopAgainst(out, velocity);
+    if (this.core > 0) pushOut(position, velocity, { x: 0, z: 0 }, this.core + clearance);
+  }
+
+  /** The same for the pillars and the hand. */
+  pushOutOfStones(position: Point, velocity: Point, clearance: number): void {
+    for (const { kind, q, r, risesAt } of this.standingStones) {
+      const most = this.time - risesAt < NUDGED_FOR ? NUDGE : Infinity;
+      pushOut(position, velocity, gridToWorld(q, r), stoneRadius(kind) + clearance, most);
+    }
   }
 
   /** The same for a body that is below the tiles, against the sides of the tiles. */
@@ -200,6 +297,21 @@ export class Arena {
 
 /** The island in the design doc, with the Warden in the middle. */
 export const createArena = () => new Arena({ ...tuning.island, core: tuning.warden.radius });
+
+export const stoneRadius = (kind: Stone['kind']) =>
+  (kind === 'pillar' ? tuning.warden.pillars : tuning.warden.grasp).radius;
+
+/** Moves something out until it is `closest` away from the middle of something round, by no more than `most`. */
+function pushOut(position: Point, velocity: Point, from: Point, closest: number, most = Infinity): void {
+  const distance = apart(position, from);
+  if (distance >= closest) return;
+  const [x, z] = [position.x - from.x, position.z - from.z];
+  const out = distance > 0 ? { x: x / distance, z: z / distance } : { x: 1, z: 0 };
+  const push = Math.min(most, closest - distance);
+  position.x += out.x * push;
+  position.z += out.z * push;
+  stopAgainst(out, velocity);
+}
 
 /** Removes the part of `velocity` that heads into a surface facing `out`. */
 function stopAgainst(out: Point, velocity: Point): void {
