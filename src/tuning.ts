@@ -58,7 +58,6 @@ export const tuning = {
 
   warden: {
     radius: 2.8,
-    height: 8,
     turnPerSecond: 120,
     /** The gold ring starts closing this long before a hit. */
     warning: 0.8,
