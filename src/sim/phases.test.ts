@@ -19,8 +19,8 @@ const duelAt = (share: number, role: 'tank' | 'dps' = 'tank') => {
 const last = tuning.phases.length - 1;
 
 describe('the phases', () => {
-  it('change when the Warden has 70% and 35% of its 50,000 health left', () => {
-    expect(FULL).toBe(50_000);
+  it('change when the Warden has 70% and 30% of its 55,000 health left', () => {
+    expect(FULL).toBe(55_000);
     const duel = new Duel(1, 'dps');
     const { fight, warden } = duel;
     warden.swipeCooldown = warden.rockCooldown = Infinity;
@@ -33,7 +33,7 @@ describe('the phases', () => {
       duel.run(CHANGE);
     }
     // The last blow does no more than it takes to get there.
-    expect(changes).toEqual([35_000, 17_500]);
+    expect(changes).toEqual([38_500, 16_500]);
     expect(fight.phase).toBe(last);
   });
 
@@ -56,7 +56,7 @@ describe('the phases', () => {
     const { heading } = warden;
     duel.player.position.z = 6;
     duel.run(CHANGE - 1, () => ({ attack: true }));
-    expect(warden.health).toBe(35_000);
+    expect(warden.health).toBe(38_500);
     expect(warden.heading).toBe(heading);
     expect(warden.attacks.filter(({ result }) => !result)).toEqual([]);
     expect(warden.cracks).toBe(4);
@@ -65,7 +65,7 @@ describe('the phases', () => {
     expect(fight).toMatchObject({ isChanging: false, isShielded: false });
     Object.assign(duel.player.position, { x: 3.8, z: 0 });
     duel.run(steps(tuning.roles.tank.interval), () => ({ attack: true }));
-    expect(warden.health).toBeLessThan(35_000);
+    expect(warden.health).toBeLessThan(38_500);
   });
 
   /** When each big attack of a phase starts and lands, in seconds since the phase began, while the team breaks everything at once. */
@@ -133,7 +133,7 @@ describe('the phases', () => {
 describe('the split', () => {
   /** Someone beside the tiles that fall, at the end of the second phase. */
   const split = () => {
-    const duel = duelAt(0.3501);
+    const duel = duelAt(0.3001);
     duel.warden.swipeCooldown = duel.warden.rockCooldown = Infinity;
     duel.run(1, () => ({ attack: true }));
     expect(duel.fight.phase).toBe(last);

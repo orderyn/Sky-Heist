@@ -29,10 +29,10 @@ beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'] }));
 afterAll(() => void vi.useRealTimers());
 
 const { phases } = tuning;
-const { health: wardenHealth, pillars } = tuning.warden;
+const { health: wardenHealth, pillars, swipe, rock } = tuning.warden;
 afterEach(() => {
   tuning.phases = phases;
-  Object.assign(tuning.warden, { health: wardenHealth, pillars });
+  Object.assign(tuning.warden, { health: wardenHealth, pillars, swipe, rock });
 });
 
 const bytesIn = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
@@ -304,7 +304,10 @@ it('goes on with the same red tiles and the same holes on another page', () => {
 
 it('goes on with the same phase, the same pillars and the same islands on another page', () => {
   tuning.warden.health = 1000;
-  tuning.warden.pillars = { ...pillars, health: 60 };
+  // Two of the four stand still, so nobody is hurt, or the others might not last until the end.
+  tuning.warden.pillars = { ...pillars, health: 60, damage: 0 };
+  tuning.warden.swipe = { ...swipe, damage: 0 };
+  tuning.warden.rock = { ...rock, damage: 0 };
   tuning.phases = [
     { until: 0.9, round: 1000, bigAttacks: [] },
     { until: 0, splits: true, round: 1000, bigAttacks: [{ kind: 'pillars', at: 1 }] },

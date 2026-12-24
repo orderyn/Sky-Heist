@@ -2,7 +2,7 @@
 
 A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
 
-This is step 5 of the build: the whole fight, with all three phases and all five big attacks. A win takes five to six minutes. The shapes are still plain, and the final look and the sound come in the next step.
+The whole fight is here, with three phases, five big attacks, the final look, sound and music. A win takes five to six minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
@@ -37,7 +37,7 @@ A player at zero health is down. A teammate who stays inside the ring around the
 | --- | --- | --- | --- |
 | 1 | Full health | Patches fall away and grow back | Crushing Slam, Shockmarks |
 | 2 | 70% of the Warden's health | Three pillars rise | Pillars, Grasp, Crushing Slam |
-| 3 | 35% | It splits into three islands | Crushing Slam, Shockmarks, Skyfall |
+| 3 | 30% | It splits into three islands | Crushing Slam, Shockmarks, Skyfall |
 
 Each phase repeats its big attacks in the same order until the Warden is low enough for the next one. Between two phases the ground changes for five seconds, and nobody can hurt the Warden in that time.
 
@@ -88,9 +88,15 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 | Move | W A S D |
 | Dash | Shift |
 | Jump | Space |
+| Point something out to the team | Q |
+| Sound on or off | M |
 | Menu | Esc |
 
 A gold ring closes on you before every hit that you can parry. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
+
+Q marks whatever you aim at for the whole team for five seconds: the Warden, a pillar, the hand, a teammate or a spot on the ground. The small map shows the ground from above, always turned the way you look.
+
+New players see the keys one at a time until they have used each of them, and which button to press at the end of a gold ring until they have parried three times. Whenever you stand in the wrong place, an alarm sounds and arrows at your feet lead the way out. The menu has sliders for the sound, the music and the speed of the mouse.
 
 ## How it stays fair with lag
 
@@ -106,3 +112,6 @@ The start menu has a switch that adds 150 ms of lag, to try this out alone.
 - `server` serves the game and runs the rooms.
 - `src/input` turns the mouse and keyboard into actions.
 - `src/view` draws the game and its menus. It reads the game state and never changes it.
+- `src/sound` makes every sound and plays the music. Both are made while the game runs, so there are no sound files.
+
+The game draws fewer pixels by itself when a computer cannot keep up, and goes back when that does not help.

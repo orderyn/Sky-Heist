@@ -97,7 +97,7 @@ export const tuning = {
   },
 
   warden: {
-    health: 50_000,
+    health: 55_000,
     radius: 2.8,
     turnPerSecond: 120,
     /** It looks at the tank for this long after each of their hits. */
@@ -187,7 +187,7 @@ export const tuning = {
       ],
     },
     {
-      until: 0.35,
+      until: 0.3,
       round: 40.5,
       bigAttacks: [
         { kind: 'pillars', at: 4 },
@@ -211,7 +211,7 @@ export const tuning = {
   phaseChange: 5,
 
   /** A stand-in parries this share of all hits, gets away from this share of all Grasps, and attacks for this share of the time. */
-  standIn: { parries: 0.5, dodges: 0.3, attacks: 0.4 },
+  standIn: { parries: 0.5, dodges: 0.3, attacks: 0.48 },
 
   online: {
     updatesPerSecond: 20,

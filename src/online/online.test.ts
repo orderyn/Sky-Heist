@@ -640,7 +640,7 @@ describe('the end of a fight', () => {
     const team = [network.join('An', { lag: 40 }), network.join('Binh', { lag: 100 })];
     for (const player of team) player.act = attack;
     network.run(1);
-    for (let seconds = 0; seconds < 300 && outcome(team[0]!) === 'fighting'; seconds++) {
+    for (let seconds = 0; seconds < 600 && outcome(team[0]!) === 'fighting'; seconds++) {
       network.run(1);
     }
     const ended = outcome(team[0]!) as 'won' | 'lost';

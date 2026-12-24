@@ -28,6 +28,8 @@ const CORNER = 0.3;
 /** They slow down this close to the end of the way, and jump when there is no ground this far ahead. */
 const SLOW_DOWN = 1;
 const EDGE = 0.3;
+/** This close to a gap they are too fast to stop, so they jump whatever happens. */
+const TOO_LATE = 0.8;
 /** Nobody stands still this close to an edge, where a teammate could push them off. */
 const CAREFUL = 0.6;
 /** A stand-in attacks for a while and then takes a break, once in this time. */
@@ -166,8 +168,8 @@ export class StandIn {
   private walkTo(goal: Point, far: number, close: number): Partial<Actions> {
     const { fight, player } = this;
     const { position, grounded } = player;
-    // Nobody changes their mind halfway through a jump.
-    const isJumping = this.way.leaps && !grounded;
+    // Nobody changes their mind halfway through a jump, or right before it.
+    const isJumping = this.way.leaps && (!grounded || this.isTooLate);
     const isDue = fight.time >= this.lookAgainAt || apart(position, this.way.stop) < CORNER;
     if (isDue && !isJumping) {
       this.way = findWay(fight.arena, position, goal, this.isSafe);
@@ -179,6 +181,16 @@ export class StandIn {
     if (!leaps && stop !== end) return { move: directionTo(position, stop) };
     const isAtEdge = !this.groundAt(directionTo(position, stop), EDGE);
     return { move: this.slowlyTo(stop), jump: leaps && grounded && isAtEdge };
+  }
+
+  /** Whether they are about to jump over a gap and would slide into it if they stopped. */
+  private get isTooLate(): boolean {
+    const { position, velocity } = this.player;
+    const { stop } = this.way;
+    const ahead = directionTo(position, stop);
+    const isRunning = velocity.x * ahead.x + velocity.z * ahead.z > tuning.run.speed / 2;
+    const isStillThere = this.fight.arena.tileAt(stop.x, stop.z) !== undefined;
+    return isRunning && isStillThere && !this.groundAt(ahead, TOO_LATE);
   }
 
   /** Stands still, or steps back from the edge. */
