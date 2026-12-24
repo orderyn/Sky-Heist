@@ -61,7 +61,9 @@ A fallen patch grows back after 20 seconds, or at once under a Mend. All of them
 
 Choose **Play with friends** and send the link it shows to up to three others. The link leads to your copy of the game, so they have to be able to reach it. To let people on your own network in, start it with `npm run dev -- --host` and open the network address it prints.
 
-For everyone else, the game needs a server that stays on:
+For everyone else, the game needs a server that stays on. [DEPLOY.md](DEPLOY.md) shows how to run it on your own server with Docker and HTTPS, from an image that GitHub builds on every push.
+
+Without Docker, build it and start it:
 
 ```bash
 npm run build
