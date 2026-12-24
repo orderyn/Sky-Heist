@@ -141,7 +141,7 @@ dl:not(.with-warden) > .warden {
   top: 14px;
   left: 50%;
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   gap: 6px 14px;
   align-items: center;
   /* Leaves room for the team and the parry counter beside it. */
@@ -150,18 +150,56 @@ dl:not(.with-warden) > .warden {
   text-shadow: 0 0 4px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
 }
 
+#warden-health {
+  position: relative;
+  grid-column: 2 / -1;
+  height: 18px;
+  border-radius: 9px;
+}
+
+/* Where the next phases begin. */
+#warden-health i {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  height: 100%;
+  margin-left: -1.5px;
+  background: rgb(255 255 255 / 0.85);
+}
+
+#shield {
+  display: none;
+  position: absolute;
+  inset: 0;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.shielded #shield {
+  display: block;
+}
+
+#warden.shielded {
+  --fill: #7d92ad;
+}
+
 #cracks-name {
   justify-self: end;
+}
+
+#cracks-name,
+#phase {
   font-size: 13px;
   font-weight: 400;
 }
 
-#cracks {
+.cracks {
   display: flex;
   gap: 7px;
 }
 
-#cracks i {
+.cracks i {
   width: 26px;
   height: 9px;
   border-radius: 3px;
@@ -169,15 +207,47 @@ dl:not(.with-warden) > .warden {
   transform: skewX(-24deg);
 }
 
-#cracks i.open {
+.cracks i.open {
   background: #ffb02e;
   box-shadow: 0 0 8px #ffb02e;
 }
 
 /* All of them open is the moment for Breaker. */
-#cracks i.open:last-child,
-#cracks:has(i.open:last-child) i {
+.cracks i.open:last-child,
+.cracks:has(i.open:last-child) i {
   background: #ffe08a;
+}
+
+/* Above every pillar and the hand. */
+#stones > div {
+  --fill: #d9473c;
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  gap: 5px;
+  justify-items: center;
+  font-size: 14px;
+  text-shadow: 0 0 3px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
+  white-space: nowrap;
+}
+
+#stones .bar {
+  width: 104px;
+  height: 8px;
+}
+
+#stones .cracks {
+  gap: 4px;
+}
+
+#stones .cracks i {
+  width: 17px;
+  height: 7px;
+}
+
+#stones .broken :is(.bar, .cracks) {
+  display: none;
 }
 
 /* What the big attacks ask of this player. */

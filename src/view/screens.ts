@@ -164,7 +164,7 @@ function describe(screen: ScreenName, situation: Situation): Words {
       };
     case 'lost':
       return {
-        title: 'Your team went down',
+        title: isTeamDown(situation) ? 'Your team went down' : 'The last island fell',
         summary: whoIsReady(situation) || 'The Warden is still standing. You can also try another role.',
         main: 'Try again',
         other,
@@ -229,6 +229,10 @@ function describeTeam({ session, route }: Situation): Omit<Words, 'title' | 'oth
   const ready = others.every((member) => member.wants > room.round);
   return { summary: 'The fight starts when everyone is ready.', main: ready ? start : 'Ready' };
 }
+
+/** The other way to lose is to run out of ground. */
+const isTeamDown = ({ session: { room } }: Situation) =>
+  room?.fighters.every(({ health }) => health === 0) ?? true;
 
 /** Names the others who are waiting for the player to go again. */
 function whoIsReady({ session: { room, id } }: Situation): string {

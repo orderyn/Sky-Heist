@@ -6,15 +6,12 @@ import {
   Group,
   IcosahedronGeometry,
   type Line3,
-  Matrix4,
   Mesh,
   MeshBasicMaterial,
-  type MeshLambertMaterial,
   OctahedronGeometry,
   Vector3,
 } from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { clamp01, mix, smooth } from '../math';
+import { clamp01, mix, slowDown, smooth, speedUp, turnBetween } from '../math';
 import type { Figure } from '../online/teammate';
 import { scatter } from '../random';
 import { gridToWorld, type Point, worldToGrid } from '../sim/arena';
@@ -22,8 +19,9 @@ import { ROLES } from '../sim/roles';
 import { type Attack, isRed, isReeling, type Strike } from '../sim/warden';
 import { radians, STEP, steps, tuning } from '../tuning';
 import { gapTo } from './camera';
+import { Cracks } from './cracks';
 import type { Picture } from './scene';
-import { add, flat, leaveNote, stretchBetween, WARDEN } from './shapes';
+import { add, FadingStone, leaveNote, stretchBetween, WARDEN } from './shapes';
 
 /**
  * How one arm and the upper body are held. The fist is placed by degrees out
@@ -54,9 +52,17 @@ const FOLLOWED: Pose = { angle: 5, out: 4.8, up: 3.4, twist: 30, lean: 16 };
 const LIFTED: Pose = { angle: 58, out: 4.2, up: 7.4, twist: -20, lean: -13 };
 /** Both arms while the Warden reels. */
 const SLUMPED: Pose = { angle: 46, out: 3.5, up: 0.95, twist: 0, lean: 17 };
-
-const speedUp = (t: number) => t * t;
-const slowDown = (t: number) => 1 - (1 - t) * (1 - t);
+/** Both arms before a blast: wide open, and then high above its head. */
+const SPREAD: Pose = { angle: 100, out: 5, up: 5.4, twist: 0, lean: -5 };
+const GATHERED: Pose = { angle: 66, out: 3, up: 8.6, twist: 0, lean: -9 };
+/** Both arms as they strike the ground in front of it. */
+const POUNDED: Pose = { angle: 30, out: 3.9, up: 0.8, twist: 0, lean: 15 };
+/** Both arms while it calls down a Skyfall, and as they pull it down. */
+const CALLING: Pose = { angle: 74, out: 3.3, up: 8.9, twist: 0, lean: -8 };
+const PULLED: Pose = { angle: 36, out: 4.3, up: 2.4, twist: 0, lean: 12 };
+/** The hand that a Grasp sends through the ground, before and after. */
+const REACHING: Pose = { angle: 72, out: 3.8, up: 6.2, twist: -12, lean: -8 };
+const BURIED: Pose = { angle: 58, out: 3.6, up: -0.3, twist: 16, lean: 26 };
 
 const WAIST = 2.6;
 /** Length of the upper arm, and of the forearm. */
@@ -70,8 +76,12 @@ const DIM_EYES = 0x3a352c;
 /** How quickly it goes limp and gets up again, per second. */
 const SLUMP_RATE = 9;
 const RISE_RATE = 6;
+/** How long an arm takes to get from whatever it was doing into the next thing, in seconds. */
+const CHANGE_TIME = 0.2;
+/** The arms are busy with a blast this long before it comes, and with any big attack this long after. */
+const BLAST_WIND_UP = 2.4;
+const RECOVERY = 1.4;
 const TANK = ROLES.indexOf('tank');
-const GLOW = 0xffb02e;
 /** The middle of its chest, and half its size each way. */
 const CHEST = new Vector3(0.25, 4.25, 0);
 const CHEST_SIZE = new Vector3(1.9, 1.95, 2.65);
@@ -83,42 +93,11 @@ const CRACKS: [up: number, round: number][][] = [
   [[4.4, 38], [4, 31], [3.7, 38], [3.35, 30]],
   [[4.35, -39], [3.95, -31], [3.6, -37], [3.3, -29]],
 ];
-/** How solid a part is that hides the player. */
-const IN_THE_WAY = 0.16;
 /** Half the width of an arm in the picture. */
 const ARM_ROOM = 1.15;
 /** How many stars circle around its head while it reels, and how far out. */
 const STARS = 7;
 const STARS_OUT = 2.7;
-
-/** What a part of the Warden is made of. Each part fades by itself when it is in the way. */
-class Stone {
-  readonly light = flat(0x8b857b);
-  readonly medium = flat(0x79736a);
-  readonly dark = flat(0x5e594f);
-  readonly moss = flat(0x6f9a55);
-  opacity = 1;
-
-  constructor() {
-    for (const material of this.all) {
-      // Switching this on later would rebuild the shaders in the middle of a fight.
-      material.transparent = true;
-      leaveNote(material, WARDEN);
-    }
-  }
-
-  color(inTheWay: boolean, flash: number, elapsed: number): void {
-    this.opacity = mix(this.opacity, inTheWay ? IN_THE_WAY : 1, 1 - Math.exp(-12 * elapsed));
-    for (const material of this.all) {
-      material.opacity = this.opacity;
-      material.emissive.setScalar(flash * 0.22);
-    }
-  }
-
-  private get all(): MeshLambertMaterial[] {
-    return [this.light, this.medium, this.dark, this.moss];
-  }
-}
 
 interface Arm {
   /** The attacks it is for. The one that swipes also does the Slams. */
@@ -133,7 +112,11 @@ interface Arm {
   strike: { angle: number; out: number };
   /** How it is held right now. */
   pose: Pose;
-  stone: Stone;
+  /** What it is busy with, for how long, and how it was held when that began. */
+  task: string;
+  since: number;
+  from: Pose;
+  stone: FadingStone;
   /** Points along the arm, for telling whether it hides the player. */
   points: Vector3[];
 }
@@ -142,6 +125,12 @@ interface Arm {
 interface Aimed {
   attack: Attack;
   figure: Figure;
+}
+
+/** What an arm is busy with, and how it is held for that. */
+interface Task {
+  name: string;
+  pose: Pose;
 }
 
 /** The Warden's figure and the rock it throws. */
@@ -154,23 +143,16 @@ export class Giant {
   private readonly head = new Group();
   private readonly arms: Arm[];
   private readonly rock: Mesh;
-  private readonly cracks: Mesh[];
+  private readonly cracks: Cracks;
   /** Circle around its head while it reels. */
   private readonly stars = new Group();
-  /** The Slam that is on its way, and how the arm was held when it began. */
-  private slam: { id: number; from: Pose } | undefined;
   /** How limp it is, from 0 to 1. */
   private limp = 0;
-  /** Brightens the cracks for a moment when there is a new one. */
-  private spark = 0;
-  private crackCount = 0;
   /** Which throw the rock belongs to, where it was let go, and where it was parried. */
   private thrown: { attack?: Attack; from?: Vector3; parriedAt?: Vector3 } = {};
 
-  private readonly stone = new Stone();
+  private readonly stone = new FadingStone(WARDEN);
   private readonly eyes = new MeshBasicMaterial({ color: EYES, transparent: true });
-  private readonly glow = new MeshBasicMaterial({ color: GLOW, transparent: true });
-  private flash = 0;
   /** Seconds since it was beaten. */
   private beatenFor = 0;
 
@@ -211,11 +193,8 @@ export class Giant {
 
     const chest = add(torso, new IcosahedronGeometry(1, 1), light, CHEST.x, CHEST.y - WAIST, 0);
     chest.scale.copy(CHEST_SIZE);
-    this.cracks = CRACKS.map((points) => {
-      const mesh = new Mesh(crackGeometry(points), this.glow);
-      torso.add(mesh);
-      return mesh;
-    });
+    this.cracks = new Cracks(CRACKS.map(onChest), WARDEN);
+    torso.add(this.cracks.mesh);
     add(torso, new CylinderGeometry(0.75, 0.95, 1.1, 7), medium, 0.5, 6 - WAIST, 0);
 
     head.position.set(1, 6.95 - WAIST, 0);
@@ -232,7 +211,7 @@ export class Giant {
     this.arms = ([-1, 1] as const).map((side): Arm => {
       boulder(torso, 1.15, [0.2, 5.45 - WAIST, 2.45 * side], light, [1, 0.95, 1.05]);
       boulder(torso, 0.75, [0.1, 6.2 - WAIST, 2.35 * side], moss, [1.3, 0.42, 1.3]);
-      const stone = new Stone();
+      const stone = new FadingStone(WARDEN);
       const fist = new Group();
       figure.add(fist);
       boulder(fist, 1.05, [0, 0, 0], stone.medium, [1, 0.95, 1.05]);
@@ -246,6 +225,9 @@ export class Giant {
         fist,
         strike: { angle: 0, out: 4 },
         pose: { ...REST },
+        task: '',
+        since: 0,
+        from: REST,
         stone,
         points: [],
       };
@@ -261,12 +243,12 @@ export class Giant {
       this.stars.add(star);
     }
     group.add(this.stars);
-    for (const material of [this.eyes, this.glow]) leaveNote(material, WARDEN);
+    leaveNote(this.eyes, WARDEN);
   }
 
   /** Whitens the stone for a moment. */
   showHurt(): void {
-    this.flash = 1;
+    for (const stone of [this.stone, ...this.arms.map((arm) => arm.stone)]) stone.showHurt();
   }
 
   /** A point on its chest, on the side that faces `toward`. */
@@ -281,7 +263,7 @@ export class Giant {
    * the line from the camera to the player, fades.
    */
   pose(picture: Picture, sight: Line3, elapsed: number): void {
-    const { attacks, strikes, me, team, heading, beaten, cracks } = picture;
+    const { attacks, me, team, heading, beaten, cracks } = picture;
     const { figure, torso, head } = this;
     figure.rotation.y = -heading;
     const breath = Math.sin(me.time * STEP * 1.6);
@@ -292,19 +274,15 @@ export class Giant {
       const target = [me, ...team].find(({ seat }) => seat === attack.target);
       return target && target.time >= attack.startsAt ? [{ attack, figure: target }] : [];
     });
-    const slam = strikes.find(({ kind, startsAt }) => kind === 'slam' && me.time >= startsAt);
     const held = this.arms.map((arm) => {
       const latest = aimed.filter(({ attack }) => attack.kind === arm.kind).at(-1);
-      const slams = slam && arm.kind === 'swipe';
-      const awake = slams
-        ? this.slamPose(arm, slam, picture)
-        : latest
-          ? this.attackPose(arm, latest, heading)
-          : REST;
+      const { name, pose } = this.taskOf(arm, latest, picture);
+      if (name !== arm.task) Object.assign(arm, { task: name, since: 0, from: arm.pose });
+      arm.since += elapsed;
+      const awake = between(arm.from, pose, smooth(clamp01(arm.since / CHANGE_TIME)));
       arm.pose = between(awake, SLUMPED, this.limp);
       return { arm, latest, pose: arm.pose };
     });
-    if (!slam) this.slam = undefined;
     const bend = (part: 'twist' | 'lean') =>
       radians(held.reduce((sum, { arm, pose }) => {
         return sum + pose[part] * (part === 'twist' ? arm.side : 1);
@@ -327,20 +305,72 @@ export class Giant {
       const fist = this.placeArm(arm, pose, breath * 0.06);
       if (arm.kind === 'rock') this.placeRock(latest, fist);
     }
-    if (cracks > this.crackCount) this.spark = 1;
-    this.crackCount = cracks;
-    this.cracks.forEach((crack, index) => (crack.visible = index < cracks && !beaten));
     this.color(sight, elapsed);
+    this.cracks.show(beaten ? 0 : cracks, this.stone.opacity, elapsed, 0.4 * this.limp);
+  }
+
+  /** Finds out what an arm is busy with. A swipe or a rock can start before it has recovered from a big attack. */
+  private taskOf(arm: Arm, latest: Aimed | undefined, picture: Picture): Task {
+    const { me: { time }, strikes, changesUntil, heading } = picture;
+    const isNew = (landsAt: number) => (latest?.attack.startsAt ?? -Infinity) < landsAt;
+    const isBusy = (landsAt: number) => (time - landsAt) * STEP < RECOVERY && isNew(landsAt);
+    if (changesUntil > 0 && isBusy(changesUntil)) {
+      return { name: `change ${changesUntil}`, pose: roar((time - changesUntil) * STEP, time) };
+    }
+    const strike = strikes.filter(({ kind, startsAt, landsAt }) => {
+      const from = kind === 'pillars' ? landsAt - steps(BLAST_WIND_UP) : startsAt;
+      return usesArm(arm, kind) && time >= from && isBusy(landsAt);
+    }).at(-1);
+    if (strike) return { name: `strike ${strike.id}`, pose: this.strikePose(arm, strike, picture) };
+    if (latest) return { name: `attack ${latest.attack.id}`, pose: this.attackPose(arm, latest, heading) };
+    return { name: 'rest', pose: REST };
+  }
+
+  private strikePose(arm: Arm, strike: Strike, picture: Picture): Pose {
+    const { time } = picture.me;
+    const at = (time - strike.landsAt) * STEP;
+    const { grasp, skyfall } = tuning.warden;
+    switch (strike.kind) {
+      case 'slam':
+        return this.slamPose(arm, strike, picture);
+      case 'pillars':
+        return sample(at, [
+          { at: -BLAST_WIND_UP, pose: REST },
+          { at: -1.5, pose: SPREAD },
+          { at: -0.3, pose: strain(GATHERED, time) },
+          { at: 0, pose: POUNDED, ease: speedUp },
+          { at: 0.5, pose: POUNDED },
+          { at: RECOVERY, pose: REST },
+        ]);
+      case 'grasp':
+        return sample(at, [
+          { at: -grasp.warning, pose: REST },
+          { at: -0.5, pose: REACHING },
+          { at: -0.2, pose: BURIED, ease: speedUp },
+          { at: 0.4, pose: BURIED },
+          { at: RECOVERY, pose: REST },
+        ]);
+      case 'skyfall':
+        return sample(at, [
+          { at: -skyfall.warning, pose: REST },
+          { at: -skyfall.warning + 0.9, pose: strain(CALLING, time) },
+          { at: -0.4, pose: strain(CALLING, time) },
+          { at: 0, pose: PULLED, ease: speedUp },
+          { at: 0.4, pose: PULLED },
+          { at: RECOVERY, pose: REST },
+        ]);
+      case 'mark':
+        return REST;
+    }
   }
 
   /** The fist goes up over the red tiles as they fill, and comes down when they are full. */
-  private slamPose(arm: Arm, strike: Strike, { attacks, me, team, heading }: Picture): Pose {
-    this.slam = this.slam?.id === strike.id ? this.slam : { id: strike.id, from: { ...arm.pose } };
+  private slamPose(arm: Arm, strike: Strike, { attacks, arena, me, team, heading }: Picture): Pose {
     const at = (me.time - strike.landsAt) * STEP;
     if (at < 0) {
       // It lands beside the tank if they stay to parry it, and in the middle otherwise.
       const tank = [me, ...team].find(({ seat, health }) => seat === TANK && health > 0)?.at;
-      const stays = tank && isRed(worldToGrid(tank.x, tank.z), 'slam', strike);
+      const stays = tank && isRed(worldToGrid(tank.x, tank.z), strike, arena);
       arm.strike = stays
         ? toward(arm, tank, heading, SLAM_TO_PLAYER)
         : toward(arm, gridToWorld(strike.q, strike.r), heading);
@@ -351,14 +381,14 @@ export class Giant {
     const onTank = attacks.find(({ id, target }) => id === strike.id && target === TANK);
     const { warning } = tuning.warden.slam;
     return sample(at, [
-      { at: -warning, pose: this.slam.from },
+      { at: -warning, pose: REST },
       { at: -warning + 0.6, pose: lifted },
       { at: -0.2, pose: { ...lifted, lean: LIFTED.lean - 5 } },
       { at: 0, pose: down, ease: speedUp },
       ...(onTank?.result === 'parried'
         ? [{ at: 0.25, pose: { ...LIFTED, lean: -24 }, ease: slowDown }]
         : [{ at: 0.6, pose: down }]),
-      { at: 1.4, pose: REST },
+      { at: RECOVERY, pose: REST },
     ]);
   }
 
@@ -472,49 +502,58 @@ export class Giant {
   }
 
   private color(sight: Line3, elapsed: number): void {
-    this.flash *= Math.exp(-14 * elapsed);
     // Its body is too tall to see over, so there only the ground counts.
     const across = sight.clone();
     across.start.y = across.end.y = 0;
     const hides = gapTo(across, new Vector3()) < tuning.warden.radius - 0.1;
-    this.stone.color(hides, this.flash, elapsed);
-    this.eyes.opacity = this.glow.opacity = this.stone.opacity;
-    this.spark *= Math.exp(-6 * elapsed);
-    this.glow.color.set(GLOW).lerp(new Color(0xffffff), Math.max(this.spark, 0.4 * this.limp));
+    this.stone.color(hides, elapsed);
+    this.eyes.opacity = this.stone.opacity;
     for (const { stone, points } of this.arms) {
       const reachesIn = points.some((point) => gapTo(sight, point) < ARM_ROOM);
-      stone.color(hides || reachesIn, this.flash, elapsed);
+      stone.color(hides || reachesIn, elapsed);
     }
   }
 }
 
-/** A jagged line of light across the chest, three times around it, so that it is never out of sight. */
-function crackGeometry(points: [up: number, round: number][]) {
-  const at = ([up, round]: [number, number], side: number) => {
-    const angle = radians(round + side * 120);
-    const level = Math.sqrt(Math.max(0, 1 - ((up - CHEST.y) / CHEST_SIZE.y) ** 2));
-    const [x, z] = [Math.cos(angle), Math.sin(angle)];
-    // Just above the stone, whose flat faces lie a little inside the round shape.
-    const out = (level / Math.hypot(x / CHEST_SIZE.x, z / CHEST_SIZE.z)) * 0.985;
-    return new Vector3(CHEST.x + x * out, up - WAIST, z * out);
-  };
-  const line = new Mesh();
-  const pieces = [0, 1, 2].flatMap((side) =>
-    points.slice(1).map((point, i) => {
-      stretchBetween(line, at(points[i]!, side), at(point, side));
-      const thin = i === points.length - 2 ? 0.035 : 0.075;
-      line.updateMatrix();
-      return new CylinderGeometry(0.075, thin, 1, 5).applyMatrix4(new Matrix4().copy(line.matrix));
+/** Whether an arm takes part in a big attack. A Slam comes from the one that swipes, and a Grasp from the other. */
+function usesArm({ kind }: Arm, strike: Strike['kind']): boolean {
+  if (strike === 'slam') return kind === 'swipe';
+  if (strike === 'grasp') return kind === 'rock';
+  return strike !== 'mark';
+}
+
+/** An arm that is held with all its might trembles. */
+const strain = (pose: Pose, time: number): Pose => ({ ...pose, up: pose.up + 0.07 * Math.sin(time * 1.9) });
+
+/** Both arms while the ground changes. They come down again `at` 0, as that ends. */
+const roar = (at: number, time: number): Pose =>
+  sample(at, [
+    { at: -tuning.phaseChange, pose: REST },
+    { at: -tuning.phaseChange + 0.7, pose: strain(SPREAD, time) },
+    { at: -1, pose: strain(SPREAD, time) },
+    { at: -0.35, pose: GATHERED },
+    { at: 0, pose: POUNDED, ease: speedUp },
+    { at: 0.4, pose: POUNDED },
+    { at: RECOVERY, pose: REST },
+  ]);
+
+/** Where a crack goes: three times around the chest, so that it is never out of sight. */
+const onChest = (points: [up: number, round: number][]) =>
+  [0, 120, 240].map((side) =>
+    points.map(([up, round]) => {
+      const angle = radians(round + side);
+      const level = Math.sqrt(Math.max(0, 1 - ((up - CHEST.y) / CHEST_SIZE.y) ** 2));
+      const [x, z] = [Math.cos(angle), Math.sin(angle)];
+      // Just above the stone, whose flat faces lie a little inside the round shape.
+      const out = (level / Math.hypot(x / CHEST_SIZE.x, z / CHEST_SIZE.z)) * 0.985;
+      return new Vector3(CHEST.x + x * out, up - WAIST, z * out);
     }),
   );
-  return mergeGeometries(pieces);
-}
 
 /** Where an arm has to reach for a place, or `aside` metres next to it on the arm's own side. */
 function toward(arm: Arm, { x, z }: Point, heading: number, aside = 0): Arm['strike'] {
   const out = Math.hypot(x, z);
-  const bearing = Math.atan2(z, x) - heading;
-  const ahead = Math.atan2(Math.sin(bearing), Math.cos(bearing)) * arm.side;
+  const ahead = turnBetween(heading, Math.atan2(z, x)) * arm.side;
   return { angle: ((ahead + Math.asin(aside / out)) * 180) / Math.PI, out };
 }
 

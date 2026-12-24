@@ -1,5 +1,5 @@
 import type { Session, Tally } from '../online/session';
-import { STEP } from '../tuning';
+import { STEP, tuning } from '../tuning';
 import { find, setText } from './dom';
 
 type Count = Tally[keyof Tally];
@@ -8,6 +8,7 @@ type Count = Tally[keyof Tally];
 const LEAST_LAG = 5;
 
 export const parriedOf = ({ parried, total }: Count) => `${parried} of ${total}`;
+export const phaseOf = (phase: number) => `${phase + 1} of ${tuning.phases.length}`;
 
 const withShare = (count: Count) =>
   count.total === 0
@@ -30,6 +31,7 @@ export function drawResults({ room, tally, lag }: Session): void {
   setText(find('result-swipes'), withShare(tally.swipe));
   setText(find('result-rocks'), withShare(tally.rock));
   setText(find('result-slams'), withShare(room.slams));
+  setText(find('result-phase'), phaseOf(room.phase));
   setText(find('result-warden'), `${Math.max(1, Math.round(left))}%`);
   const table = find('results');
   table.classList.toggle('with-warden', left > 0);

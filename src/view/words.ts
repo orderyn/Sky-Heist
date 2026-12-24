@@ -1,4 +1,4 @@
-import type { Role } from '../sim/roles';
+import { type Role, roleIn } from '../sim/roles';
 
 const list = new Intl.ListFormat('en');
 
@@ -11,6 +11,17 @@ export const ROLE_NAMES: Record<Role, string> = {
   subDps: 'Sub-DPS',
   healer: 'Healer',
 };
+
+interface Named {
+  name: string;
+  seat: number;
+}
+
+/** What to call someone. A stand-in goes by its role. */
+export const nameOf = ({ name, seat }: Named) => name || ROLE_NAMES[roleIn(seat)];
+
+/** The same for the middle of a sentence. */
+export const mention = (one: Named) => (one.name ? one.name : `the ${nameOf(one)}`);
 
 export const SKILL_NAMES: Record<Role, string> = {
   tank: 'Bulwark',

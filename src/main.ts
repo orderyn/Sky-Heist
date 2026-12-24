@@ -20,6 +20,7 @@ const scene = openView();
 const hud = new Hud();
 const controls = new Controls();
 const screens = new Screens(mainAction, otherAction, pickRole);
+const tagSpot: SceneView['tagSpot'] = (at, height) => scene.tagSpot(at, height);
 
 /** The role the player picked last, also on earlier visits. */
 let favorite = ROLES.findIndex((role) => role === recall('role'));
@@ -181,7 +182,7 @@ function frame(time: number): void {
     const mine = 'seat' in event && event.seat === session.me.seat;
     if (mine && event.type === 'returned') faceWarden();
     scene.react(event, session);
-    hud.react(event, mine, scene.tagSpot({ x: 0, y: 4, z: 0 }, 0));
+    hud.react(event, mine, session, tagSpot);
   }
 
   if (withFriends && session.watching) {
@@ -192,7 +193,7 @@ function frame(time: number): void {
   const view = { look: controls.look, menuWidth: screens.width, spot };
   scene.draw(session, view, elapsed);
   hud.show(playing);
-  if (playing) hud.draw(session, (at) => scene.tagSpot(at));
+  if (playing) hud.draw(session, tagSpot);
   screens.draw(now);
   followRounds(elapsed);
   requestAnimationFrame(frame);

@@ -10,7 +10,7 @@ import {
   TorusGeometry,
   Vector3,
 } from 'three';
-import { clamp01, mix, smooth } from '../math';
+import { clamp01, mix, smooth, speedUp } from '../math';
 import type { Figure } from '../online/teammate';
 import type { Role } from '../sim/roles';
 import { radians } from '../tuning';
@@ -104,7 +104,6 @@ const between = (from: Hold, to: Hold, portion: number): Hold =>
     (Object.keys(from) as (keyof Hold)[]).map((key) => [key, mix(from[key], to[key], portion)]),
   ) as unknown as Hold;
 
-const speedUp = (t: number) => t * t;
 /** How quickly things move to where they belong, and into a parry. */
 const CALM = 15;
 const QUICK = 45;

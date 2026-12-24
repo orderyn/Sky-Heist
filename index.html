@@ -31,6 +31,17 @@
 
     <div id="hud" hidden>
       <div id="hurt"></div>
+      <div id="stones">
+        <template>
+          <div>
+            <span class="label"></span>
+            <div class="bar" role="meter" aria-label="Health"></div>
+            <div class="cracks" role="meter" aria-label="Cracks" aria-valuemax="5">
+              <i></i><i></i><i></i><i></i><i></i>
+            </div>
+          </div>
+        </template>
+      </div>
       <div id="tags">
         <template><span></span></template>
       </div>
@@ -42,11 +53,14 @@
       <p id="blow"></p>
       <div id="warden">
         <span id="warden-name">The Warden</span>
-        <div id="warden-health" class="bar" role="meter" aria-labelledby="warden-name"></div>
+        <div id="warden-health" class="bar" role="meter" aria-labelledby="warden-name">
+          <span id="shield">Shielded</span>
+        </div>
         <span id="cracks-name">Cracks</span>
-        <div id="cracks" role="meter" aria-labelledby="cracks-name" aria-valuemax="5">
+        <div id="cracks" class="cracks" role="meter" aria-labelledby="cracks-name" aria-valuemax="5">
           <i></i><i></i><i></i><i></i><i></i>
         </div>
+        <span id="phase"></span>
         <p id="call" hidden><span id="call-title"></span> <strong id="call-job"></strong></p>
       </div>
       <ul id="team">
@@ -148,8 +162,15 @@
             <section>
               <h2>Red tiles mean run</h2>
               <p>
-                The hit comes when they are full, and the dark ones then fall away. Some follow you,
-                so lead those to the edge. Only the tank stays, to parry the Crushing Slam.
+                The hit comes when they are full, and the dark ones then fall. Lead any that follow
+                you to the edge. Only the tank stays, to parry the Slam.
+              </p>
+            </section>
+            <section>
+              <h2>Arrows mean gather</h2>
+              <p>
+                A rock is about to hit that whole island. Everyone there shares the damage, and if
+                nobody is, it hurts all of you.
               </p>
             </section>
             <section>
@@ -198,6 +219,8 @@
           <dd id="result-rocks"></dd>
           <dt>Slams parried by the tank</dt>
           <dd id="result-slams"></dd>
+          <dt class="warden">Phase reached</dt>
+          <dd class="warden" id="result-phase"></dd>
           <dt class="warden">Health the Warden had left</dt>
           <dd class="warden" id="result-warden"></dd>
           <dt class="lag">Lag</dt>

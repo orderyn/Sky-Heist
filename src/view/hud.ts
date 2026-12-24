@@ -1,38 +1,50 @@
 import type { Place } from '../math';
 import type { Session, SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
+import { middleOf } from '../sim/fight';
 import { fullHealth, roleIn } from '../sim/roles';
-import { STEP, tuning } from '../tuning';
+import { STEP, steps, tuning } from '../tuning';
 import { callFor } from './calls';
 import { fillList, find, part, setBar, setIcon, setText } from './dom';
-import { drawLag, parriedOf } from './results';
+import { drawLag, parriedOf, phaseOf } from './results';
 import type { Spot } from './scene';
-import { namesOf, ROLE_NAMES, SKILL_NAMES } from './words';
+import { mention, nameOf, namesOf, ROLE_NAMES, SKILL_NAMES } from './words';
+
+/** Gives the place on screen that is `height` metres above somewhere, or where the name of a player goes who stands there. */
+type TagSpot = (at: Place, height?: number) => Spot;
 
 /** The signs for someone who is down and out of view stay this far from the edge of the window, in pixels. */
 const MARGIN = 64;
+/** The health of the Warden, of a pillar and of the hand shows this high above the ground, in metres. */
+const CHEST = 4;
+const ABOVE = { pillar: 4.9, hand: 2.95 };
 
 /** What is on screen during a fight, on top of the 3D scene. */
 export class Hud {
   private readonly hud = find('hud');
   private readonly note = find('note');
-  private readonly cracks = [...find('cracks').children];
 
   constructor() {
     find('aim').style.top = `${tuning.camera.aimHeight * 100}%`;
+    // Marks on the Warden's health show where the next phases begin.
+    for (const { until } of tuning.phases.filter((phase) => phase.until > 0)) {
+      const mark = document.createElement('i');
+      mark.style.left = `${until * 100}%`;
+      find('warden-health').append(mark);
+    }
   }
 
   show(shown: boolean): void {
     this.hud.hidden = !shown;
   }
 
-  /** `tagSpot` gives the place on screen for the name of someone who stands somewhere. */
-  draw(session: Session, tagSpot: (at: Place) => Spot): void {
-    const { player, seat, team, room, lag, tally, cracks } = session;
+  draw(session: Session, tagSpot: TagSpot): void {
+    const { player, seat, team, room, lag, tally, cracks, phase, isShielded } = session;
     const { health, fullHealth: full } = room?.warden ?? { health: 1, fullHealth: 1 };
     setBar(find('warden-health'), health, full);
-    this.cracks.forEach((pip, index) => pip.classList.toggle('open', index < cracks));
-    find('cracks').setAttribute('aria-valuenow', String(cracks));
+    find('warden').classList.toggle('shielded', isShielded);
+    drawCracks(find('cracks'), cracks);
+    setText(find('phase'), `Phase ${phaseOf(phase)}`);
 
     const { role } = player;
     const most = fullHealth(seat);
@@ -55,22 +67,23 @@ export class Hud {
       const { seat: place, away, standIn, state } = figure;
       row.dataset.seat = String(place);
       row.classList.toggle('away', away);
-      row.classList.toggle('down', figure.health === 0);
+      row.classList.toggle('down', needsHelp(figure));
       setIcon(part(row, 'icon'), roleIn(place));
       setText(part(row, 'name'), nameOf(figure));
-      const status = figure.health === 0 ? 'Down' : away ? 'Away' : standIn ? 'Stand-in' : '';
-      setText(part(row, 'status'), status);
+      const trouble = figure.health === 0 ? 'Down' : state.heldLeft > 0 ? 'Caught' : '';
+      setText(part(row, 'status'), trouble || (away ? 'Away' : standIn ? 'Stand-in' : ''));
       setBar(part(row, 'bar'), figure.health, fullHealth(place));
       drawSlot(part(row, 'slot'), state.skillCooldown, '✓', figure.health === 0);
     });
 
+    this.drawStones(session, tagSpot);
     const about = team.filter(({ state }) => state.respawnLeft === 0);
     fillList(find('tags'), about, (tag, figure) => {
-      const { x, y, inView } = tagSpot(figure.at);
-      tag.hidden = !inView;
       tag.dataset.seat = String(figure.seat);
       setText(tag, figure.health === 0 ? `${nameOf(figure)} is down` : nameOf(figure));
-      if (inView) tag.style.translate = `calc(${x}px - 50%) calc(${y}px - 100%)`;
+      // The hand has a sign of its own, which says whom it holds.
+      if (figure.state.heldLeft > 0) tag.hidden = true;
+      else putAbove(tag, tagSpot(figure.at));
     });
     this.pointToHelp(about, tagSpot);
     this.keepNote(steadyNote(session));
@@ -85,8 +98,16 @@ export class Hud {
   }
 
   /** Call for everything that happened. `mine` is for what this player did, or what happened to them. */
-  react(event: SessionEvent, mine: boolean, chest: Spot): void {
-    if (event.type === 'broke') this.showBlow(event.damage, chest);
+  react(event: SessionEvent, mine: boolean, { arena, seat, player }: Session, tagSpot: TagSpot): void {
+    if (event.type === 'broke') {
+      const stone = arena.stones.find(({ id }) => id === event.target);
+      const at = stone ? middleOf(stone) : { x: 0, z: 0 };
+      this.showBlow(event.damage, tagSpot({ ...at, y: 0 }, stone ? 0.6 * ABOVE[stone.kind] : CHEST));
+    }
+    if (event.type === 'shared' && (event.seats.includes(seat) || event.seats.length === 0)) {
+      this.say(aboutShare(event.seats.length, Math.round(event.share)), '', 2600);
+      if (event.seats.length === 0 && player.health > 0) this.flashRed();
+    }
     if (!mine) return;
     if (event.type === 'parried') this.say('Parried', 'good');
     if (event.type === 'blocked') this.say('Blocked', 'good');
@@ -94,16 +115,40 @@ export class Hud {
     if (event.type === 'late') this.say('Too late', '');
     if (event.type === 'outOfReach') this.say('Out of reach', '');
     if (event.type === 'revived') this.say('Back up', 'good');
+    if (event.type === 'thrown') this.say('Nobody broke the hand', '', 1800);
     if (event.type === 'hurt') {
       if (event.early) this.say('Too early', '');
-      find('hurt').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: 'ease-out' });
+      this.flashRed();
     }
   }
 
-  /** Puts a sign at the edge of the window for everyone who is down and out of view. */
-  private pointToHelp(team: Figure[], tagSpot: (at: Place) => Spot): void {
+  /** The health and the cracks of the pillars and the hand, above each of them. */
+  private drawStones({ arena, me, team }: Session, tagSpot: TagSpot): void {
+    const { hasPillar, stones } = arena;
+    const shown = stones.filter(({ kind, risesAt, goneAt }) => {
+      return risesAt <= me.time && (goneAt === undefined || (kind === 'pillar' && hasPillar));
+    });
+    fillList(find('stones'), shown, (sign, stone) => {
+      const { kind, health, cracks, goneAt, holds } = stone;
+      const caught = team.find(({ seat }) => seat === holds);
+      const growsAt = goneAt !== undefined && goneAt + steps(tuning.warden.pillars.growsBackAfter);
+      sign.classList.toggle('broken', growsAt !== false);
+      const left = growsAt && Math.max(1, Math.ceil((growsAt - me.time) * STEP));
+      setText(part(sign, 'label'), left ? `Back in ${left}` : caught ? `${nameOf(caught)} is caught` : '');
+      setBar(part(sign, 'bar'), health, tuning.warden[kind === 'pillar' ? 'pillars' : 'grasp'].health);
+      drawCracks(part(sign, 'cracks'), cracks);
+      putAbove(sign, tagSpot({ ...middleOf(stone), y: 0 }, growsAt ? 1.6 : ABOVE[kind]));
+    });
+  }
+
+  private flashRed(): void {
+    find('hurt').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: 'ease-out' });
+  }
+
+  /** Puts a sign at the edge of the window for everyone who needs help and is out of view. */
+  private pointToHelp(team: Figure[], tagSpot: TagSpot): void {
     const away = team
-      .filter(({ health }) => health === 0)
+      .filter(needsHelp)
       .map((figure) => ({ figure, spot: tagSpot(figure.at) }))
       .filter(({ spot }) => !spot.inView);
     fillList(find('help-needed'), away, (sign, { figure, spot }) => {
@@ -150,7 +195,7 @@ export class Hud {
     }
   }
 
-  private say(text: string, className: string): void {
+  private say(text: string, className: string, duration = 900): void {
     this.note.textContent = text;
     this.note.className = className;
     this.note.animate(
@@ -160,12 +205,30 @@ export class Hud {
         { opacity: 1, offset: 0.6 },
         { opacity: 0 },
       ],
-      { duration: 900, fill: 'forwards' },
+      { duration, fill: 'forwards' },
     );
   }
 }
 
-const nameOf = ({ name, seat }: Figure) => name || ROLE_NAMES[roleIn(seat)];
+/** Down, or in the grip of the hand. */
+const needsHelp = ({ health, state }: Figure) => health === 0 || state.heldLeft > 0;
+
+function drawCracks(row: HTMLElement, cracks: number): void {
+  [...row.children].forEach((pip, index) => pip.classList.toggle('open', index < cracks));
+  row.setAttribute('aria-valuenow', String(cracks));
+}
+
+/** Puts a sign right above a place on screen, and hides it while that is out of view. */
+function putAbove(sign: HTMLElement, { x, y, inView }: Spot): void {
+  sign.hidden = !inView;
+  if (inView) sign.style.translate = `calc(${x}px - 50%) calc(${y}px - 100%)`;
+}
+
+function aboutShare(count: number, share: number): string {
+  if (count === 0) return `Nobody was there\n${share} damage for everyone`;
+  if (count === 1) return `You took it alone\n${share} damage`;
+  return `Shared by ${count}\n${share} damage each`;
+}
 
 /** Shows how many seconds are left until something can be used again, or `ready`. */
 function drawSlot(slot: HTMLElement, wait: number, ready: string, isDown: boolean): void {
@@ -186,7 +249,7 @@ function steadyNote({ standing, player, me, team, fighting, waitingFor }: Sessio
       : 'You are down\nA teammate can get you back up';
   }
   const helped = fighting && team.find(({ health, at }) => health === 0 && isBeside(at, me.at));
-  if (helped) return `Getting ${helped.name || `the ${ROLE_NAMES[roleIn(helped.seat)]}`} back up`;
+  if (helped) return `Getting ${mention(helped)} back up`;
   if (waitingFor.length === 0) return '';
   return `Waiting for ${namesOf(waitingFor)}\nPress Enter to start without them`;
 }

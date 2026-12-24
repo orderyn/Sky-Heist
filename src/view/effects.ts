@@ -15,10 +15,10 @@ import {
   TetrahedronGeometry,
   Vector3,
 } from 'three';
-import { clamp01, mix, type Place } from '../math';
+import { clamp01, mix, type Place, slowDown, turnBetween } from '../math';
 import type { Figure } from '../online/teammate';
-import type { Point } from '../sim/arena';
-import { canBeStopped } from '../sim/combat';
+import { type Arena, gridToWorld, type Point, stoneRadius } from '../sim/arena';
+import { canParry } from '../sim/combat';
 import type { Circle } from '../sim/fight';
 import { roleIn } from '../sim/roles';
 import { type Attack, hits, type StrikeKind } from '../sim/warden';
@@ -82,13 +82,13 @@ export class Warnings {
   }
 
   /** `attacks` are the ones on this player. */
-  draw(attacks: Attack[], { at, time, seat }: Figure): void {
+  draw(attacks: Attack[], { at, time, seat }: Figure, arena: Arena): void {
     const { warning } = tuning.warden;
     const { cue } = tuning.parry;
     const { parryWindow } = tuning.roles[roleIn(seat)];
-    // The red tiles are warning enough of a Slam that goes past the player, and of a Shockmark.
+    // The red tiles are warning enough of a Slam that goes past the player, and of what no parry stops.
     const isWorthARing = (attack: Attack) =>
-      canBeStopped(attack) && (attack.kind !== 'slam' || hits(attack, at));
+      canParry(attack.kind) && (attack.kind !== 'slam' || hits(attack, at, arena));
     const coming = attacks
       .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
       .filter(isWorthARing)
@@ -103,7 +103,7 @@ export class Warnings {
       const left = attack.landsAt - time;
       const portion = clamp01((left - steps(cue)) / steps(warning - cue));
       // A swipe that can no longer reach the player leaves only a faint ring.
-      const opacity = hits(attack, at) ? 1 : 0.2;
+      const opacity = hits(attack, at, arena) ? 1 : 0.2;
       strongest = Math.max(strongest, opacity);
       const radius = mix(FEET, FAR, portion);
       line.draw(radius, 0.2, opacity);
@@ -188,10 +188,66 @@ class Flare {
   }
 }
 
+/** The wall of light that runs out from the Warden over the whole island. Nothing of it gets past a pillar. */
+class Blast {
+  readonly mesh: Mesh<CylinderGeometry, MeshBasicMaterial>;
+  private age = Infinity;
+  /** The angles at which something stops it, how far to either side, and how far out that is. */
+  private stops: { angle: number; aside: number; out: number }[] = [];
+
+  constructor() {
+    const geometry = new CylinderGeometry(1, 1, 1, 96, 1, true).translate(0, 0.5, 0);
+    const { count } = geometry.getAttribute('position');
+    geometry.setAttribute('color', new Float32BufferAttribute(new Float32Array(count * 4).fill(1), 4));
+    const material = new MeshBasicMaterial({
+      color: 0xffd9a8,
+      vertexColors: true,
+      transparent: true,
+      side: DoubleSide,
+      depthWrite: false,
+    });
+    this.mesh = new Mesh(geometry, material);
+    this.mesh.renderOrder = 5;
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+  }
+
+  start(pillars: Point[]): void {
+    this.age = 0;
+    this.stops = pillars.map(({ x, z }) => {
+      const out = Math.hypot(x, z);
+      return { angle: Math.atan2(z, x), aside: Math.asin(stoneRadius('pillar') / out), out };
+    });
+  }
+
+  update(elapsed: number): void {
+    this.age += elapsed;
+    const portion = this.age / 0.5;
+    const { mesh, stops } = this;
+    mesh.visible = portion < 1;
+    if (portion >= 1) return;
+    const radius = mix(2.6, 15, slowDown(portion));
+    mesh.scale.set(radius, mix(1.4, 3.4, portion), radius);
+    mesh.material.opacity = 0.9 * (1 - portion ** 2);
+    const [places, colors] = [mesh.geometry.getAttribute('position'), mesh.geometry.getAttribute('color')];
+    for (let i = 0; i < places.count; i++) {
+      const angle = Math.atan2(places.getZ(i), places.getX(i));
+      const isStopped = stops.some(
+        (stop) => radius > stop.out && Math.abs(turnBetween(stop.angle, angle)) < stop.aside,
+      );
+      // It fades out toward the top.
+      colors.setW(i, isStopped || places.getY(i) > 0.5 ? 0 : 1);
+    }
+    colors.needsUpdate = true;
+  }
+}
+
 /** Shows how a big attack hits the ground. */
 export class Shocks {
   readonly group = new Group();
   private readonly slam = new Wave(0xfff0d8, 6.4, 0.5, 1.5);
+  private readonly skyfall = new Wave(0xfff0d8, 10, 0.8, 2.6);
+  private readonly blast = new Blast();
   /** One for each player's Shockmark. */
   private readonly marks = Array.from({ length: 4 }, () => ({
     wave: new Wave(0xffb3a6, 3.6, 0.4, 0.8),
@@ -200,21 +256,30 @@ export class Shocks {
   private next = 0;
 
   constructor() {
-    this.group.add(this.slam.mesh);
+    this.group.add(this.slam.mesh, this.skyfall.mesh, this.blast.mesh);
     for (const { wave, flare } of this.marks) this.group.add(wave.mesh, flare.mesh);
   }
 
-  start(kind: StrikeKind, { x, z }: Point): void {
+  start(kind: StrikeKind, { x, z }: Point, arena: Arena): void {
     const at = { x, y: ON_GROUND, z };
-    if (kind === 'slam') return this.slam.start(at);
-    const mark = this.marks[this.next]!;
-    this.next = (this.next + 1) % this.marks.length;
-    mark.wave.start(at);
-    mark.flare.start(at);
+    switch (kind) {
+      case 'slam':
+        return this.slam.start(at);
+      case 'skyfall':
+        return this.skyfall.start(at);
+      case 'pillars':
+        return this.blast.start(arena.standingStones.map(({ q, r }) => gridToWorld(q, r)));
+      case 'mark': {
+        const mark = this.marks[this.next]!;
+        this.next = (this.next + 1) % this.marks.length;
+        mark.wave.start(at);
+        mark.flare.start(at);
+      }
+    }
   }
 
   update(elapsed: number): void {
-    this.slam.update(elapsed);
+    for (const one of [this.slam, this.skyfall, this.blast]) one.update(elapsed);
     for (const { wave, flare } of this.marks) {
       wave.update(elapsed);
       flare.update(elapsed);

@@ -21,6 +21,7 @@ import { radians, tuning } from '../tuning';
 import { gapTo } from './camera';
 import { Blade, doingOf, type Gear, gearFor, SMASH_TILT } from './gear';
 import { add, flat, leaveNote, NOTHING } from './shapes';
+import { HELD_UP } from './stones';
 
 export const ROLE_COLORS: Record<Role, number> = {
   tank: 0x3f7fd6,
@@ -34,6 +35,8 @@ const GOLD = 0xffc21a;
 /** How solid someone looks who is in a menu or cut off, and someone who is in the way of the camera. */
 const AWAY = 0.3;
 const IN_THE_WAY = 0.14;
+/** How fast someone turns over whom the hand has thrown, in radians a second. */
+const TUMBLE = 8;
 /** A figure needs this much room to itself in the picture, and this much around the camera. */
 const ROOM = 0.8;
 const ROOM_AT_CAMERA = 2.2;
@@ -56,6 +59,9 @@ export class Hero {
   private flash = 0;
   private strides = 0;
   private laidDown = 0;
+  /** How far the hand has lifted them, in metres, and how far they have turned over since it threw them. */
+  private lift = 0;
+  private turned = 0;
   private opacity = 1;
 
   constructor(role: Role) {
@@ -111,8 +117,11 @@ export class Hero {
   pose(figure: Figure, sight: Line3 | undefined, elapsed: number): void {
     const { state, at, health, away } = figure;
     const { group, body } = this;
+    const held = state.heldLeft > 0;
+    this.lift = mix(this.lift, held ? HELD_UP : 0, 1 - Math.exp(-16 * elapsed));
+    this.turned = state.thrown ? (this.turned + TUMBLE * elapsed) % (2 * Math.PI) : 0;
     group.visible = state.respawnLeft === 0;
-    group.position.set(at.x, at.y, at.z);
+    group.position.set(at.x, at.y + this.lift, at.z);
     group.rotation.y = -Math.atan2(state.facing.z, state.facing.x);
     const solid = sight && this.isIn(sight) ? IN_THE_WAY : away ? AWAY : 1;
     this.opacity = mix(this.opacity, solid, 1 - Math.exp(-12 * elapsed));
@@ -131,7 +140,9 @@ export class Hero {
     const slump = stuck ? 0.42 : 0;
     const rate = 1 - Math.exp(-16 * elapsed);
     body.rotation.z = mix(body.rotation.z, -ahead - slump - this.laidDown * 1.5, rate);
-    body.rotation.x = mix(body.rotation.x, aside, rate);
+    // Whoever is held squirms to get free.
+    body.rotation.x = mix(body.rotation.x, held ? 0.16 * Math.sin(figure.time * 0.23) : aside, rate);
+    if (state.thrown) body.rotation.z = -this.turned;
     body.position.y = Math.abs(Math.sin(this.strides * 1.5)) * 0.09 + this.laidDown * 0.25;
 
     const doing = doingOf(figure, elapsed);
