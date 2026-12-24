@@ -60,27 +60,42 @@ GitHub keeps a new image private, even when the repository is public. Any one of
 docker login ghcr.io -u YOUR-GITHUB-NAME
 ```
 
-**Or build it on the server.** This needs no GitHub settings, but a server with less than 1 GB of memory can be too small for it. Run it in the folder of the game, and again for every update in place of `docker compose pull`:
+**Or build it on the server.** This needs no GitHub settings, but a server with less than 1 GB of memory can be too small for it. Run it in the folder of the game. Later updates can [build themselves](#update-it-by-itself):
 
 ```bash
 docker build -t ghcr.io/orderyn/sky-heist:latest https://github.com/orderyn/Sky-Heist.git
 ```
 
-## Update it
+## Update it by itself
 
-Every push to the default branch that passes the tests becomes the new `latest` image. The **Actions** tab of the repository shows when it is ready. Then run these in the folder of the game:
-
-```bash
-docker compose pull
-```
+Every push to the default branch that passes the tests becomes the new version of the game. `update.sh` checks whether there is one. If so, it waits until nobody is in a fight, and then starts the game again with the new version. Download it into the folder of the game:
 
 ```bash
-docker compose up -d
+curl -fsSLO https://raw.githubusercontent.com/orderyn/Sky-Heist/HEAD/update.sh && chmod +x update.sh
 ```
 
-A fight that is on ends when the game restarts. The players' pages connect again by themselves, but anyone who opened the game before the update should reload the page.
+Try it once by hand. It says nothing when the game is already up to date:
 
-To go back to an older version, find its tag in the list of the package. It looks like `sha-32b8ca4`. Put it in `compose.yaml` in place of `latest`, and run `docker compose up -d`.
+```bash
+./update.sh
+```
+
+Then let the server run it every five minutes. Do this in the folder of the game too, and only once:
+
+```bash
+(crontab -l 2>/dev/null; echo "*/5 * * * * $PWD/update.sh >> $PWD/update.log 2>&1") | crontab -
+```
+
+`update.log` lists the updates. Good to know:
+
+- If the server cannot download the image, the script builds the newest tested version from the public repository instead. That takes a few minutes and about 1 GB of memory.
+- Pages that were open during the update load the new version by themselves and come back to the same room.
+- A game that you have stopped stays stopped.
+- If Docker only works with `sudo` for you, put `sudo` in front of `./update.sh` and of both `crontab` commands.
+
+To stop the updates, run `crontab -e` and delete the line with `update.sh`.
+
+To go back to an older version, stop the updates first. Then find its tag in the list of the package, which looks like `sha-32b8ca4`. Put it in `compose.yaml` in place of `latest`, and run `docker compose up -d`.
 
 ## Next to a website
 
@@ -115,13 +130,40 @@ game.example.com {
 }
 ```
 
+### When the web server runs in Docker
+
+Inside another container, `127.0.0.1:8080` leads nowhere. Find out which container has port 80, and connect it to the network of the game:
+
+```bash
+docker ps --filter publish=80
+```
+
+```bash
+docker network connect sky-warden_default NAME-OF-THAT-CONTAINER
+```
+
+Then use `http://sky-warden-game-1:8080` in the settings above. If you ever create that container anew, connect it again.
+
+## Without a domain
+
+The game also runs on a port of its own, without HTTPS. Nobody signs in anywhere, but what players send is not encrypted. Put this in a file called `compose.override.yaml` next to `compose.yaml`:
+
+```yaml
+services:
+  game:
+    ports:
+      - "9000:8080"
+```
+
+Start only the game with `docker compose up -d game`, and open port 9000 for TCP in the firewall of the server's provider. The address is `http://`, then the IP address of the server, then `:9000`.
+
 ## When something is wrong
 
 | What you see | What to do |
 | --- | --- |
 | `Put DOMAIN=your.domain in a file called .env` | Do step 4, in the same folder as `compose.yaml` |
 | `unauthorized` or `denied` during the download | Make the image public, or sign the server in |
-| `address already in use` for port 80 or 443 | Another web server is running. See [Next to a website](#next-to-a-website) |
+| `address already in use` or `port is already allocated` for port 80 or 443 | Another web server is running. See [Next to a website](#next-to-a-website) |
 | The browser warns about the certificate, or nothing opens | Check that the A record points to this server and that ports 80 and 443 are open. `docker compose logs https` says what went wrong |
 | The page opens, but it stays at "Connecting…" | A web server in front of the game does not let WebSocket connections through |
 

@@ -32,6 +32,9 @@ function randomCode(length: number): string {
   return Array.from(numbers, (n) => LETTERS[n % LETTERS.length]).join('');
 }
 
+/** The name of the file that this runs from, which changes with every version of the game. */
+const SCRIPT = new URL(import.meta.url).pathname.split('/').at(-1)!;
+
 const codeInAddress = () => location.hash.slice(1);
 
 /** Whether the player followed a link to a room. */
@@ -47,9 +50,17 @@ export async function findRoute(): Promise<Route | undefined> {
 
   if (!isInvited()) history.replaceState(null, '', `#${randomCode(12)}`);
   const id = randomCode(16);
-  const address = new URL(`room/${codeInAddress()}?player=${id}`, location.href);
+  const address = new URL(`room/${codeInAddress()}?player=${id}&script=${SCRIPT}`, location.href);
   address.protocol = address.protocol.replace('http', 'ws');
-  return { id, line: new SocketLine(address.href) };
+  return { id, line: new SocketLine(address.href, getNewVersion) };
+}
+
+/** Loads the page again after an update of the server. The address leads back to the same room. */
+function getNewVersion(): void {
+  // Once is enough. If the old page comes back, trying again would go on forever.
+  if (sessionStorage.getItem('replaced') === SCRIPT) return;
+  sessionStorage.setItem('replaced', SCRIPT);
+  location.reload();
 }
 
 /** Takes the room out of the page's address, so that loading the page again does not lead back to it. */

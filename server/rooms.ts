@@ -4,9 +4,10 @@ import { type RawData, type WebSocket, WebSocketServer } from 'ws';
 import { chance } from '../src/online/line';
 import { UPDATE_EVERY } from '../src/online/messages';
 import { Room } from '../src/online/room';
+import { OUTDATED } from '../src/online/socket-line';
 
-/** Where a page connects: the room in its link, and what the room knows the page by. */
-const ADDRESS = /^\/room\/([a-z0-9]{8,32})\?player=([a-z0-9]{8,32})$/;
+/** Where a page connects: the room in its link, what the room knows the page by, and the script that the page runs. */
+const ADDRESS = /^\/room\/([a-z0-9]{8,32})\?player=([a-z0-9]{8,32})(?:&script=([\w.-]{1,80}))?$/;
 
 /** Enough for any fair use, and few enough that nobody can bring the server down with them. */
 const MOST_ROOMS = 500;
@@ -42,10 +43,22 @@ export class Rooms {
     setInterval(() => this.ping(), PING_EVERY),
   ];
 
+  /** `isCurrent` says whether a page that runs this script gets along with the server. */
+  constructor(private readonly isCurrent = (_script: string) => true) {}
+
+  /** How many fights are on that somebody plays in. */
+  get fights(): number {
+    return [...this.rooms.values()].filter(({ room }) => room.busy).length;
+  }
+
   /** Takes a connection that asks for a room. Gives false for any other. */
   accept(request: IncomingMessage, stream: Duplex, head: Buffer): boolean {
-    const [, code, id] = ADDRESS.exec(request.url ?? '') ?? [];
+    const [, code, id, script] = ADDRESS.exec(request.url ?? '') ?? [];
     if (!code || !id) return false;
+    if (script && !this.isCurrent(script)) {
+      this.sockets.handleUpgrade(request, stream, head, (socket) => socket.close(OUTDATED));
+      return true;
+    }
     const open = this.rooms.get(code);
     const full = open ? open.visitors.size >= MOST_IN_A_ROOM : this.rooms.size >= MOST_ROOMS;
     if (full && !open?.visitors.has(id)) {

@@ -122,6 +122,11 @@ export class Room {
     return this.members.length === 0;
   }
 
+  /** Whether a fight is on that somebody plays in. One that everybody has left behind for a while does not count. */
+  get busy(): boolean {
+    return this.fight.outcome === 'fighting' && this.fighters.some(({ playedBy }) => playedBy !== 'standIn');
+  }
+
   /** Takes in a message from a player. Anyone new gets a role, if there is one. */
   receive(id: string, message: unknown, now: number): void {
     const update = readPlayerUpdate(message);

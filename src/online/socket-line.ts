@@ -1,5 +1,8 @@
 import { type Line, nobody } from './line';
 
+/** The server closes the connection with this code when it is newer than the page. */
+export const OUTDATED = 4001;
+
 /** Wait this long before another try, in ms. */
 const TRY_AGAIN_AFTER = 1000;
 /** A connection that brings nothing for this long is broken, even if the browser has not noticed. */
@@ -12,7 +15,10 @@ export class SocketLine implements Line {
   private triedAt = -Infinity;
   private heardAt = -Infinity;
 
-  constructor(private readonly address: string) {}
+  constructor(
+    private readonly address: string,
+    private readonly onOutdated = nobody,
+  ) {}
 
   send(message: object): void {
     // Every message holds the whole state, so there is no use in lining them up on a slow connection.
@@ -31,7 +37,8 @@ export class SocketLine implements Line {
       this.heardAt = performance.now();
       this.onMessage(parse(data), this.heardAt);
     };
-    socket.onclose = () => {
+    socket.onclose = ({ code }) => {
+      if (code === OUTDATED) this.onOutdated();
       if (this.socket === socket) this.drop();
     };
   }

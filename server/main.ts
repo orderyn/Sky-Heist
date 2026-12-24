@@ -29,8 +29,17 @@ const files = new Map(
     }),
 );
 
+/** A page that was opened before an update runs a script that is not here any more. */
+const rooms = new Rooms((script) => files.has(`/assets/${script}`));
+
 const server = createServer((request, response) => {
   const path = (request.url ?? '/').split('?')[0]!;
+  // An update waits for the fights to end.
+  if (path === '/status') {
+    response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    response.end(JSON.stringify({ fights: rooms.fights }));
+    return;
+  }
   const address = path === '/' ? '/index.html' : path;
   const file = files.get(address);
   if (!file || (request.method !== 'GET' && request.method !== 'HEAD')) {
@@ -52,7 +61,6 @@ const server = createServer((request, response) => {
   response.end(request.method === 'HEAD' ? undefined : body);
 });
 
-const rooms = new Rooms();
 server.on('upgrade', (request, stream, head) => {
   if (!rooms.accept(request, stream, head)) stream.destroy();
 });

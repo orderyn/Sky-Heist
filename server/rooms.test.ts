@@ -6,7 +6,7 @@ import { Session } from '../src/online/session';
 import { SocketLine } from '../src/online/socket-line';
 import { Rooms } from './rooms';
 
-const rooms = new Rooms();
+const rooms = new Rooms((script) => script === 'new.js');
 const server = createServer();
 let address = '';
 const sessions: Session[] = [];
@@ -87,6 +87,37 @@ it('keeps the place of someone whose connection breaks', async () => {
   expect(binh.me.seat).toBe(seat);
   expect(binh.room!.round).toBe(1);
   expect(binh.fighting).toBe(true);
+});
+
+it('counts the fights that somebody is in', async () => {
+  await eventually(() => expect(rooms.fights).toBe(0));
+  const [an, binh] = [join('counting', 'An'), join('counting', 'Binh')];
+  await eventually(() => {
+    for (const session of [an, binh]) expect(session.fighting).toBe(true);
+  });
+  expect(rooms.fights).toBe(1);
+  for (const session of sessions.splice(0)) session.leave();
+  await eventually(() => expect(rooms.fights).toBe(0));
+});
+
+it('tells a page from before an update that it is outdated, and no other', async () => {
+  const outdated: string[] = [];
+  const open = (script: string) => {
+    const line = new SocketLine(`${address}/room/versions?player=${script}00000&script=${script}.js`, () =>
+      outdated.push(script),
+    );
+    const heard = vi.fn();
+    line.onMessage = heard;
+    line.tick(performance.now());
+    return { line, heard };
+  };
+  const [old, current] = [open('old'), open('new')];
+  await eventually(() => {
+    expect(outdated).toEqual(['old']);
+    expect(current.heard).toHaveBeenCalled();
+  });
+  expect(old.heard).not.toHaveBeenCalled();
+  for (const { line } of [old, current]) line.close();
 });
 
 it('puts up with garbage, and hangs up on anyone who sends too much', async () => {
