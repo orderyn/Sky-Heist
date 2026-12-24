@@ -16,18 +16,21 @@ import { WARDEN } from '../sim/combat';
 import { type Circle, middleOf, mostHurt } from '../sim/fight';
 import { type Role, ROLES, roleIn } from '../sim/roles';
 import type { Attack, Strike } from '../sim/warden';
-import { radians, tuning } from '../tuning';
+import { radians, STEP, tuning } from '../tuning';
 import { FollowCamera, type Look } from './camera';
 import { GLOW } from './cracks';
 import { Chips, Circles, GOLD, Preview, Revivals, Shocks, Warnings, Wave } from './effects';
 import { Giant } from './giant';
 import { Ground } from './ground';
+import { ROLE_COLORS } from './figures';
 import { createHeroes } from './hero';
 import { Moods } from './mood';
+import { Moves } from './moves';
 import { Shield } from './shield';
-import { Shots } from './shots';
+import { type Kind, Shots } from './shots';
 import { Sky, SUN } from './sky';
-import { Skyfall } from './skyfall';
+import { RADIUS, Skyfall } from './skyfall';
+import { Spectacle } from './spectacle';
 import { Stones, WARD } from './stones';
 
 const STONE = 0x8b857b;
@@ -119,6 +122,8 @@ export class SceneView {
   private readonly circles = new Circles();
   private readonly preview = new Preview();
   private readonly revivals = new Revivals();
+  private readonly spectacle = new Spectacle(this.moods.now);
+  private readonly moves = new Moves();
   private picture: Picture | undefined;
   private madeRoom: number | undefined;
 
@@ -159,6 +164,7 @@ export class SceneView {
       this.circles.group,
       this.preview.band.mesh,
       this.revivals.group,
+      this.spectacle.group,
       this.shocks.group,
       this.opening.mesh,
       this.turning.mesh,
@@ -174,19 +180,23 @@ export class SceneView {
   react(event: SessionEvent, picture: Picture): void {
     this.picture = picture;
     const { me, team } = picture;
-    const { giant, chips, follow } = this;
+    const { giant, chips, follow, spectacle } = this;
     switch (event.type) {
       case 'won':
+        spectacle.won(giant.chest(me.at));
         chips.burst(new Vector3(0, 4, 0), STONE, 60, new Vector3(0, 3, 0), 0.4);
         follow.shake(0.5);
         break;
       case 'reeling':
         this.opening.start({ x: 0, y: 0.3, z: 0 });
+        spectacle.flash(giant.face, GOLD, 9, 0.35);
+        spectacle.sparks(giant.chest(me.at), GOLD, 40, new Vector3(0, 4, 0), 10);
         chips.burst(giant.chest(me.at), STONE, 26, new Vector3(0, 4, 0), 0.26);
         follow.shake(0.35);
         break;
       case 'phase':
         this.turning.start({ x: 0, y: 0.3, z: 0 });
+        spectacle.change(giant.heart, this.moods.now.aura);
         follow.shake(0.6);
         break;
       case 'landed':
@@ -212,7 +222,7 @@ export class SceneView {
 
   /** Shows what somebody did, or what happened to them. */
   private reactFor(figure: Figure, event: Extract<SessionEvent, { seat: number }>): void {
-    const { giant, chips, follow } = this;
+    const { giant, chips, follow, spectacle } = this;
     const hero = this.heroes[figure.seat]!;
     const { x, y, z } = figure.at;
     const body = new Vector3(x, y + 1, z);
@@ -232,6 +242,7 @@ export class SceneView {
         // Every hundred beyond the first was a crack.
         const cracks = Math.min(tuning.mostCracks, Math.floor(event.damage / 150));
         this.showStruck(event.target);
+        spectacle.breaker(struck, out.clone().multiplyScalar(4).setY(3), cracks);
         chips.burst(struck, GLOW, 12 + cracks * 9, out.clone().multiplyScalar(5).setY(3), 0.17);
         chips.burst(struck.setY(0.6), STONE, 14, out.multiplyScalar(6).setY(4), 0.24);
         shake(0.2 + 0.08 * cracks);
@@ -240,18 +251,22 @@ export class SceneView {
       case 'blocked':
         for (const one of this.heroes) one.showBlock();
         chips.burst(body, SHIELD, 14, new Vector3(-x / 4, 1.5, -z / 4), 0.1);
+        spectacle.strike(body.addScaledVector(new Vector3(-x, 0, -z).normalize(), 1.2), SHIELD, new Vector3(0, 2, 0), 1);
         shake(0.1);
         break;
       case 'revived':
         this.bursts[figure.seat]!.start({ x, y: y + 0.9, z });
+        spectacle.revive(figure.at);
         break;
       case 'parried':
+        spectacle.parry(new Vector3(-x, 0, -z).setLength(0.7).add(body));
         this.bursts[figure.seat]!.start({ x, y: y + 0.9, z });
         chips.burst(body, SPARK, 16, new Vector3(0, 1.5, 0), 0.09);
         shake(0.14);
         break;
       case 'hurt':
         hero.showHurt();
+        spectacle.hurt(body);
         shake(0.32);
         if (event.attack.kind === 'rock') chips.burst(body, STONE, 14, new Vector3(0, 1, 0));
         break;
@@ -259,6 +274,7 @@ export class SceneView {
         this.showStruck(WARDEN);
         const chest = giant.chest(figure.at);
         chips.burst(chest, STONE, 18, new Vector3(chest.x, 1, chest.z), 0.2);
+        spectacle.strike(chest, GOLD, new Vector3(chest.x, 2, chest.z), 2);
         shake(0.1);
         break;
       }
@@ -267,11 +283,15 @@ export class SceneView {
 
   /** The ground bursts open where a big attack lands. It shakes the view of whoever is near. */
   private showLanding({ kind, at }: Extract<SessionEvent, { type: 'landed' }>, { me, arena }: Picture): void {
-    const { shocks, chips, follow } = this;
+    const { shocks, chips, follow, spectacle } = this;
     shocks.start(kind, at, arena);
     const near = Math.max(0.3, 1 - Math.hypot(at.x - me.at.x, at.z - me.at.z) / 18);
     follow.shake(JOLT[kind] * near);
+    if (kind === 'slam') spectacle.slam(at);
+    else if (kind === 'mark') spectacle.mark(at);
+    else if (kind === 'skyfall') spectacle.skyfall(at);
     if (kind === 'pillars') {
+      spectacle.blast(this.giant.heart, 0xffc890);
       // The side of each pillar that faces the Warden takes the blast.
       for (const { id } of arena.standingStones) {
         const struck = this.placeOn(id, { x: 0, z: 0 });
@@ -298,10 +318,12 @@ export class SceneView {
     const { x, z } = event.at;
     const near = Math.max(0.2, 1 - Math.hypot(x - from.x, z - from.z) / 14);
     if (event.type === 'rose') {
+      this.spectacle.rise(event.at);
       this.chips.burst(new Vector3(x, 0.2, z), EARTH, 16, new Vector3(0, 4.5, 0), 0.2);
       this.follow.shake(0.25 * near);
     } else if (event.broken) {
       const [height, count] = event.kind === 'pillar' ? [2, 34] : [1.2, 24];
+      this.spectacle.crumble(event.at, height);
       this.chips.burst(new Vector3(x, height, z), STONE, count, new Vector3(0, 2, 0), 0.32);
       this.follow.shake(0.35 * near);
     }
@@ -310,7 +332,9 @@ export class SceneView {
   /** The ground comes apart between the islands, or one of them falls. */
   private showSplit(island: number | undefined, { arena }: Picture): void {
     const isGone = (tile: Tile) => tile.island === island;
-    for (const { x, z } of arena.tiles.filter(isGone)) {
+    const gone = arena.tiles.filter(isGone);
+    this.spectacle.breakOff(gone);
+    for (const { x, z } of gone) {
       this.chips.burst(new Vector3(x, 0.1, z), EARTH, 4, new Vector3(0, 3, 0), 0.22);
     }
     this.follow.shake(0.7);
@@ -348,6 +372,8 @@ export class SceneView {
       const isWard = target === WARDEN && this.picture!.isShielded;
       const back = new Vector3(at.x - struck.x, 0, at.z - struck.z).setLength(2.5);
       chips.burst(struck, isWard ? WARD : color, count, back);
+      const spark = isWard ? WARD : role === 'healer' ? 0x9dffe0 : role === 'subDps' ? 0xd9a8ff : 0xffd08a;
+      this.spectacle.strike(struck, spark, back, role === 'dps' ? 0.9 : 0.45);
     };
     if (role === 'tank' || role === 'dps') {
       if (target !== undefined) land(this.placeOn(target, at), STONE, 6);
@@ -384,6 +410,7 @@ export class SceneView {
         const struck = this.markOn(target, at);
         const onArrive = () => {
           this.showStruck(target);
+          this.spectacle.strike(struck, GLOW, new Vector3(at.x, 2, at.z).multiplyScalar(0.3), 0.8);
           chips.burst(struck, GLOW, 12, new Vector3(at.x, 2, at.z).multiplyScalar(0.3), 0.15);
         };
         shots.send('arrow', from, () => struck, SPEED.arrow, { onArrive });
@@ -408,7 +435,7 @@ export class SceneView {
     const { sight } = this.follow;
     // The whole island rumbles while the ground changes.
     if (me.time < changesUntil) this.follow.shake(0.05);
-    this.follow.follow(me.at, look, elapsed);
+    this.follow.follow(me.at, look, me.state.dashLeft > 0, elapsed);
     this.makeRoom(menuWidth, elapsed);
 
     const mood = this.moods.update(picture.phase, picture.beaten, elapsed);
@@ -430,11 +457,45 @@ export class SceneView {
     this.circles.draw(circles, me.time);
     this.preview.draw(spot);
     this.revivals.draw([me, ...team]);
-    this.shots.update(elapsed);
+    this.shots.update(elapsed, this.lightUp);
+    this.fillAir(picture, elapsed);
     this.shocks.update(elapsed);
     for (const wave of [this.opening, this.turning, ...this.bursts]) wave.update(elapsed);
     this.chips.update(elapsed);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Whatever a healer sends off leaves light behind. */
+  private readonly lightUp = (kind: Kind, at: Vector3): void => {
+    if (kind === 'arrow') return;
+    const color = kind === 'orb' ? 0x7ff0cf : 0x8dffb0;
+    this.spectacle.flash(at.clone().add(jitter(0.12)), color, kind === 'orb' ? 0.9 : 0.55, 0.3);
+  };
+
+  /** Everything that comes at a steady pace: dust under people's feet, sparks, fire, and what drifts on the wind. */
+  private fillAir(picture: Picture, elapsed: number): void {
+    const { spectacle, giant, moves, skyfall, camera } = this;
+    const { me, team, strikes, phase, beaten, circles } = picture;
+    const figures = [me, ...team];
+    for (const move of moves.look(figures, elapsed)) {
+      spectacle.move(move, ROLE_COLORS[roleIn(move.figure.seat)]);
+    }
+    for (const { seat, at, state } of figures) {
+      if (state.dashLeft > 0) spectacle.streak(at, ROLE_COLORS[roleIn(seat)], elapsed, seat);
+    }
+    for (const { kind, landsAt } of strikes) {
+      const left = (landsAt - me.time) * STEP;
+      if (left <= 0) continue;
+      if (kind === 'pillars' && left < 2.4) spectacle.gather(giant.heart, 0xffc890, 1 - left / 2.4, elapsed);
+      if (kind === 'slam' && left < 1.6) spectacle.steam(giant.fistAt, 0xff8a4a, 1, elapsed);
+    }
+    if (giant.isReeling) spectacle.steam(giant.heart, GLOW, 1, elapsed);
+    if (giant.rockAt) spectacle.trail(giant.rockAt, elapsed);
+    if (skyfall.rockAt) spectacle.burn(skyfall.rockAt, RADIUS, elapsed);
+    spectacle.mend(circles, elapsed);
+    spectacle.drift(me.at, phase, beaten, elapsed);
+    const scale = (this.renderer.domElement.height / 2) * camera.projectionMatrix.elements[5]!;
+    spectacle.update(scale, elapsed);
   }
 
   /** Where to write the name of someone who is at `at`. For a place behind the camera, `x` and `y` still tell which way to turn. */

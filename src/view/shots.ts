@@ -24,7 +24,7 @@ interface Shot {
   onArrive: (() => void) | undefined;
 }
 
-type Kind = 'arrow' | 'orb' | 'mote';
+export type Kind = 'arrow' | 'orb' | 'mote';
 
 const FORWARD = new Vector3(1, 0, 0);
 
@@ -81,7 +81,8 @@ export class Shots {
     this.flying.push({ thing, from, to, curve, portion: 0, time, onArrive });
   }
 
-  update(elapsed: number): void {
+  /** Calls `onFly` with the place of everything that is in the air. */
+  update(elapsed: number, onFly: (kind: Kind, at: Vector3) => void): void {
     for (const shot of this.flying) {
       const { thing, from, to, curve, time } = shot;
       const place = (portion: number) => {
@@ -94,6 +95,7 @@ export class Shots {
         const at = place(shot.portion);
         const along = place(shot.portion + 0.02).sub(at);
         thing.position.copy(at);
+        onFly(thing.userData.kind as Kind, at);
         if (along.lengthSq() > 0) thing.quaternion.setFromUnitVectors(FORWARD, along.normalize());
         continue;
       }

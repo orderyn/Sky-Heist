@@ -1,6 +1,7 @@
 import { Line3, type PerspectiveCamera, Vector3 } from 'three';
 import { CAMERA_DISTANCE, PIVOT_HEIGHT } from '../input/aim';
 import { mix, type Place } from '../math';
+import { tuning } from '../tuning';
 
 /** Where the mouse points the camera, in radians. */
 export interface Look {
@@ -13,7 +14,9 @@ export interface Look {
 /** How quickly the camera follows a player up and down, per second. */
 const RISE_RATE = 9;
 const SHAKE_FADE = 7;
-const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+/** A dash widens the view by this many degrees. */
+const RUSH = 7;
+export const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** How far a point is from the nearest place on a line. */
 export const gapTo = (line: Line3, point: Vector3) =>
@@ -25,6 +28,7 @@ export class FollowCamera {
   readonly sight = new Line3();
   private height = 0;
   private shaking = 0;
+  private rush = 0;
 
   constructor(private readonly camera: PerspectiveCamera) {}
 
@@ -33,7 +37,9 @@ export class FollowCamera {
     if (!lessMotion.matches) this.shaking = Math.max(this.shaking, strength);
   }
 
-  follow(player: Place, look: Look, elapsed: number): void {
+  follow(player: Place, look: Look, isDashing: boolean, elapsed: number): void {
+    this.rush = mix(this.rush, isDashing && !lessMotion.matches ? RUSH : 0, 1 - Math.exp(-(isDashing ? 18 : 7) * elapsed));
+    this.camera.fov = tuning.camera.fieldOfView + this.rush;
     // Jumps move the view less than the player, and it never drops far below the island.
     this.height = mix(this.height, Math.max(player.y, -1.5), 1 - Math.exp(-RISE_RATE * elapsed));
     this.shaking *= Math.exp(-SHAKE_FADE * elapsed);

@@ -215,6 +215,15 @@ export class Giant {
     return this.body.head.getWorldPosition(new Vector3());
   }
 
+  /** The gem in its chest. */
+  get heart(): Vector3 {
+    return this.body.torso.localToWorld(new Vector3(CHEST.x + 1.9, 4.92 - WAIST, 0));
+  }
+
+  get isReeling(): boolean {
+    return this.limp > 0.6;
+  }
+
   get rockAt(): Vector3 | undefined {
     return this.rock.visible ? this.rock.position.clone() : undefined;
   }

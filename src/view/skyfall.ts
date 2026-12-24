@@ -2,9 +2,12 @@ import {
   CircleGeometry,
   ConeGeometry,
   DodecahedronGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
   Group,
   Mesh,
   MeshBasicMaterial,
+  Vector3,
 } from 'three';
 import { clamp01, mix } from '../math';
 import { gridToWorld } from '../sim/arena';
@@ -12,7 +15,7 @@ import { STEP, tuning } from '../tuning';
 import type { Picture } from './scene';
 import { add, flat } from './shapes';
 
-const RADIUS = 2.7;
+export const RADIUS = 2.7;
 /** It falls this fast, in metres a second, and comes into view this long before it lands. */
 const SPEED = 42;
 const IN_VIEW = 1.6;
@@ -27,12 +30,25 @@ export class Skyfall {
   );
 
   constructor() {
-    add(this.rock, new DodecahedronGeometry(RADIUS, 0), flat(0x5e594f));
-    const heat = new MeshBasicMaterial({ color: 0xffb27a, transparent: true, opacity: 0.4, depthWrite: false });
-    const trail = new Mesh(new ConeGeometry(RADIUS * 0.95, 15, 14, 1, true).translate(0, 7.6, 0), heat);
-    this.rock.add(trail);
+    add(this.rock, new DodecahedronGeometry(RADIUS, 0), flat(0x6b5346));
+    // Glowing air around it, which fades out toward the top.
+    const heat = new ConeGeometry(RADIUS * 1.12, 17, 14, 6, true).translate(0, 7, 0);
+    const heights = heat.getAttribute('position');
+    const colors = Array.from({ length: heights.count }, (_, i) => {
+      const up = clamp01((heights.getY(i) + 1.5) / 17);
+      return [1, mix(0.75, 0.25, up), mix(0.4, 0.05, up), 0.75 * (1 - up) ** 1.5];
+    });
+    heat.setAttribute('color', new Float32BufferAttribute(colors.flat(), 4));
+    const paint = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: DoubleSide, depthWrite: false });
+    this.rock.add(new Mesh(heat, paint));
     this.shadow.renderOrder = 2;
     this.group.add(this.rock, this.shadow);
+  }
+
+  /** Where the rock is right now, if it is in view. */
+  get rockAt(): Vector3 | undefined {
+    if (!this.group.visible || !this.rock.visible) return undefined;
+    return this.rock.position.clone().add(this.group.position);
   }
 
   draw({ strikes, me: { time } }: Picture): void {
