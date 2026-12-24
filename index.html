@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sky Heist</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <pre id="readout" class="panel"></pre>
+    <dl id="controls" class="panel">
+      <dt>Move</dt>
+      <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, arrow keys or left stick</dd>
+      <dt>Jump</dt>
+      <dd><kbd>Space</kbd> <kbd>/</kbd> or bottom button</dd>
+      <dt>Dash</dt>
+      <dd><kbd>F</kbd> <kbd>.</kbd> or right trigger</dd>
+      <dt>Shove</dt>
+      <dd><kbd>G</kbd> <kbd>,</kbd> or left button</dd>
+      <dt>Crown on or off</dt>
+      <dd><kbd>C</kbd></dd>
+      <dt>Reset</dt>
+      <dd><kbd>R</kbd></dd>
+    </dl>
+    <p id="paused" hidden>Paused. Click or press a key to continue.</p>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
