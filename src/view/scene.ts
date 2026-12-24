@@ -11,17 +11,26 @@ import {
 import { mix, type Place } from '../math';
 import type { SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
-import { createArena } from '../sim/arena';
+import { createArena, type Point } from '../sim/arena';
+import { type Circle, mostHurt } from '../sim/fight';
+import { type Role, ROLES, roleIn } from '../sim/roles';
 import type { Attack } from '../sim/warden';
-import { tuning } from '../tuning';
+import { radians, tuning } from '../tuning';
 import { FollowCamera, type Look } from './camera';
-import { Chips, ParryBurst, Warnings } from './effects';
+import { Chips, Circles, ParryBurst, Preview, Revivals, Warnings } from './effects';
 import { Giant } from './giant';
-import { Hero, SEAT_COLORS } from './hero';
+import { Hero } from './hero';
 import { createIsland, createSky, HAZE } from './island';
+import { Shots } from './shots';
 
 const STONE = 0x8b857b;
 const SPARK = 0xffd23c;
+const GLOW = 0xffb02e;
+const SHIELD = 0x9fcfff;
+/** How fast things fly, in metres a second. */
+const SPEED = { arrow: 55, orb: 26, mote: 16 };
+/** A Volley is this many arrows, in a fan this wide. */
+const VOLLEY = { arrows: 7, width: 70 };
 /** Sharper than this costs more than it shows on a laptop's own graphics. */
 const MOST_PIXELS = 1.5;
 /** Name tags float this high above a player's feet. */
@@ -35,8 +44,27 @@ export interface Picture {
   /** The direction the Warden faces, as an angle in radians from +x toward +z. */
   heading: number;
   attacks: Attack[];
+  /** How many cracks the Warden has. */
+  cracks: number;
+  circles: Circle[];
   /** Whether the Warden is down for good. */
   beaten: boolean;
+}
+
+/** How this player looks at it. */
+export interface View {
+  look: Look;
+  /** The picture moves over for a menu that covers this many pixels on the left. */
+  menuWidth: number;
+  /** Where a healer's circle would go right now. */
+  spot: Point | undefined;
+}
+
+/** A place in the window, in pixels. */
+export interface Spot {
+  x: number;
+  y: number;
+  inView: boolean;
 }
 
 /** Draws the island and everyone on it. */
@@ -46,11 +74,17 @@ export class SceneView {
   private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.1, 400);
   private readonly follow = new FollowCamera(this.camera);
   private readonly giant = new Giant();
-  private readonly heroes = SEAT_COLORS.map((color) => new Hero(color));
+  /** In the order of the seats. */
+  private readonly heroes = ROLES.map((role) => new Hero(role));
   private readonly warnings = new Warnings();
   /** One for each player, since all of them can parry at once. */
-  private readonly bursts = SEAT_COLORS.map(() => new ParryBurst());
+  private readonly bursts = ROLES.map(() => new ParryBurst());
   private readonly chips = new Chips();
+  private readonly shots = new Shots();
+  private readonly circles = new Circles();
+  private readonly preview = new Preview();
+  private readonly revivals = new Revivals();
+  private picture: Picture | undefined;
   private madeRoom = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -78,6 +112,10 @@ export class SceneView {
       this.giant.group,
       this.warnings.group,
       this.chips.mesh,
+      this.shots.group,
+      this.circles.group,
+      this.preview.band.mesh,
+      this.revivals.group,
       ...this.heroes.map(({ group }) => group),
       ...this.bursts.map(({ band }) => band.mesh),
     );
@@ -87,7 +125,9 @@ export class SceneView {
   }
 
   /** Call for everything that happened, with the picture it happened in. */
-  react(event: SessionEvent, { me, team }: Picture): void {
+  react(event: SessionEvent, picture: Picture): void {
+    this.picture = picture;
+    const { me, team } = picture;
     const { giant, chips, follow } = this;
     if (event.type === 'won') {
       chips.burst(new Vector3(0, 4, 0), STONE, 60, new Vector3(0, 3, 0), 0.4);
@@ -103,15 +143,32 @@ export class SceneView {
     // What happens to the others shakes the view less.
     const shake = (strength: number) => follow.shake(figure === me ? strength : strength / 4);
     switch (event.type) {
-      case 'swing': {
-        hero.swing();
-        if (!event.hit) break;
-        giant.showHurt();
+      case 'attacked':
+        hero.attack();
+        this.showAttack(figure, event.hit);
+        break;
+      case 'skill':
+        if (roleIn(figure.seat) === 'subDps') this.showVolley(figure);
+        break;
+      case 'broke': {
+        const chest = giant.chest(figure.at);
         const out = new Vector3(x, 0, z).normalize();
-        const struck = out.clone().multiplyScalar(tuning.warden.radius - 0.3).setY(1.3);
-        chips.burst(struck, STONE, 6, out.multiplyScalar(2.5));
+        // Every hundred beyond the first was a crack.
+        const cracks = Math.min(tuning.mostCracks, Math.floor(event.damage / 150));
+        giant.showHurt();
+        chips.burst(chest, GLOW, 12 + cracks * 9, out.clone().multiplyScalar(5).setY(3), 0.17);
+        chips.burst(out.setY(0.6).multiplyScalar(2.6), STONE, 14, new Vector3(x, 4, z), 0.24);
+        shake(0.2 + 0.08 * cracks);
         break;
       }
+      case 'blocked':
+        for (const one of this.heroes) one.showBlock();
+        chips.burst(body, SHIELD, 14, new Vector3(-x / 4, 1.5, -z / 4), 0.1);
+        shake(0.1);
+        break;
+      case 'revived':
+        this.bursts[figure.seat]!.start(figure.at);
+        break;
       case 'parried':
         this.bursts[figure.seat]!.start(figure.at);
         chips.burst(body, SPARK, 16, new Vector3(0, 1.5, 0), 0.09);
@@ -132,9 +189,77 @@ export class SceneView {
     }
   }
 
-  /** Draws one frame. The picture moves over for a menu that covers `menuWidth` pixels on the left. */
-  draw(picture: Picture, look: Look, menuWidth: number, elapsed: number): void {
-    const { me, team, attacks } = picture;
+  /** An attack from close by lands at once. An arrow or an orb takes a moment to get there. */
+  private showAttack({ seat, at, state: { facing } }: Figure, hit: boolean): void {
+    const { giant, chips, shots } = this;
+    const role = roleIn(seat);
+    const out = new Vector3(at.x, 0, at.z).normalize();
+    const land = (struck: Vector3, color: number, count: number) => {
+      giant.showHurt();
+      chips.burst(struck, color, count, out.clone().multiplyScalar(2.5));
+    };
+    if (role === 'tank' || role === 'dps') {
+      if (!hit) return;
+      land(out.clone().multiplyScalar(tuning.warden.radius - 0.3).setY(1.3), STONE, 6);
+      return;
+    }
+
+    const from = this.heroes[seat]!.muzzle();
+    const aim = Math.atan2(facing.z, facing.x);
+    if (!hit) return this.shootPast(role, from, aim);
+    const struck = giant.chest(at).add(jitter(0.9));
+    if (role === 'subDps') {
+      const onArrive = () => land(struck, GLOW, 7);
+      shots.send('arrow', from, () => struck, SPEED.arrow, { onArrive });
+      return;
+    }
+    const onArrive = () => {
+      land(struck, 0xbffbe6, 6);
+      // The light goes on to whoever needs it the most.
+      const { me, team } = this.picture!;
+      const hurt = mostHurt([me, ...team].filter((one) => one.seat !== seat));
+      if (!hurt) return;
+      const to = () => new Vector3(hurt.at.x, hurt.at.y + 1.1, hurt.at.z);
+      const arrive = () => chips.burst(to(), 0x8dffb0, 5, new Vector3(0, 2, 0), 0.08);
+      shots.send('mote', struck, to, SPEED.mote, { curve: 1.6, onArrive: arrive });
+    };
+    shots.send('orb', from, () => struck, SPEED.orb, { curve: 0.4, onArrive });
+  }
+
+  /** A fan of arrows. Those in the middle hit the Warden. */
+  private showVolley({ seat, at, state: { facing } }: Figure): void {
+    const { giant, chips, shots } = this;
+    const from = this.heroes[seat]!.muzzle();
+    const aim = Math.atan2(facing.z, facing.x);
+    const { arrows, width } = VOLLEY;
+    for (let i = 0; i < arrows; i++) {
+      const aside = i - (arrows - 1) / 2;
+      if (Math.abs(aside) > tuning.volley.cracks / 2) {
+        this.shootPast('subDps', from, aim + radians((aside / (arrows - 1)) * width));
+        continue;
+      }
+      const across = new Vector3(-at.z, 0, at.x).normalize().multiplyScalar(-aside * 1.1);
+      const struck = giant.chest(at).add(across);
+      const onArrive = () => {
+        giant.showHurt();
+        chips.burst(struck, GLOW, 12, new Vector3(at.x, 2, at.z).multiplyScalar(0.3), 0.15);
+      };
+      shots.send('arrow', from, () => struck, SPEED.arrow, { onArrive });
+    }
+  }
+
+  /** Something that hits nothing flies on to the end of its reach. */
+  private shootPast(role: Role, from: Vector3, aim: number): void {
+    const { reach } = tuning.roles[role];
+    const end = new Vector3(Math.cos(aim), -0.05, Math.sin(aim)).multiplyScalar(reach).add(from);
+    const kind = role === 'healer' ? 'orb' : 'arrow';
+    this.shots.send(kind, from, () => end, SPEED[kind]);
+  }
+
+  /** Draws one frame. */
+  draw(picture: Picture, { look, menuWidth, spot }: View, elapsed: number): void {
+    this.picture = picture;
+    const { me, team, attacks, circles } = picture;
     const { sight } = this.follow;
     this.follow.follow(me.at, look, elapsed);
     this.makeRoom(menuWidth, elapsed);
@@ -146,17 +271,28 @@ export class SceneView {
       if (figure) hero.pose(figure, figure === me ? undefined : sight, elapsed);
     }
     const mine = me.health > 0 ? attacks.filter(({ target }) => target === me.seat) : [];
-    this.warnings.draw(mine, me.at, me.time);
+    this.warnings.draw(mine, me);
+    this.circles.draw(circles, me.time);
+    this.preview.draw(spot);
+    this.revivals.draw([me, ...team]);
+    this.shots.update(elapsed);
     for (const burst of this.bursts) burst.update(elapsed);
     this.chips.update(elapsed);
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** Where to write the name of someone who is at `at`, in pixels, or nothing if that is out of view. */
-  tagPlace({ x, y, z }: Place): { x: number; y: number } | undefined {
-    const place = new Vector3(x, y + TAG_HEIGHT, z).project(this.camera);
-    if (Math.abs(place.z) > 1) return undefined;
-    return { x: ((place.x + 1) / 2) * innerWidth, y: ((1 - place.y) / 2) * innerHeight };
+  /** Where to write the name of someone who is at `at`. For a place behind the camera, `x` and `y` still tell which way to turn. */
+  tagSpot({ x, y, z }: Place, height = TAG_HEIGHT): Spot {
+    const { x: across, y: up, z: far } = new Vector3(x, y + height, z).project(this.camera);
+    const behind = far > 1;
+    // Behind the camera, everything comes out the other way round.
+    const side = behind ? -1 : 1;
+    const inView = !behind && Math.abs(across) < 1 && Math.abs(up) < 1;
+    return {
+      x: ((across * side + 1) / 2) * innerWidth,
+      y: behind ? innerHeight : ((1 - up) / 2) * innerHeight,
+      inView,
+    };
   }
 
   private makeRoom(menuWidth: number, elapsed: number): void {
@@ -171,3 +307,7 @@ export class SceneView {
     this.camera.aspect = innerWidth / innerHeight;
   }
 }
+
+/** A random step of up to `most` metres each way. */
+const jitter = (most: number) =>
+  new Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2 * most);

@@ -41,7 +41,8 @@ function join(code: string, name: string): Session {
   return session;
 }
 
-const team = (session: Session) => session.team.map(({ name }) => name);
+/** The names of the other people. The stand-ins for the free roles have none. */
+const team = (session: Session) => session.team.map(({ name }) => name).filter(Boolean);
 const eventually = (check: () => void) => vi.waitFor(check, { timeout: 3000, interval: 20 });
 
 it('brings the people with the same link together, and nobody else', async () => {

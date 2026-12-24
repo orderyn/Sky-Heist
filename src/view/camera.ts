@@ -1,6 +1,6 @@
 import { Line3, type PerspectiveCamera, Vector3 } from 'three';
+import { CAMERA_DISTANCE, PIVOT_HEIGHT } from '../input/aim';
 import { mix, type Place } from '../math';
-import { radians, tuning } from '../tuning';
 
 /** Where the mouse points the camera, in radians. */
 export interface Look {
@@ -9,11 +9,6 @@ export interface Look {
   /** How far it looks down. */
   tilt: number;
 }
-
-const { behind, above, tilt } = tuning.camera;
-/** The camera swings around a point just above the player's head. */
-const PIVOT_HEIGHT = above - behind * Math.tan(radians(tilt));
-const DISTANCE = behind / Math.cos(radians(tilt));
 
 /** How quickly the camera follows a player up and down, per second. */
 const RISE_RATE = 9;
@@ -49,9 +44,9 @@ export class FollowCamera {
     const pivotY = this.height + PIVOT_HEIGHT;
     const jolt = () => (Math.random() - 0.5) * 2 * this.shaking;
     this.camera.position.set(
-      player.x - x * flat * DISTANCE + jolt(),
-      pivotY + Math.sin(look.tilt) * DISTANCE + jolt(),
-      player.z - z * flat * DISTANCE + jolt(),
+      player.x - x * flat * CAMERA_DISTANCE + jolt(),
+      pivotY + Math.sin(look.tilt) * CAMERA_DISTANCE + jolt(),
+      player.z - z * flat * CAMERA_DISTANCE + jolt(),
     );
     this.camera.lookAt(player.x, pivotY, player.z);
 

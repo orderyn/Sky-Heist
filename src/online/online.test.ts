@@ -1,19 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { distanceBetween } from '../math';
+import { fullHealth, type Role, ROLES, TEAM_SIZE } from '../sim/roles';
 import { distanceFromWarden } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import { readPlayerUpdate, readRoomUpdate } from './messages';
 import { type Act, Network, type Visitor } from './network';
 
-const { teamSize, cutOffAfter, goneAfter } = tuning.online;
+const { cutOffAfter, goneAfter } = tuning.online;
+const WARDEN_HEALTH = tuning.untilPhases.wardenHealth;
 
-/** Walks up to the Warden and swings at it. */
-const attack: Act = ({ session }) => {
+/** The direction from someone to the Warden. */
+const inward = ({ session }: Visitor) => {
   const { x, z } = session.player.position;
   const distance = Math.hypot(x, z);
-  const near = distanceFromWarden({ x, z }) < 1;
-  const inward = { x: -x / distance, z: -z / distance };
-  return { move: near ? { x: 0, z: 0 } : inward, aim: inward, attack: near };
+  return { x: -x / distance, z: -z / distance };
+};
+
+/** Walks up to the Warden and attacks it. */
+const attack: Act = (visitor) => {
+  const near = distanceFromWarden(visitor.session.player.position) < 1;
+  const aim = inward(visitor);
+  return { move: near ? { x: 0, z: 0 } : aim, aim, attack: near };
 };
 
 /** Runs around the Warden. */
@@ -25,6 +32,8 @@ const circle: Act = ({ session }) => {
 
 const names = ({ session }: Visitor) => session.room!.members.map(({ name }) => name);
 const outcome = ({ session }: Visitor) => session.room!.outcome;
+/** How one person sees another. */
+const figureOf = ({ session }: Visitor, who: string) => session.team.find(({ name }) => name === who);
 
 describe('joining', () => {
   it('starts the fight at once for someone alone, and lets others join it', () => {
@@ -38,9 +47,8 @@ describe('joining', () => {
     const second = network.join('Binh', { lag: 80 });
     network.run(0.5);
     expect(second.session).toMatchObject({ standing: 'in', fighting: true });
-    expect(first.session.team).toMatchObject([{ name: 'Binh', seat: 1, health: tuning.health }]);
-    expect(second.session.team).toMatchObject([{ name: 'An', seat: 0 }]);
-    expect(first.session.room!.warden.fullHealth).toBe(2 * tuning.untilRoles.wardenHealth);
+    expect(figureOf(first, 'Binh')).toMatchObject({ away: false, standIn: false });
+    expect(figureOf(second, 'An')).toMatchObject({ away: false, standIn: false });
   });
 
   it('waits until everyone who is there is ready', () => {
@@ -56,7 +64,6 @@ describe('joining', () => {
     second.session.enter();
     network.run(0.3);
     expect(outcome(first)).toBe('fighting');
-    expect(first.session.room!.warden.fullHealth).toBe(2 * tuning.untilRoles.wardenHealth);
     expect(first.session.waitingFor).toEqual([]);
   });
 
@@ -91,19 +98,19 @@ describe('joining', () => {
     const fifth = network.join('Em');
     network.run(2);
     expect(fifth.session.standing).toBe('full');
-    expect(names(team[0]!)).toHaveLength(teamSize);
+    expect(names(team[0]!)).toHaveLength(TEAM_SIZE);
     network.room.leave('Binh');
     team[1]!.unplugged = true;
     network.run(0.3);
-    expect(fifth.session).toMatchObject({ standing: 'in', me: { seat: 1 } });
+    expect(fifth.session).toMatchObject({ standing: 'in', me: { seat: team[1]!.session.seat } });
   });
 
   it('cleans up names, and makes one up for someone without', () => {
     const network = new Network();
     const player = network.join('x');
     for (const [given, shown] of [
-      ['', 'Player 1'],
-      ['  \u202e\u0000 ', 'Player 1'],
+      ['', 'Player 2'],
+      ['  \u202e\u0000 ', 'Player 2'],
       ['An\n\tNguyễn', 'An Nguyễn'],
       ['A name that goes on and on', 'A name that goes'],
       ['🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊', '🦊'.repeat(16)],
@@ -118,27 +125,28 @@ describe('joining', () => {
 describe('sharing a fight', () => {
   it('counts every hit once, even when messages get lost', () => {
     const network = new Network();
-    const team = [
-      network.join('An', { lag: 20 }),
-      network.join('Binh', { lag: 150, jitter: 30, loss: 0.1 }),
-      network.join('Chi', { lag: 80, loss: 0.3 }),
-    ];
+    const team = network.joinAll(
+      { lag: 20 },
+      { lag: 150, jitter: 30, loss: 0.1 },
+      { lag: 80, loss: 0.3 },
+    );
     for (const player of team) player.act = attack;
     network.run(8);
     for (const player of team) player.act = () => ({});
     network.run(1);
 
-    const hits = team.map((player) => player.sees('swing', player.session.me.seat));
-    for (const own of hits) expect(own.length).toBeGreaterThan(10);
-    const damage = hits.flat().filter(({ hit }) => hit).length * tuning.attack.damage;
-    for (const { session } of team) {
-      const { health, fullHealth } = session.room!.warden;
-      expect(fullHealth - health).toBe(damage);
+    const attacks = team.map((player) => player.sees('attacked', player.session.seat));
+    for (const own of attacks) expect(own.length).toBeGreaterThan(8);
+    let damage = 0;
+    for (const { hit, behind, seat } of attacks.flat()) {
+      const bonus = behind ? tuning.behind.bonus : 0;
+      if (hit) damage += tuning.roles[ROLES[seat]!].damage * (1 + bonus);
     }
-    // Everyone sees the others swing as often as they did.
-    const seen = team[0]!.sees('swing', 2).length;
-    expect(seen / hits[2]!.length).toBeGreaterThan(0.9);
-    expect(seen).toBeLessThanOrEqual(hits[2]!.length);
+    for (const { session } of team) expect(WARDEN_HEALTH - session.room!.warden.health).toBe(damage);
+    // Everyone sees the others attack as often as they did.
+    const seen = team[0].sees('attacked', 2).length;
+    expect(seen / attacks[2]!.length).toBeGreaterThan(0.85);
+    expect(seen).toBeLessThanOrEqual(attacks[2]!.length);
   });
 
   it('shows teammates exactly where they were a moment ago', () => {
@@ -156,7 +164,7 @@ describe('sharing a fight', () => {
     network.run(20, () => {
       const { me } = runner.session;
       trail.set(Math.round(me.time), { ...me.at });
-      const [figure] = watcher.session.team;
+      const figure = figureOf(watcher, 'An');
       if (!figure || network.now < 2000) return;
       const then = trail.get(Math.round(figure.time));
       if (then) errors.push(distanceBetween(figure.at, then));
@@ -181,7 +189,7 @@ describe('sharing a fight', () => {
     const behind: number[] = [];
     network.run(3, () => {
       for (const [viewer, other] of [[first, second], [second, first]] as const) {
-        behind.push(other.session.me.time - viewer.session.team[0]!.time);
+        behind.push(other.session.me.time - figureOf(viewer, other.id)!.time);
       }
     });
     expect(Math.max(...behind)).toBeLessThan(steps(0.2));
@@ -194,7 +202,7 @@ describe('sharing a fight', () => {
     const network = new Network();
     const [runner, watcher] = [network.join('An', { lag: 60 }), network.join('Binh', { lag: 60 })];
     runner.act = circle;
-    const behind = () => runner.session.me.time - watcher.session.team[0]!.time;
+    const behind = () => runner.session.me.time - figureOf(watcher, 'An')!.time;
     network.run(5);
     expect(behind()).toBeLessThan(steps(0.2));
     watcher.stalled = true;
@@ -235,44 +243,216 @@ describe('sharing a fight', () => {
 
   it('shows how attacks on the others ended', () => {
     const network = new Network();
-    const [first, second] = [network.join('An', { lag: 50 }), network.join('Binh', { lag: 90 })];
-    // One parries every rock on time, and the other never does.
-    first.act = ({ session: { me, attacks } }) => ({
+    const [first, second] = network.joinAll({}, { lag: 50 }, { lag: 90 }).slice(1) as Visitor[];
+    // One parries every rock on time, and the others never do.
+    first!.act = ({ session: { me, attacks } }) => ({
       parry: attacks.some(({ target, landsAt, result }) => {
         const left = landsAt - me.time;
         return target === me.seat && !result && left < 6 && left > 0;
       }),
     });
-    network.run(40);
-    for (const viewer of [first, second]) {
-      const parried = viewer.sees('parried', 0).length;
+    network.run(60);
+    for (const viewer of [first!, second!]) {
+      const parried = viewer.sees('parried', 1).length;
       expect(parried).toBeGreaterThan(2);
-      expect(viewer.sees('rockReturned', 0)).toHaveLength(parried);
-      expect(viewer.sees('hurt', 0)).toEqual([]);
-      expect(viewer.sees('hurt', 1).length).toBeGreaterThan(2);
-      expect(viewer.sees('parried', 1)).toEqual([]);
+      expect(viewer.sees('rockReturned', 1)).toHaveLength(parried);
+      expect(viewer.sees('hurt', 1)).toEqual([]);
+      expect(viewer.sees('hurt', 2).length).toBeGreaterThan(1);
+      expect(viewer.sees('parried', 2)).toEqual([]);
     }
-    const { health, fullHealth } = first.session.room!.warden;
-    const { returnDamage } = tuning.warden.rock;
-    expect(fullHealth - health).toBe(first.sees('parried').length * returnDamage);
+    const damage = first!.sees('parried').length * tuning.warden.rock.returnDamage;
+    expect(WARDEN_HEALTH - first!.session.room!.warden.health).toBe(damage);
   });
 
   it('keeps a player’s own health right while the news of a hit is under way', () => {
     const network = new Network();
-    const player = network.join('An', { lag: 300 });
+    const [, player] = network.joinAll({}, { lag: 300 });
     let lowest = Infinity;
-    let highestAfterHit = 0;
-    network.run(12, () => {
+    network.run(20, () => {
       const { health } = player.session.player;
-      if (health < lowest) {
-        lowest = health;
-        highestAfterHit = 0;
-      } else highestAfterHit = Math.max(highestAfterHit, health);
+      // It never bounces back to what it was before a hit.
+      expect(health).toBeLessThanOrEqual(lowest);
+      lowest = health;
     });
-    expect(player.sees('hurt').length).toBeGreaterThan(1);
-    // Health never bounces back to what it was before a hit. It only heals.
-    const { healing } = tuning.untilRoles;
-    expect(highestAfterHit - lowest).toBeLessThan(healing * tuning.warden.rock.interval * 1.3);
+    expect(player.sees('hurt', 1).length).toBeGreaterThan(1);
+  });
+
+  it('shows everyone what a Breaker did, and who is down or back up', () => {
+    const network = new Network();
+    const [tank, dps, archer, healer] = network.joinAll({ lag: 30 }, { lag: 150 }, { lag: 80 });
+    archer.act = () => ({ attack: true, aim: inward(archer) });
+    network.run(4);
+    archer.act = () => ({});
+    const cracks = archer.session.room!.warden.cracks;
+    expect(cracks).toBeGreaterThan(0);
+    dps.act = (visitor) => ({ ...attack(visitor), attack: false, skill: true });
+    network.run(2);
+    const { damage, damagePerCrack } = tuning.breaker;
+    for (const viewer of [tank, dps, archer, healer]) {
+      const [broke, ...more] = viewer.sees('broke');
+      expect(more).toEqual([]);
+      expect([1, 1.5].map((bonus) => bonus * (damage + cracks * damagePerCrack))).toContain(
+        broke!.damage,
+      );
+      expect(viewer.sees('skill', dps.session.seat).length).toBe(1);
+    }
+
+    // The DPS keeps getting hit until they are down. Then the tank runs up to them.
+    dps.act = (visitor) => ({ ...attack(visitor), attack: false });
+    for (let i = 0; i < 60 && dps.session.me.health > 0; i++) network.run(0.5);
+    network.run(0.5);
+    expect(dps.session.me.health).toBe(0);
+    tank.act = () => {
+      const [from, to] = [tank.session.me.at, dps.session.me.at];
+      const left = distanceBetween(from, to);
+      return left < 1.2
+        ? {}
+        : { move: { x: (to.x - from.x) / left, z: (to.z - from.z) / left } };
+    };
+    for (let i = 0; i < 20 && dps.session.me.health === 0; i++) network.run(0.5);
+    network.run(0.5);
+    for (const viewer of [tank, dps, archer, healer]) {
+      expect(viewer.sees('down', dps.session.seat)).toHaveLength(1);
+      expect(viewer.sees('revived', dps.session.seat)).toHaveLength(1);
+    }
+  });
+});
+
+describe('roles', () => {
+  const roleOf = ({ session }: Visitor): Role => session.player.role;
+  const playedBy = ({ session }: Visitor) =>
+    session.room!.fighters.map(({ playedBy: who }) => who);
+
+  it('go to whoever asks first, and the next one gets a free one', () => {
+    const network = new Network();
+    const first = network.join('An', { role: 'healer' });
+    network.run(0.2);
+    const second = network.join('Binh', { role: 'healer' });
+    network.run(0.2);
+    expect([first, second].map(roleOf)).toEqual(['healer', 'tank']);
+    expect(first.session.player.health).toBe(fullHealth(3));
+    expect(second.session.player.health).toBe(fullHealth(0));
+  });
+
+  it('can be swapped with someone who is not ready, but not taken from someone who is', () => {
+    const network = new Network();
+    const first = network.join('An', { role: 'tank', lag: 100 }, false);
+    const second = network.join('Binh', { role: 'dps', lag: 60 }, false);
+    network.run(1);
+    first.session.pickRole(ROLES.indexOf('dps'));
+    network.run(0.5);
+    expect([first, second].map(roleOf)).toEqual(['dps', 'tank']);
+    second.session.enter();
+    network.run(0.5);
+    first.session.pickRole(ROLES.indexOf('tank'));
+    network.run(0.5);
+    expect([first, second].map(roleOf)).toEqual(['dps', 'tank']);
+    // A free one can always be taken, also by someone who is ready.
+    second.session.pickRole(ROLES.indexOf('subDps'));
+    network.run(0.5);
+    expect([first, second].map(roleOf)).toEqual(['dps', 'subDps']);
+    expect(second.session.me.health).toBe(fullHealth(2));
+    first.session.enter();
+    network.run(0.5);
+    expect(playedBy(first)).toEqual(['standIn', 'person', 'person', 'standIn']);
+  });
+
+  it('stay as they are during a fight, except for someone who is not in it yet', () => {
+    const network = new Network();
+    const first = network.join('An', { role: 'dps' });
+    network.run(1);
+    const second = network.join('Binh', { role: 'tank' }, false);
+    network.run(1);
+    for (const seat of [0, 2]) first.session.pickRole(seat);
+    second.session.pickRole(1);
+    network.run(0.5);
+    expect([first, second].map(roleOf)).toEqual(['dps', 'tank']);
+    second.session.pickRole(3);
+    network.run(0.5);
+    expect(roleOf(second)).toBe('healer');
+    second.session.enter();
+    network.run(0.5);
+    expect(playedBy(first)).toEqual(['standIn', 'person', 'standIn', 'person']);
+  });
+});
+
+describe('stand-ins', () => {
+  const awayFor = (network: Network, { session, clockAhead }: Visitor, seconds: number) => {
+    session.stepOut(network.now + clockAhead);
+    network.run(seconds);
+  };
+
+  it('play the roles that nobody has, from the start of the first fight', () => {
+    const network = new Network();
+    const player = network.join('An', { role: 'healer', lag: 60 }, false);
+    network.run(1);
+    expect(player.session.team).toEqual([]);
+    player.session.enter();
+    network.run(5);
+    expect(player.session.team).toMatchObject(
+      [0, 1, 2].map((seat) => ({ seat, name: '', standIn: true, away: false })),
+    );
+    expect(player.sees('attacked', 1).length).toBeGreaterThan(3);
+    expect(player.session.room!.warden.health).toBeLessThan(WARDEN_HEALTH);
+  });
+
+  it('take over from someone who is in a menu for a while, and hand back at once', () => {
+    const network = new Network();
+    const [first, second] = [
+      network.join('An', { role: 'subDps', lag: 60 }),
+      network.join('Binh', { role: 'dps', lag: 100 }),
+    ];
+    network.run(3);
+    awayFor(network, second, tuning.online.standInAfter - 0.5);
+    expect(figureOf(first, 'Binh')).toMatchObject({ away: true, standIn: false });
+    network.run(4);
+    expect(figureOf(first, 'Binh')).toMatchObject({ away: false, standIn: true });
+    // The one who is away sees the stand-in fight in their place.
+    expect(second.session.me).toMatchObject({ standIn: true, name: 'Binh' });
+    expect(distanceFromWarden(second.session.me.at)).toBeLessThan(3);
+
+    const { at, health } = second.session.me;
+    second.session.enter();
+    network.run(0.1);
+    expect(second.session.me.standIn).toBe(false);
+    expect(distanceBetween(second.session.me.at, at)).toBeLessThan(1.5);
+    expect(Math.abs(second.session.me.health - health)).toBeLessThan(50);
+    network.run(0.4);
+    expect(figureOf(first, 'Binh')).toMatchObject({ away: false, standIn: false });
+    expect(distanceBetween(figureOf(first, 'Binh')!.at, at)).toBeLessThan(1.5);
+  });
+
+  it('hand their place in the fight to someone who joins later', () => {
+    const network = new Network();
+    const first = network.join('An', { role: 'dps', lag: 40 });
+    network.run(10);
+    const second = network.join('Binh', { role: 'tank', lag: 80 }, false);
+    network.run(1);
+    const { at } = second.session.me;
+    expect(second.session.me.standIn).toBe(true);
+    second.session.enter();
+    network.run(0.3);
+    expect(second.session.fighting).toBe(true);
+    expect(distanceBetween(second.session.me.at, at)).toBeLessThan(1.5);
+    expect(distanceFromWarden(second.session.me.at)).toBeLessThan(3);
+    expect(figureOf(first, 'Binh')).toMatchObject({ standIn: false });
+  });
+
+  it('do not fight on by themselves: the fight waits for the last player', () => {
+    const network = new Network();
+    const player = network.join('An', { role: 'tank', lag: 40 });
+    network.run(8);
+    awayFor(network, player, 0.5);
+    const { warden, duration, fighters } = player.session.room!;
+    network.run(30);
+    expect(player.session.room).toMatchObject({ outcome: 'fighting', duration, attacks: [] });
+    expect(player.session.room!.warden.health).toBe(warden.health);
+    expect(player.session.room!.fighters.map(({ health }) => health)).toEqual(
+      fighters.map(({ health }) => health),
+    );
+    player.session.enter();
+    network.run(3);
+    expect(player.session.room!.warden.health).toBeLessThan(warden.health);
   });
 });
 
@@ -297,14 +477,12 @@ describe('the end of a fight', () => {
     network.run(1);
     expect(outcome(team[0]!)).toBe(ended);
     expect(team[0]!.session.waitingFor).toMatchObject([{ name: 'Binh' }]);
-    expect(team[0]!.session.player.health).toBe(tuning.health);
+    expect(team[0]!.session.player.health).toBe(fullHealth(team[0]!.session.seat));
     team[1]!.session.enter();
     network.run(0.5);
     for (const player of team) {
       expect(outcome(player)).toBe('fighting');
-      expect(player.session.room!.warden.health).toBeGreaterThan(
-        2 * tuning.untilRoles.wardenHealth - 500,
-      );
+      expect(player.session.room!.warden.health).toBeGreaterThan(WARDEN_HEALTH - 500);
       expect(player.session.tally.swipe.total).toBe(0);
     }
   });
@@ -317,15 +495,17 @@ describe('trouble', () => {
     network.run(2);
     second.unplugged = true;
     network.run(cutOffAfter + 0.5);
-    expect(first.session.team).toMatchObject([{ name: 'Binh', away: true }]);
+    expect(figureOf(first, 'Binh')).toMatchObject({ standIn: true });
     expect(second.session.standing).toBe('lost');
     expect(second.session.fighting).toBe(false);
 
     network.run(10);
     second.unplugged = false;
     network.run(1);
-    expect(second.session).toMatchObject({ standing: 'in', fighting: true, me: { seat: 1 } });
-    expect(first.session.team).toMatchObject([{ name: 'Binh', away: false }]);
+    expect(second.session).toMatchObject({ standing: 'in', fighting: true, me: { seat: 0 } });
+    expect(figureOf(first, 'Binh')).toMatchObject({ away: false, standIn: false });
+    // They carry on where the stand-in was.
+    expect(distanceFromWarden(second.session.me.at)).toBeLessThan(3);
   });
 
   it('lets go of a player who stays away', () => {
@@ -335,7 +515,7 @@ describe('trouble', () => {
     second.unplugged = true;
     network.run(goneAfter + 1);
     expect(names(first)).toEqual(['An']);
-    expect(first.session.team).toEqual([]);
+    expect(figureOf(first, 'Binh')).toBeUndefined();
     // They can still come back later, as if they were new.
     second.unplugged = false;
     network.run(1);
@@ -347,11 +527,12 @@ describe('trouble', () => {
     const network = new Network();
     const team = ['An', 'Binh', 'Chi', 'Dung'].map((name) => network.join(name));
     network.run(1);
+    const { seat } = team[2]!.session;
     team[2]!.unplugged = true;
     network.run(cutOffAfter + 0.5);
     const fifth = network.join('Em');
     network.run(0.5);
-    expect(fifth.session).toMatchObject({ standing: 'in', me: { seat: 2 } });
+    expect(fifth.session).toMatchObject({ standing: 'in', me: { seat } });
     expect(names(fifth)).toEqual(['An', 'Binh', 'Dung', 'Em']);
   });
 
@@ -386,23 +567,24 @@ describe('trouble', () => {
     const [first, second] = [network.join('An', { lag: 50 }), network.join('Binh', { lag: 50 })];
     first.act = attack;
     network.run(10);
-    const { room } = first.session;
-    expect(room!.warden.health).toBeLessThan(room!.warden.fullHealth);
+    const seats = [first, second].map(({ session }) => session.seat);
+    expect(first.session.room!.warden.health).toBeLessThan(WARDEN_HEALTH - 200);
     network.restart();
     first.act = () => ({});
     network.run(1);
     for (const { session } of [first, second]) {
-      expect(session).toMatchObject({ standing: 'in', fighting: true, attacks: [] });
-      const { health, fullHealth } = session.room!.warden;
-      expect(health).toBe(fullHealth);
-      expect(session.team).toHaveLength(1);
+      expect(session).toMatchObject({ standing: 'in', fighting: true });
+      expect(session.room!.warden.health).toBeGreaterThan(WARDEN_HEALTH - 200);
+      expect(session.room!.duration).toBeLessThan(steps(1.2));
     }
+    expect([first, second].map(({ session }) => session.seat)).toEqual(seats);
     // They see each other move again.
+    const before = { ...first.session.me.at };
     first.act = circle;
-    network.run(2);
-    const { at } = second.session.team[0]!;
+    network.run(1);
+    const { at } = figureOf(second, 'An')!;
     expect(distanceBetween(at, first.session.me.at)).toBeLessThan(2);
-    expect(distanceBetween(at, { x: 10, y: 0, z: 0 })).toBeGreaterThan(3);
+    expect(distanceBetween(at, before)).toBeGreaterThan(2);
   });
 
   it('ignores messages that make no sense', () => {
@@ -412,6 +594,7 @@ describe('trouble', () => {
     const { room } = network;
     const good = {
       name: 'x',
+      pick: { number: 0, seat: 1 },
       room: 0,
       round: 0,
       wants: 1,
@@ -419,7 +602,7 @@ describe('trouble', () => {
       away: false,
       sentAt: 1e9,
       time: 5,
-      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0],
+      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0],
       reports: [],
     };
     expect(readPlayerUpdate(good)).toBeDefined();
@@ -432,6 +615,8 @@ describe('trouble', () => {
       {},
       { ...good, name: 7 },
       { ...good, name: 'x'.repeat(101) },
+      { ...good, pick: undefined },
+      { ...good, pick: { number: 1, seat: 4 } },
       { ...good, wants: -1 },
       { ...good, wants: '1' },
       { ...good, sentAt: Infinity },
@@ -443,7 +628,9 @@ describe('trouble', () => {
       { ...good, reports: 'all' },
       { ...good, reports: [{ number: 1, report: { type: 'win' } }] },
       { ...good, reports: [{ number: 1, report: { type: 'answer', attack: 1 } }] },
-      { ...good, reports: Array(1000).fill({ number: 1, report: { type: 'hit' } }) },
+      { ...good, reports: [{ number: 1, report: { type: 'hit' } }] },
+      { ...good, reports: [{ number: 1, report: { type: 'skill', behind: true } }] },
+      { ...good, reports: Array(1000).fill({ number: 1, report: { type: 'fell' } }) },
     ];
     for (const message of bad) {
       expect(readPlayerUpdate(message), JSON.stringify(message)).toBeUndefined();

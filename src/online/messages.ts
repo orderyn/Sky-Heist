@@ -1,5 +1,6 @@
-import type { Outcome, Report } from '../sim/fight';
+import type { Break, Circle, Outcome, PlayedBy, Report } from '../sim/fight';
 import type { PlayerState } from '../sim/player';
+import { TEAM_SIZE } from '../sim/roles';
 import type { Attack } from '../sim/warden';
 import { tuning } from '../tuning';
 import { attempt, type Check, flag, list, number, oneOf, optional, shape, text } from './checks';
@@ -21,8 +22,15 @@ export interface NumberedReport {
   report: Report;
 }
 
+/** The role a player wants. Picks are numbered, so that each one counts once. */
+export interface RolePick {
+  number: number;
+  seat: number;
+}
+
 export interface PlayerUpdate {
   name: string;
+  pick: RolePick;
   /** The room they last heard from, or 0. What they say about rounds and times goes for that one. */
   room: number;
   /** The round their screen is showing. */
@@ -31,7 +39,7 @@ export interface PlayerUpdate {
   wants: number;
   /** They do not want to wait for the others. */
   hurry: boolean;
-  /** In a menu. */
+  /** In a menu, or out of touch with the room. */
   away: boolean;
   /** When this was sent, in ms on their own clock. The room sends it back, which tells them the lag. */
   sentAt: number;
@@ -42,19 +50,29 @@ export interface PlayerUpdate {
   reports: NumberedReport[];
 }
 
+/** One person in the room. */
 export interface MemberUpdate {
   id: string;
   name: string;
+  /** The seat of the role they have, and the number of the last pick that arrived. */
   seat: number;
+  picked: number;
   wants: number;
   away: boolean;
   cutOff: boolean;
-  health: number;
   /** The number of the last report that arrived. */
   heard: number;
   /** The `sentAt` of their last message, and how long ago it came, in ms. */
   echo: number;
   held: number;
+}
+
+/** One of the four on the team, whoever plays them. */
+export interface FighterUpdate {
+  health: number;
+  revival: number;
+  playedBy: PlayedBy;
+  /** The step at which they were in this state. */
   time: number;
   state: PlayerState;
 }
@@ -68,9 +86,13 @@ export interface RoomUpdate {
   round: number;
   outcome: Outcome;
   duration: number;
-  warden: { health: number; fullHealth: number; heading: number };
+  warden: { health: number; fullHealth: number; cracks: number; heading: number };
   attacks: Attack[];
+  circles: Circle[];
+  lastBreak?: Break;
   members: MemberUpdate[];
+  /** All four, in the order of their seats. */
+  fighters: FighterUpdate[];
 }
 
 const count = number(0, Number.MAX_SAFE_INTEGER);
@@ -89,11 +111,13 @@ type PackedState = [
   grounded: number,
   dashLeft: number,
   attackCooldown: number,
+  skillCooldown: number,
+  bulwarkLeft: number,
   parryLeft: number,
   stuckLeft: number,
   respawnLeft: number,
 ];
-const PACKED_LENGTH: PackedState['length'] = 14;
+const PACKED_LENGTH: PackedState['length'] = 16;
 
 const packState = ({ position, velocity, facing, ...rest }: PlayerState): PackedState => [
   round(position.x, 3),
@@ -107,6 +131,8 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
   Number(rest.grounded),
   rest.dashLeft,
   rest.attackCooldown,
+  rest.skillCooldown,
+  rest.bulwarkLeft,
   rest.parryLeft,
   rest.stuckLeft,
   rest.respawnLeft,
@@ -117,7 +143,8 @@ const readState: Check<PlayerState> = (value) => {
   if (numbers.length !== PACKED_LENGTH) throw new TypeError();
   const [x, y, z, speedX, speedY, speedZ, facingX, facingZ, grounded, ...timers] =
     numbers as PackedState;
-  const [dashLeft, attackCooldown, parryLeft, stuckLeft, respawnLeft] = timers;
+  const [dashLeft, attackCooldown, skillCooldown, bulwarkLeft, parryLeft, stuckLeft, respawnLeft] =
+    timers;
   return {
     position: { x, y, z },
     velocity: { x: speedX, y: speedY, z: speedZ },
@@ -125,6 +152,8 @@ const readState: Check<PlayerState> = (value) => {
     grounded: grounded === 1,
     dashLeft,
     attackCooldown,
+    skillCooldown,
+    bulwarkLeft,
     parryLeft,
     stuckLeft,
     respawnLeft,
@@ -132,12 +161,22 @@ const readState: Check<PlayerState> = (value) => {
 };
 
 const attackKind = oneOf('swipe', 'rock');
-const attackResult = oneOf('hurt', 'parried', 'avoided');
+const attackResult = oneOf('hurt', 'parried', 'blocked', 'avoided');
+const seat = number(0, TEAM_SIZE - 1);
+const place = number(-1000, 1000);
 
 const readReport: Check<Report> = (value) => {
-  const { type } = shape({ type: oneOf('hit', 'answer', 'fell') })(value);
-  if (type !== 'answer') return { type };
-  return { type, ...shape({ attack: count, kind: attackKind, result: attackResult })(value) };
+  const { type } = shape({ type: oneOf('hit', 'skill', 'answer', 'fell') })(value);
+  switch (type) {
+    case 'fell':
+      return { type };
+    case 'hit':
+      return { type, ...shape({ behind: flag })(value) };
+    case 'skill':
+      return { type, ...shape({ behind: flag, spot: shape({ x: place, z: place }) })(value) };
+    case 'answer':
+      return { type, ...shape({ attack: count, kind: attackKind, result: attackResult })(value) };
+  }
 };
 
 /** More reports than this never wait at once, because a player who is cut off stops fighting. */
@@ -145,6 +184,7 @@ export const MOST_REPORTS = 20;
 
 const playerUpdate = shape<PlayerUpdate>({
   name: text(100),
+  pick: shape<RolePick>({ number: count, seat }),
   room: count,
   round: count,
   wants: count,
@@ -156,7 +196,18 @@ const playerUpdate = shape<PlayerUpdate>({
   reports: list(shape<NumberedReport>({ number: count, report: readReport }), MOST_REPORTS),
 });
 
-const seat = number(0, tuning.online.teamSize - 1);
+const readFighters: Check<FighterUpdate[]> = (value) => {
+  const fighter = shape<FighterUpdate>({
+    health: number(0, 1000),
+    revival: number(0, 1),
+    playedBy: oneOf('person', 'standIn', 'nobody'),
+    time: count,
+    state: readState,
+  });
+  const fighters = list(fighter, TEAM_SIZE)(value);
+  if (fighters.length !== TEAM_SIZE) throw new TypeError();
+  return fighters;
+};
 
 const roomUpdate = shape<RoomUpdate>({
   room: count,
@@ -164,7 +215,12 @@ const roomUpdate = shape<RoomUpdate>({
   round: count,
   outcome: oneOf('waiting', 'fighting', 'won', 'lost'),
   duration: count,
-  warden: shape({ health: count, fullHealth: count, heading: number(-1e6, 1e6) }),
+  warden: shape({
+    health: count,
+    fullHealth: count,
+    cracks: number(0, tuning.mostCracks),
+    heading: number(-1e6, 1e6),
+  }),
   attacks: list(
     shape<Attack>({
       id: count,
@@ -176,23 +232,24 @@ const roomUpdate = shape<RoomUpdate>({
     }),
     100,
   ),
+  circles: list(shape<Circle>({ id: count, x: place, z: place, endsAt: count }), 10),
+  lastBreak: optional(shape<Break>({ id: count, seat, damage: count })),
   members: list(
     shape<MemberUpdate>({
       id: text(100),
       name: text(100),
       seat,
+      picked: count,
       wants: count,
       away: flag,
       cutOff: flag,
-      health: number(0, 1000),
       heard: count,
       echo: count,
       held: count,
-      time: count,
-      state: readState,
     }),
-    tuning.online.teamSize,
+    TEAM_SIZE,
   ),
+  fighters: readFighters,
 });
 
 export const packPlayerUpdate = (update: PlayerUpdate): object => ({
@@ -208,11 +265,13 @@ export const packRoomUpdate = (update: RoomUpdate): object => ({
   time: round(update.time, 2),
   warden: { ...update.warden, heading: round(update.warden.heading, 4) },
   attacks: update.attacks.map((attack) => ({ ...attack })),
-  members: update.members.map((member) => ({
-    ...member,
-    health: round(member.health, 2),
-    held: round(member.held, 1),
-    state: packState(member.state),
+  circles: update.circles.map(({ id, x, z, endsAt }) => ({ id, x: round(x, 2), z: round(z, 2), endsAt })),
+  members: update.members.map((member) => ({ ...member, held: round(member.held, 1) })),
+  fighters: update.fighters.map((fighter) => ({
+    ...fighter,
+    health: round(fighter.health, 2),
+    revival: round(fighter.revival, 3),
+    state: packState(fighter.state),
   })),
 });
 

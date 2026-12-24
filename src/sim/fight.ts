@@ -1,20 +1,33 @@
 import { STEP, steps, tuning } from '../tuning';
-import type { PlayerEvent } from './combat';
+import type { Point } from './arena';
+import { damageOf, type PlayerEvent } from './combat';
 import { inPlay, type PlayerState } from './player';
-import { type AttackKind, type AttackResult, directWarden, type Warden } from './warden';
+import { fullHealth, roleIn } from './roles';
+import {
+  type AttackKind,
+  type AttackResult,
+  directWarden,
+  holdAttention,
+  type Warden,
+} from './warden';
 
 /** What a player's own computer tells the fight, once each. */
 export type Report =
-  | { type: 'hit' }
+  /** Their attack or their skill hit the Warden. What that does depends on their role. */
+  | { type: 'hit'; behind: boolean }
+  | { type: 'skill'; behind: boolean; spot: Point }
   | { type: 'answer'; attack: number; kind: AttackKind; result: AttackResult }
   | { type: 'fell' };
 
 /** Picks out what the fight has to know. The rest matters only to the player it happened to. */
 export function reportOf(event: PlayerEvent): Report | undefined {
   switch (event.type) {
-    case 'swing':
-      return event.hit ? { type: 'hit' } : undefined;
+    case 'attacked':
+      return event.hit ? { type: 'hit', behind: event.behind } : undefined;
+    case 'skill':
+      return event;
     case 'parried':
+    case 'blocked':
     case 'hurt':
     case 'avoided': {
       const { id, kind } = event.attack;
@@ -26,20 +39,36 @@ export function reportOf(event: PlayerEvent): Report | undefined {
 }
 
 /** Health that a player loses by what they report. */
-export function damageOf(report: Report): number {
+export function costOf(report: Report): number {
   if (report.type === 'fell') return tuning.fall.damage;
-  if (report.type === 'answer' && report.result === 'hurt') return tuning.warden[report.kind].damage;
+  if (report.type === 'answer' && report.result === 'hurt') return damageOf(report.kind);
   return 0;
 }
 
-/** A player as the fight knows them, from what their own computer last said. */
+/** Who acts for a player: themselves, a stand-in, or nobody for the moment. */
+export type PlayedBy = 'person' | 'standIn' | 'nobody';
+
+/** One of the four on the team, as the fight knows them. */
 export interface Fighter extends PlayerState {
   seat: number;
   health: number;
-  /** In a menu, so the Warden leaves them alone. */
-  away: boolean;
-  /** Their computer has gone quiet. */
-  cutOff: boolean;
+  /** How much of a teammate's help they have had to get back up, from 0 to 1. */
+  revival: number;
+  /** The Warden leaves someone alone while nobody plays them. */
+  playedBy: PlayedBy;
+}
+
+/** A healer's circle on the ground. */
+export interface Circle extends Point {
+  id: number;
+  endsAt: number;
+}
+
+/** The latest Breaker, for everyone to see what it did. */
+export interface Break {
+  id: number;
+  seat: number;
+  damage: number;
 }
 
 export type Outcome = 'waiting' | 'fighting' | 'won' | 'lost';
@@ -56,8 +85,12 @@ const AFTERMATH = steps(2);
  */
 export class Fight {
   outcome: Outcome = 'waiting';
+  /** The Warden does nothing for as long as this is set. */
+  paused = false;
   /** Steps until the fight was over, or until now. */
   duration = 0;
+  circles: Circle[] = [];
+  lastBreak: Break | undefined;
   /** The steps on which parried rocks hit the Warden. */
   private returningRocks: number[] = [];
 
@@ -70,7 +103,7 @@ export class Fight {
 
   step(): void {
     this.time += 1;
-    if (this.outcome === 'fighting') this.fightOn();
+    if (this.outcome === 'fighting' && !this.paused) this.fightOn();
 
     const { warden, time } = this;
     warden.attacks = warden.attacks.filter(({ landsAt }) => time <= landsAt + AFTERMATH);
@@ -82,12 +115,15 @@ export class Fight {
   /** Takes in what a player's own computer decided. */
   settle(fighter: Fighter, report: Report): void {
     if (this.outcome !== 'fighting') return;
-    fighter.health = Math.max(0, fighter.health - damageOf(report));
-    if (report.type === 'hit') this.hurtWarden(tuning.attack.damage);
-    if (report.type !== 'answer') return;
+    const attack =
+      report.type === 'answer' && this.warden.attacks.find(({ id }) => id === report.attack);
+    // A stand-in may have answered it first, while they were taking over or handing back.
+    if (attack && attack.result) return;
+    fighter.health = Math.max(0, fighter.health - costOf(report));
+    if (report.type === 'hit') this.hit(fighter, report.behind);
+    if (report.type === 'skill') this.useSkill(fighter, report.behind, report.spot);
+    if (report.type !== 'answer' || !attack) return;
 
-    const attack = this.warden.attacks.find(({ id }) => id === report.attack);
-    if (!attack || attack.result) return;
     attack.result = report.result;
     if (attack.kind === 'rock' && attack.result === 'parried') {
       const returnsAt = attack.landsAt + steps(tuning.warden.rock.returnTime);
@@ -95,31 +131,116 @@ export class Fight {
     }
   }
 
+  private hit({ seat }: Fighter, behind: boolean): void {
+    const role = roleIn(seat);
+    this.hurtWarden(tuning.roles[role].damage * bonus(behind));
+    if (role === 'tank') holdAttention(this.warden, this.time);
+    if (role === 'subDps') this.crack(1);
+    if (role === 'healer') {
+      const hurt = mostHurt(this.fighters.filter((one) => one.seat !== seat));
+      if (hurt) heal(hurt, tuning.orbHealing);
+    }
+  }
+
+  private useSkill({ seat }: Fighter, behind: boolean, spot: Point): void {
+    const { warden, time } = this;
+    switch (roleIn(seat)) {
+      case 'tank':
+        // The Bulwark itself is part of the tank's state.
+        return holdAttention(warden, time);
+      case 'dps': {
+        const { damage, damagePerCrack } = tuning.breaker;
+        const dealt = (damage + damagePerCrack * warden.cracks) * bonus(behind);
+        warden.cracks = 0;
+        this.lastBreak = { id: (this.lastBreak?.id ?? 0) + 1, seat, damage: dealt };
+        return this.hurtWarden(dealt);
+      }
+      case 'subDps':
+        return this.crack(tuning.volley.cracks);
+      case 'healer': {
+        const id = 1 + Math.max(0, ...this.circles.map((circle) => circle.id));
+        this.circles.push({ id, ...spot, endsAt: time + steps(tuning.mend.duration) });
+      }
+    }
+  }
+
   private fightOn(): void {
     this.duration += 1;
-    const { warden, time } = this;
-    const targets = this.fighters.filter((one) => inPlay(one) && !one.away && !one.cutOff);
-    for (const one of targets) {
-      one.health = Math.min(tuning.health, one.health + tuning.untilRoles.healing * STEP);
+    const { warden, time, fighters } = this;
+    const targets = fighters.filter((one) => inPlay(one) && one.playedBy !== 'nobody');
+    for (const { seat, bulwarkLeft } of targets) {
+      if (roleIn(seat) === 'tank' && bulwarkLeft > 0) holdAttention(warden, time);
     }
     directWarden(warden, targets, time);
+    this.mend();
+    this.revive(targets);
 
     for (const at of this.returningRocks) {
       if (at === time) this.hurtWarden(tuning.warden.rock.returnDamage);
     }
     this.returningRocks = this.returningRocks.filter((at) => at > time);
 
-    const down = this.fighters.filter(({ health }) => health === 0);
-    const standing = this.fighters.filter(({ health, cutOff }) => health > 0 && !cutOff);
     if (warden.health === 0) {
       this.outcome = 'won';
       for (const attack of warden.attacks) attack.result ??= 'avoided';
-    } else if (down.length > 0 && standing.length === 0) {
+    } else if (fighters.every(({ health }) => health === 0)) {
       this.outcome = 'lost';
     }
+  }
+
+  /** Heals everyone who stands in a circle. */
+  private mend(): void {
+    this.circles = this.circles.filter(({ endsAt }) => endsAt > this.time);
+    const { radius, healingPerSecond } = tuning.mend;
+    for (const circle of this.circles) {
+      for (const fighter of this.fighters) {
+        if (inPlay(fighter) && apart(fighter.position, circle) <= radius) {
+          heal(fighter, healingPerSecond * STEP);
+        }
+      }
+    }
+  }
+
+  /** Gets everyone up who has had a teammate at their side for long enough. Without one, they slip back again. */
+  private revive(standing: Fighter[]): void {
+    const { reach, time, healerTime, health } = tuning.revive;
+    for (const fighter of this.fighters) {
+      if (fighter.health > 0 || fighter.respawnLeft > 0) {
+        fighter.revival = 0;
+        continue;
+      }
+      const helpers = standing.filter(({ position }) => apart(position, fighter.position) <= reach);
+      const healer = helpers.some(({ seat }) => roleIn(seat) === 'healer');
+      const change = STEP / (healer ? healerTime : time);
+      fighter.revival = Math.max(0, fighter.revival + (helpers.length > 0 ? change : -change));
+      if (fighter.revival < 1 - change / 2) continue;
+      fighter.revival = 0;
+      fighter.health = fullHealth(fighter.seat) * health;
+    }
+  }
+
+  private crack(count: number): void {
+    const { warden } = this;
+    warden.cracks = Math.min(tuning.mostCracks, warden.cracks + count);
   }
 
   private hurtWarden(damage: number): void {
     this.warden.health = Math.max(0, this.warden.health - damage);
   }
+}
+
+const bonus = (behind: boolean) => (behind ? 1 + tuning.behind.bonus : 1);
+
+const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function heal(fighter: Fighter, amount: number): void {
+  fighter.health = Math.min(fullHealth(fighter.seat), fighter.health + amount);
+}
+
+/** Whoever has the smallest share of their health left, out of those who can still be healed. A healer's orbs go to them. */
+export function mostHurt<T extends { seat: number; health: number }>(team: T[]): T | undefined {
+  const share = ({ seat, health }: T) => health / fullHealth(seat);
+  return team
+    .filter((one) => one.health > 0 && share(one) < 1)
+    .sort((a, b) => share(a) - share(b))[0];
 }

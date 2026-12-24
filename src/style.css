@@ -7,19 +7,23 @@
 
 /* The same colors as the figures, but light enough to read. */
 [data-seat='0'] {
-  --seat: #ffa24a;
+  --seat: #7fb0ff;
+  --badge: #3f7fd6;
 }
 
 [data-seat='1'] {
-  --seat: #7fb0ff;
+  --seat: #ffa24a;
+  --badge: #dd7612;
 }
 
 [data-seat='2'] {
   --seat: #c39bff;
+  --badge: #9460d8;
 }
 
 [data-seat='3'] {
   --seat: #4fd6bd;
+  --badge: #15917a;
 }
 
 * {
@@ -84,6 +88,33 @@ dl:not(.with-warden) > .warden {
   background: var(--fill);
 }
 
+.icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--badge);
+  color: #fff;
+  fill: currentcolor;
+}
+
+/* Seconds until something can be used again, or gold when it is ready. */
+.slot {
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 32px;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.16);
+}
+
+.slot.ready {
+  background: var(--gold);
+  color: #2a2208;
+  text-shadow: none;
+}
+
 /* While playing */
 
 #hud {
@@ -111,11 +142,42 @@ dl:not(.with-warden) > .warden {
   left: 50%;
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 14px;
+  gap: 6px 14px;
   align-items: center;
   /* Leaves room for the team and the parry counter beside it. */
-  width: min(560px, 100vw - 460px);
+  width: min(560px, 100vw - 540px);
   translate: -50%;
+  text-shadow: 0 0 4px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
+}
+
+#cracks-name {
+  justify-self: end;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+#cracks {
+  display: flex;
+  gap: 7px;
+}
+
+#cracks i {
+  width: 26px;
+  height: 9px;
+  border-radius: 3px;
+  background: rgb(8 14 20 / 0.6);
+  transform: skewX(-24deg);
+}
+
+#cracks i.open {
+  background: #ffb02e;
+  box-shadow: 0 0 8px #ffb02e;
+}
+
+/* All of them open is the moment for Breaker. */
+#cracks i.open:last-child,
+#cracks:has(i.open:last-child) i {
+  background: #ffe08a;
 }
 
 #team {
@@ -124,18 +186,26 @@ dl:not(.with-warden) > .warden {
   left: 16px;
   display: grid;
   gap: 8px;
-  width: 190px;
+  width: 250px;
 }
 
 #team li {
-  --fill: var(--seat);
-  padding: 7px 12px 10px;
+  --fill: #63c768;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
   border-radius: 8px;
   background: var(--panel);
 }
 
 #team li.away {
   opacity: 0.6;
+}
+
+#team li.down {
+  background: rgb(130 28 22 / 0.8);
 }
 
 #team p {
@@ -165,6 +235,40 @@ dl:not(.with-warden) > .warden {
   white-space: nowrap;
 }
 
+#help-needed span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+}
+
+#help-needed .icon {
+  width: 38px;
+  height: 38px;
+  outline: 3px solid #e0463a;
+}
+
+/* An arrow that turns around the sign. */
+#help-needed i {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 9px solid transparent;
+  border-left: 13px solid #e0463a;
+  border-right: 0;
+  transform: rotate(var(--turn)) translateX(32px);
+}
+
+#blow {
+  position: absolute;
+  opacity: 0;
+  color: #ffe08a;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 0 6px rgb(60 25 0 / 0.9), 0 2px 3px rgb(60 25 0 / 0.9);
+}
+
 #tags span {
   position: absolute;
   top: 0;
@@ -177,7 +281,6 @@ dl:not(.with-warden) > .warden {
 
 #aim {
   position: absolute;
-  top: 33%;
   left: 50%;
   width: 8px;
   height: 8px;
@@ -231,10 +334,10 @@ dl:not(.with-warden) > .warden {
   bottom: 20px;
   left: 50%;
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 18px;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 14px;
   align-items: center;
-  width: min(380px, 92vw);
+  width: min(480px, 92vw);
   padding: 10px 14px;
   translate: -50%;
 }
@@ -245,26 +348,17 @@ dl:not(.with-warden) > .warden {
   margin-bottom: 4px;
 }
 
-#dash {
-  width: 52px;
+#player-icon {
+  width: 40px;
+  height: 40px;
+}
+
+.action {
+  width: 54px;
   text-align: center;
 }
 
-#dash span {
-  display: grid;
-  place-items: center;
-  height: 32px;
-  border-radius: 7px;
-  background: rgb(255 255 255 / 0.16);
-}
-
-#dash.ready span {
-  background: var(--gold);
-  color: #2a2208;
-  text-shadow: none;
-}
-
-#dash small {
+.action small {
   font-weight: 400;
 }
 
@@ -337,33 +431,73 @@ h2 {
   gap: 16px;
 }
 
-#members {
+#roles {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
-#members:not(:has(li)) {
-  display: none;
-}
-
-#members li {
-  display: flex;
-  gap: 14px;
-  justify-content: space-between;
-  padding: 7px 12px;
-  border-left: 4px solid var(--seat);
-  border-radius: 4px;
+#roles button {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 12px;
+  border: 2px solid transparent;
+  border-radius: 8px;
   background: rgb(255 255 255 / 0.08);
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
 
-#members .name {
+#roles button:hover:enabled {
+  background: rgb(255 255 255 / 0.16);
+}
+
+#roles button[aria-pressed='true'] {
+  border-color: var(--seat);
+  background: rgb(255 255 255 / 0.14);
+}
+
+#roles .name {
   font-weight: 600;
 }
 
-#members .status,
+#roles .status,
 #invite-link label {
   color: var(--quiet);
+}
+
+#roles .icon {
+  grid-row: span 3;
+  align-self: start;
+  width: 36px;
+  height: 36px;
+}
+
+#roles :is(.job, .skill) {
+  grid-column: 2 / -1;
+  color: var(--quiet);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+/* What a skill does shows for the role that is picked. */
+#roles button[aria-pressed='false'] .skill {
+  display: none;
+}
+
+/* After a fight, the results matter more than what each role does. */
+:is([data-name='won'], [data-name='lost']) #roles :is(.job, .skill) {
+  display: none;
+}
+
+:is([data-name='won'], [data-name='lost']) #roles .icon {
+  grid-row: auto;
+  width: 28px;
+  height: 28px;
 }
 
 #invite-link div {
@@ -397,7 +531,7 @@ input[type='text'] {
 
 #help {
   display: grid;
-  gap: 18px;
+  gap: 16px;
 }
 
 section p + p {
@@ -408,7 +542,11 @@ section p + p {
 #results {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 6px 18px;
+  gap: 3px 18px;
+}
+
+#results {
+  row-gap: 6px;
 }
 
 #help dt,

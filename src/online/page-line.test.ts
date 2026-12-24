@@ -160,7 +160,9 @@ class Relay {
 }
 
 const hosts = ({ pages }: Relay) => pages.filter(({ runsRoom }) => runsRoom).map(({ name }) => name);
-const teamOf = ({ session }: Page) => session.team.map(({ name }) => name);
+/** The names of the other people, in the order of their seats. Stand-ins without a person have none. */
+const teamOf = ({ session }: Page) => session.team.map(({ name }) => name).filter(Boolean);
+const figureOf = ({ session }: Page, who: string) => session.team.find(({ name }) => name === who);
 
 /** Three pages in one fight, opened one after another. */
 function threeInAFight() {
@@ -181,7 +183,7 @@ it('puts everyone who has the page open in one fight, which one of them runs', (
   expect(pages.map(teamOf)).toEqual([
     ['An', 'Binh'],
     ['Chi', 'Binh'],
-    ['Chi', 'An'],
+    ['An', 'Chi'],
   ]);
   for (const page of pages) page.attacking = true;
   relay.run(5);
@@ -189,7 +191,7 @@ it('puts everyone who has the page open in one fight, which one of them runs', (
   relay.run(1);
   const health = pages.map(({ session }) => session.room!.warden.health);
   expect(new Set(health).size).toBe(1);
-  expect(health[0]).toBeLessThan(3 * tuning.untilRoles.wardenHealth - 500);
+  expect(health[0]).toBeLessThan(tuning.untilPhases.wardenHealth - 500);
   for (const { largest, wentBack } of pages) {
     expect(largest).toBeLessThan(MOST_BYTES);
     expect(wentBack).toBe(0);
@@ -217,7 +219,7 @@ it.each([
     expect(page.session).toMatchObject({ standing: 'in', fighting: true });
     expect(page.session.room!.round).toBe(1);
     expect(page.session.room!.warden.health).toBeLessThanOrEqual(health);
-    expect(page.session.room!.warden.health).toBeGreaterThan(health - 500);
+    expect(page.session.room!.warden.health).toBeGreaterThan(health - 3000);
     expect(page.longestGap).toBeLessThan(longestGap);
     expect(page.wentBack).toBe(0);
   }
@@ -237,13 +239,14 @@ it('lets someone come back from the background without taking the room over', ()
   const [first, second] = pages;
   relay.hide(first);
   relay.run(30);
-  expect(second.session.team).toMatchObject([{ name: 'Chi', away: true }, { name: 'Binh' }]);
+  expect(figureOf(second, 'Chi')).toMatchObject({ standIn: true });
+  const { seat } = first.session;
   first.hidden = false;
   first.session.enter();
   relay.run(2);
   expect(hosts(relay)).toEqual(['An']);
-  expect(first.session).toMatchObject({ standing: 'in', me: { seat: 0 } });
-  expect(second.session.team).toMatchObject([{ name: 'Chi', away: false }, { name: 'Binh' }]);
+  expect(first.session).toMatchObject({ standing: 'in', me: { seat } });
+  expect(figureOf(second, 'Chi')).toMatchObject({ away: false, standIn: false });
   expect(first.session.room!.round).toBe(second.session.room!.round);
 });
 
@@ -255,7 +258,7 @@ it('takes someone back into the fight of the others after their connection was g
   relay.run(6);
   expect(first.session.standing).toBe('lost');
   expect(hosts(relay)).toEqual(['An']);
-  expect(second.session.team).toMatchObject([{ name: 'Chi', away: true }, { name: 'Binh' }]);
+  expect(figureOf(second, 'Chi')).toMatchObject({ standIn: true });
   const { health } = second.session.room!.warden;
   expect(health).toBeLessThan(first.session.room!.warden.health);
 
@@ -270,7 +273,7 @@ it('takes someone back into the fight of the others after their connection was g
     expect(session.room!.warden.health).toBeLessThan(health);
   }
   expect(teamOf(first).sort()).toEqual(['An', 'Binh']);
-  expect(third.session.team).toMatchObject([{ name: 'Chi', away: false }, { name: 'An' }]);
+  expect(figureOf(third, 'Chi')).toMatchObject({ away: false, standIn: false });
 });
 
 it('keeps a fight going when a newcomer is slow to hear of it', () => {

@@ -1,9 +1,20 @@
+import { mixAngle } from '../math';
 import type { Point } from '../sim/arena';
 import type { Actions } from '../sim/player';
 import { radians, tuning } from '../tuning';
 import type { Look } from '../view/camera';
+import { aimDistance } from './aim';
 
-type Button = 'forward' | 'back' | 'left' | 'right' | 'jump' | 'dash' | 'attack' | 'parry';
+type Button =
+  | 'forward'
+  | 'back'
+  | 'left'
+  | 'right'
+  | 'jump'
+  | 'dash'
+  | 'attack'
+  | 'skill'
+  | 'parry';
 
 /** Keys go by their place on the keyboard, so the layout works in any language. */
 const BUTTONS: Record<string, Button> = {
@@ -12,6 +23,7 @@ const BUTTONS: Record<string, Button> = {
   KeyA: 'left',
   KeyD: 'right',
   Space: 'jump',
+  KeyE: 'skill',
   ShiftLeft: 'dash',
   ShiftRight: 'dash',
   Mouse0: 'attack',
@@ -59,6 +71,12 @@ export class Controls {
     this.look.tilt = radians(tuning.camera.tilt);
   }
 
+  /** Turns the view toward `direction` over about a second. */
+  easeTo(direction: Point, elapsed: number): void {
+    const turn = Math.atan2(direction.z, direction.x);
+    this.look.turn = mixAngle(this.look.turn, turn, 1 - Math.exp(-4 * elapsed));
+  }
+
   read(): Actions {
     const { held, pressed } = this;
     const aim = { x: Math.cos(this.look.turn), z: Math.sin(this.look.turn) };
@@ -67,7 +85,9 @@ export class Controls {
     return {
       move: { x: aim.x * ahead - aim.z * aside, z: aim.z * ahead + aim.x * aside },
       aim,
+      aimDistance: aimDistance(this.look.tilt),
       attack: held.has('attack') || pressed.has('attack'),
+      skill: pressed.has('skill'),
       parry: pressed.has('parry'),
       jump: pressed.has('jump'),
       dash: pressed.has('dash'),

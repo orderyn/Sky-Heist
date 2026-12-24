@@ -1,15 +1,18 @@
 import {
   BoxGeometry,
+  Color,
   CylinderGeometry,
   DodecahedronGeometry,
   Group,
   IcosahedronGeometry,
   type Line3,
-  type Mesh,
+  Matrix4,
+  Mesh,
   MeshBasicMaterial,
   type MeshLambertMaterial,
   Vector3,
 } from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp01, mix, smooth } from '../math';
 import type { Figure } from '../online/teammate';
 import { scatter } from '../random';
@@ -55,6 +58,18 @@ const BONE = 2.3;
 const FIST_TO_PLAYER = 1.2;
 const COLLAPSE_TIME = 2.6;
 const EYES = 0xffd23c;
+const GLOW = 0xffb02e;
+/** The middle of its chest, and half its size each way. */
+const CHEST = new Vector3(0.25, 4.25, 0);
+const CHEST_SIZE = new Vector3(1.9, 1.95, 2.65);
+/** Each crack as points on the chest: metres up, and degrees round. The same five are on three sides of it. */
+const CRACKS: [up: number, round: number][][] = [
+  [[5.3, 20], [4.9, 11], [4.65, 18], [4.2, 12]],
+  [[5.2, -17], [4.75, -10], [4.5, -19], [4.05, -15]],
+  [[4.05, 5], [3.7, -4], [3.4, 5], [3.05, 0]],
+  [[4.4, 38], [4, 31], [3.7, 38], [3.35, 30]],
+  [[4.35, -39], [3.95, -31], [3.6, -37], [3.3, -29]],
+];
 /** How solid a part is that hides the player. */
 const IN_THE_WAY = 0.16;
 /** Half the width of an arm in the picture. */
@@ -117,11 +132,16 @@ export class Giant {
   private readonly head = new Group();
   private readonly arms: Arm[];
   private readonly rock: Mesh;
+  private readonly cracks: Mesh[];
+  /** Brightens the cracks for a moment when there is a new one. */
+  private spark = 0;
+  private crackCount = 0;
   /** Which throw the rock belongs to, where it was let go, and where it was parried. */
   private thrown: { attack?: Attack; from?: Vector3; parriedAt?: Vector3 } = {};
 
   private readonly stone = new Stone();
   private readonly eyes = new MeshBasicMaterial({ color: EYES, transparent: true });
+  private readonly glow = new MeshBasicMaterial({ color: GLOW, transparent: true });
   private flash = 0;
   /** Seconds since it was beaten. */
   private beatenFor = 0;
@@ -161,8 +181,13 @@ export class Giant {
     }
     add(figure, new CylinderGeometry(1.6, 2.3, 3.1, 7), medium, 0, 1.35, 0);
 
-    const chest = add(torso, new IcosahedronGeometry(1, 1), light, 0.25, 4.25 - WAIST, 0);
-    chest.scale.set(1.9, 1.95, 2.65);
+    const chest = add(torso, new IcosahedronGeometry(1, 1), light, CHEST.x, CHEST.y - WAIST, 0);
+    chest.scale.copy(CHEST_SIZE);
+    this.cracks = CRACKS.map((points) => {
+      const mesh = new Mesh(crackGeometry(points), this.glow);
+      torso.add(mesh);
+      return mesh;
+    });
     add(torso, new CylinderGeometry(0.75, 0.95, 1.1, 7), medium, 0.5, 6 - WAIST, 0);
 
     head.position.set(1, 6.95 - WAIST, 0);
@@ -216,7 +241,7 @@ export class Giant {
    * drawn, so that a hit and a parry always meet. Whatever stands in `sight`,
    * the line from the camera to the player, fades.
    */
-  pose({ attacks, me, team, heading, beaten }: Picture, sight: Line3, elapsed: number): void {
+  pose({ attacks, me, team, heading, beaten, cracks }: Picture, sight: Line3, elapsed: number): void {
     const { figure, torso } = this;
     figure.rotation.y = -heading;
     const breath = Math.sin(me.time * STEP * 1.6);
@@ -248,6 +273,9 @@ export class Giant {
       const fist = this.placeArm(arm, pose, breath * 0.06);
       if (arm.kind === 'rock') this.placeRock(latest, fist);
     }
+    if (cracks > this.crackCount) this.spark = 1;
+    this.crackCount = cracks;
+    this.cracks.forEach((crack, index) => (crack.visible = index < cracks && !beaten));
     this.color(sight, elapsed);
   }
 
@@ -361,12 +389,36 @@ export class Giant {
     across.start.y = across.end.y = 0;
     const hides = gapTo(across, new Vector3()) < tuning.warden.radius - 0.1;
     this.stone.color(hides, this.flash, elapsed);
-    this.eyes.opacity = this.stone.opacity;
+    this.eyes.opacity = this.glow.opacity = this.stone.opacity;
+    this.spark *= Math.exp(-6 * elapsed);
+    this.glow.color.set(GLOW).lerp(new Color(0xffffff), this.spark);
     for (const { stone, points } of this.arms) {
       const reachesIn = points.some((point) => gapTo(sight, point) < ARM_ROOM);
       stone.color(hides || reachesIn, this.flash, elapsed);
     }
   }
+}
+
+/** A jagged line of light across the chest, three times around it, so that it is never out of sight. */
+function crackGeometry(points: [up: number, round: number][]) {
+  const at = ([up, round]: [number, number], side: number) => {
+    const angle = radians(round + side * 120);
+    const level = Math.sqrt(Math.max(0, 1 - ((up - CHEST.y) / CHEST_SIZE.y) ** 2));
+    const [x, z] = [Math.cos(angle), Math.sin(angle)];
+    // Just above the stone, whose flat faces lie a little inside the round shape.
+    const out = (level / Math.hypot(x / CHEST_SIZE.x, z / CHEST_SIZE.z)) * 0.985;
+    return new Vector3(CHEST.x + x * out, up - WAIST, z * out);
+  };
+  const line = new Mesh();
+  const pieces = [0, 1, 2].flatMap((side) =>
+    points.slice(1).map((point, i) => {
+      stretchBetween(line, at(points[i]!, side), at(point, side));
+      const thin = i === points.length - 2 ? 0.035 : 0.075;
+      line.updateMatrix();
+      return new CylinderGeometry(0.075, thin, 1, 5).applyMatrix4(new Matrix4().copy(line.matrix));
+    }),
+  );
+  return mergeGeometries(pieces);
 }
 
 /** Finds the pose at a time by easing between the frames on either side of it. */

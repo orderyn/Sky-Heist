@@ -10,12 +10,19 @@ import {
   returnToIsland,
   standStill,
 } from './player';
-import { type Attack, distanceFromWarden, swipeReaches } from './warden';
+import { type Attack, distanceFromWarden, isBehind, swipeReaches } from './warden';
 
 /** Something that happened to a player, or that they did. */
 export type PlayerEvent =
-  | { type: 'swing'; hit: boolean }
+  /** The player used the attack of their role. `behind` is for a DPS who stands behind the target. */
+  | { type: 'attacked'; hit: boolean; behind: boolean }
+  /** The same for the skill. `spot` is where a healer puts their circle. */
+  | { type: 'skill'; behind: boolean; spot: Point }
+  /** There was nothing in reach for the skill to hit, so it was not used up. */
+  | { type: 'outOfReach' }
   | { type: 'parried'; attack: Attack }
+  /** A Bulwark took the hit. */
+  | { type: 'blocked'; attack: Attack }
   /** `early` means the player did press parry, but too soon. */
   | { type: 'hurt'; attack: Attack; early: boolean }
   | { type: 'avoided'; attack: Attack }
@@ -31,9 +38,12 @@ export interface Surroundings {
   /** The step on the fight's clock. */
   time: number;
   arena: Arena;
+  /** The direction the Warden faces. */
+  heading: number;
   /** The attacks on this player. */
   attacks: Attack[];
-  teammates: PlayerState['position'][];
+  /** Everyone else who is standing. */
+  teammates: PlayerState[];
   /** False before a fight and after it, when the Warden cannot be hurt. */
   fighting: boolean;
 }
@@ -46,6 +56,8 @@ const LATE = steps(0.3);
  * turn a well-timed parry into a hit.
  */
 export function stepPlayer(player: Player, asked: Actions, around: Surroundings): PlayerEvent[] {
+  const { parryWindow } = tuning.roles[player.role];
+  player.skillCooldown = countDown(player.skillCooldown);
   if (player.respawnLeft > 0) {
     player.respawnLeft -= 1;
     if (player.respawnLeft > 0) return land(player, around);
@@ -60,18 +72,15 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   player.sinceHurt += 1;
 
   if (actions.parry && player.parryLeft === 0) {
-    player.parryLeft = steps(tuning.parry.window);
+    player.parryLeft = steps(parryWindow);
+    player.bulwarkLeft = 0;
     if (player.sinceHurt <= LATE) events.push({ type: 'late' });
   }
-  player.attackCooldown = countDown(player.attackCooldown);
-  if (actions.attack && player.attackCooldown === 0 && player.parryLeft === 0) {
-    player.attackCooldown = steps(tuning.attack.interval);
-    const hit = around.fighting && bladeReachesWarden(player.position, actions.aim);
-    events.push({ type: 'swing', hit });
-  }
+  events.push(...strike(player, actions, around));
 
   movePlayer(player, actions, around.arena);
-  makeWay(player.position, around.teammates);
+  // Someone who is down stays where they are, or whoever comes to help would push them along.
+  if (player.health > 0) makeWay(player.position, around.teammates);
   if (player.position.y < -tuning.fall.depth) {
     player.respawnLeft = steps(tuning.fall.respawnDelay);
     player.health = Math.max(0, player.health - tuning.fall.damage);
@@ -79,20 +88,85 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   }
 
   events.push(...land(player, around));
+  if (!inPlay(player)) player.bulwarkLeft = 0;
 
   // A parry that runs out has cancelled nothing, and leaves the player stuck.
   if (player.parryLeft > 0) {
     player.parryLeft -= 1;
     if (player.parryLeft === 0) {
       player.stuckLeft = steps(tuning.parry.missPenalty);
-      if (player.sinceHurt > LATE + steps(tuning.parry.window)) events.push({ type: 'missed' });
+      if (player.sinceHurt > LATE + steps(parryWindow)) events.push({ type: 'missed' });
     }
   }
   return events;
 }
 
+/** Uses the attack and the skill of the player's role, if they ask for it and can. */
+function strike(player: Player, actions: Actions, around: Surroundings): PlayerEvent[] {
+  const { role, position } = player;
+  const { interval, reach, skillWait } = tuning.roles[role];
+  const events: PlayerEvent[] = [];
+  const behind = role === 'dps' && isBehind(position, around.heading);
+  player.attackCooldown = countDown(player.attackCooldown);
+  player.bulwarkLeft = countDown(player.bulwarkLeft);
+  if (player.parryLeft > 0) return events;
+
+  if (actions.skill && player.bulwarkLeft > 0) {
+    player.bulwarkLeft = 0;
+  } else if (actions.skill && player.skillCooldown === 0 && around.fighting) {
+    const needsTarget = role === 'dps' || role === 'subDps';
+    const arc = role === 'subDps' ? tuning.volley.arc : tuning.lockOn;
+    if (needsTarget && !reaches(position, actions.aim, reach, arc)) {
+      events.push({ type: 'outOfReach' });
+    } else {
+      player.skillCooldown = steps(skillWait);
+      if (role === 'tank') player.bulwarkLeft = steps(tuning.bulwark.duration);
+      events.push({ type: 'skill', behind, spot: spotOf(position, actions, around.teammates) });
+    }
+  }
+
+  // The tank holds the Bulwark with both hands.
+  if (actions.attack && player.attackCooldown === 0 && player.bulwarkLeft === 0) {
+    player.attackCooldown = steps(interval);
+    const hit = around.fighting && reaches(position, actions.aim, reach);
+    events.push({ type: 'attacked', hit, behind });
+  }
+  return events;
+}
+
+/**
+ * Where a healer's circle goes: on the spot they point at, or as far that way
+ * as they can reach, but never on the Warden. It locks on to a teammate who is
+ * near that spot, or anywhere in reach when the healer points past them.
+ */
+export function spotOf(from: Point, { aim, aimDistance }: Actions, teammates: { position: Point }[]): Point {
+  const { distance: reach, radius } = tuning.mend;
+  const distance = Math.min(aimDistance, reach, distanceToRock(from, aim));
+  const spot = { x: from.x + aim.x * distance, z: from.z + aim.z * distance };
+
+  const offsets = teammates.flatMap(({ position }) => {
+    const away = { x: position.x - from.x, z: position.z - from.z };
+    const far = Math.hypot(away.x, away.z);
+    const off = Math.acos(Math.min(1, (away.x * aim.x + away.z * aim.z) / far));
+    const isNear = Math.hypot(position.x - spot.x, position.z - spot.z) <= radius;
+    const isAimedAt = off <= radians(tuning.lockOn) && far <= reach;
+    return isAimedAt && (isNear || aimDistance >= reach) ? [{ position, off }] : [];
+  });
+  const [closest] = offsets.sort((a, b) => a.off - b.off);
+  return closest ? { x: closest.position.x, z: closest.position.z } : spot;
+}
+
+/** How far it is along `aim` until a circle would be mostly under the Warden. */
+function distanceToRock({ x, z }: Point, aim: Point): number {
+  const edge = tuning.warden.radius + tuning.body.radius;
+  const toClosest = -(x * aim.x + z * aim.z);
+  const aside = Math.abs(x * aim.z - z * aim.x);
+  if (toClosest < 0 || aside >= edge) return Infinity;
+  return Math.max(0, toClosest - Math.sqrt(edge * edge - aside * aside));
+}
+
 /** Decides how the attacks that land on this step end for the player. */
-function land(player: Player, { attacks, time }: Surroundings): PlayerEvent[] {
+function land(player: Player, { attacks, teammates, time }: Surroundings): PlayerEvent[] {
   const landing = attacks.filter(({ landsAt, result }) => landsAt === time && !result);
   return landing.map((attack): PlayerEvent => {
     if (!inPlay(player) || (attack.kind === 'swipe' && !swipeReaches(player.position))) {
@@ -104,16 +178,38 @@ function land(player: Player, { attacks, time }: Surroundings): PlayerEvent[] {
       player.parryLeft = 0;
       return { type: 'parried', attack };
     }
+    if ([player, ...teammates].some((one) => shelters(one, player.position))) {
+      attack.result = 'blocked';
+      return { type: 'blocked', attack };
+    }
     attack.result = 'hurt';
-    player.health = Math.max(0, player.health - tuning.warden[attack.kind].damage);
+    player.health = Math.max(0, player.health - damageOf(attack.kind));
     player.sinceHurt = 0;
     return { type: 'hurt', attack, early: player.stuckLeft > 0 };
   });
 }
 
+export const damageOf = (kind: Attack['kind']) =>
+  tuning.warden[kind].damage * tuning.untilPhases.damage;
+
+/** Whether the Bulwark of `tank` stands between the Warden and someone at `position`. */
+export function shelters({ position: at, facing, bulwarkLeft }: PlayerState, position: Point): boolean {
+  if (bulwarkLeft === 0) return false;
+  const { ahead, width } = tuning.bulwark;
+  const shield = { x: at.x + facing.x * ahead, z: at.z + facing.z * ahead };
+  // How far it is through the shield from the Warden, in the middle, and from there on to the person.
+  const toShield = shield.x * facing.x + shield.z * facing.z;
+  const toPerson = position.x * facing.x + position.z * facing.z;
+  if (toShield >= 0 || toPerson > toShield) return false;
+  const portion = toShield / toPerson;
+  const aside =
+    (position.z * portion - shield.z) * facing.x - (position.x * portion - shield.x) * facing.z;
+  return Math.abs(aside) <= width / 2;
+}
+
 /** Players are solid: two that overlap each give way by half. */
-function makeWay(position: Player['position'], teammates: Player['position'][]): void {
-  for (const other of teammates) {
+function makeWay(position: PlayerState['position'], teammates: PlayerState[]): void {
+  for (const { position: other } of teammates) {
     if (Math.abs(position.y - other.y) >= tuning.body.height) continue;
     const dx = position.x - other.x;
     const dz = position.z - other.z;
@@ -125,12 +221,15 @@ function makeWay(position: Player['position'], teammates: Player['position'][]):
   }
 }
 
-/** The Warden fills a wide angle up close, so the aim only has to fall near its edge. */
-export function bladeReachesWarden(position: Point, aim: Point): boolean {
+/**
+ * Whether someone who aims along `aim` hits the Warden. It fills a wide angle
+ * up close, so the aim only has to fall within `arc` degrees of its edge.
+ */
+export function reaches(position: Point, aim: Point, reach: number, arc = tuning.lockOn): boolean {
   const { x, z } = position;
-  if (distanceFromWarden(position) > tuning.attack.reach) return false;
+  if (distanceFromWarden(position) > reach) return false;
   const distance = Math.hypot(x, z);
   const off = Math.acos(Math.max(-1, Math.min(1, -(aim.x * x + aim.z * z) / distance)));
   const edge = Math.asin(Math.min(1, tuning.warden.radius / distance));
-  return off <= edge + radians(tuning.attack.lockOn);
+  return off <= edge + radians(arc);
 }

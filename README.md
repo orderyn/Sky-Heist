@@ -2,7 +2,7 @@
 
 A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
 
-This is step 2 of the build: up to four players online, all with the DPS blade, against a Warden that only swipes and throws rocks. The four roles and the breaking ground come in later steps.
+This is step 3 of the build: the four roles with their attacks and skills, cracks, reviving, and stand-ins for the roles that nobody plays. The Warden still only swipes and throws rocks. Its big attacks and the breaking ground come in later steps.
 
 The repository is named after an earlier idea for the game.
 
@@ -17,6 +17,19 @@ npm run dev
 ```
 
 Then open the address it prints. `npm test` checks the rules of the fight, the online play and the server.
+
+## The four roles
+
+A fight always has all four. The computer plays every role that nobody picked, so any role can be tried alone.
+
+| Role | Attack | Skill |
+| --- | --- | --- |
+| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks every hit on the people behind it |
+| DPS | Blade. Half as much damage again from behind | Breaker: one heavy blow that shatters the cracks, for 100 more damage each |
+| Sub-DPS | Bow. Every arrow leaves a crack in the Warden, up to five | Volley: three cracks at once |
+| Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle on the ground that heals everyone in it |
+
+A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time. The fight is lost when all four are down.
 
 ## Play with friends
 
@@ -43,6 +56,7 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 | Look and aim | Mouse |
 | Attack | Hold the left button |
 | Parry | Right button |
+| Skill | E |
 | Move | W A S D |
 | Dash | Shift |
 | Jump | Space |
@@ -50,13 +64,13 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 
 A gold ring closes on you before every hit. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
 
-## Until the roles are built
+## Until the big attacks are built
 
-The full fight is meant for a tank, a healer and two damage dealers. For now the Warden has a tenth of its full health for each player, and everyone's health slowly comes back. Both numbers are under `untilRoles` in `src/tuning.ts`.
+The full fight is meant to have three phases and five big attacks. For now the Warden has half its full health and its ordinary hits do double damage. Both numbers are under `untilPhases` in `src/tuning.ts`.
 
 ## How it stays fair with lag
 
-Each player's own computer decides where that player is and whether they parried, dodged or hit, so lag cannot turn a well-timed parry into a hit. The room decides what the Warden does, how much health everyone has and how the fight ends. It settles every attack a moment before the attack starts, so the full warning still shows when messages are slow.
+Each player's own computer decides where that player is and whether they parried, dodged or hit, so lag cannot turn a well-timed parry into a hit. The room decides what the Warden does, how much health everyone has, how many cracks there are and how the fight ends. It also plays the stand-ins, which take over from anyone who loses the connection or keeps a menu open for three seconds. It settles every attack a moment before the attack starts, so the full warning still shows when messages are slow.
 
 The start menu has a switch that adds 150 ms of lag, to try this out alone.
 

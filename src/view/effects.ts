@@ -1,5 +1,6 @@
 import {
   BufferGeometry,
+  CircleGeometry,
   Color,
   DoubleSide,
   Float32BufferAttribute,
@@ -14,8 +15,12 @@ import {
   Vector3,
 } from 'three';
 import { clamp01, mix, type Place } from '../math';
+import type { Figure } from '../online/teammate';
+import type { Point } from '../sim/arena';
+import type { Circle } from '../sim/fight';
+import { roleIn } from '../sim/roles';
 import { type Attack, swipeReaches } from '../sim/warden';
-import { steps, tuning } from '../tuning';
+import { STEP, steps, tuning } from '../tuning';
 
 const GOLD = 0xffd23c;
 const SEGMENTS = 64;
@@ -39,7 +44,9 @@ class Band {
     this.mesh.frustumCulled = false;
   }
 
-  draw(radius: number, width: number, opacity: number): void {
+  /** `portion` is how much of the way round it goes. */
+  draw(radius: number, width: number, opacity: number, portion = 1): void {
+    this.mesh.geometry.setDrawRange(0, Math.round(SEGMENTS * portion) * 6);
     const position = this.mesh.geometry.getAttribute('position');
     for (let i = 0; i <= SEGMENTS; i++) {
       const angle = (i / SEGMENTS) * Math.PI * 2;
@@ -72,10 +79,11 @@ export class Warnings {
     for (const { line, edge } of this.closing) this.group.add(edge.mesh, line.mesh);
   }
 
-  /** `attacks` are the ones on the player, who is at `at` at this `time`. */
-  draw(attacks: Attack[], at: Place, time: number): void {
+  /** `attacks` are the ones on this player. */
+  draw(attacks: Attack[], { at, time, seat }: Figure): void {
     const { warning } = tuning.warden;
-    const { cue, window } = tuning.parry;
+    const { cue } = tuning.parry;
+    const { parryWindow } = tuning.roles[roleIn(seat)];
     const coming = attacks
       .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
       .sort((a, b) => a.landsAt - b.landsAt);
@@ -94,7 +102,7 @@ export class Warnings {
       const radius = mix(FEET, FAR, portion);
       line.draw(radius, 0.2, opacity);
       edge.draw(radius, 0.34, opacity * 0.4);
-      line.mesh.material.color.set(left <= steps(window) ? 0xffffff : GOLD);
+      line.mesh.material.color.set(left <= steps(parryWindow) ? 0xffffff : GOLD);
     });
     this.feet.mesh.visible = strongest > 0;
     this.feet.draw(FEET, 0.09, strongest * 0.95);
@@ -119,6 +127,89 @@ export class ParryBurst {
       const eased = 1 - (1 - portion) ** 3;
       this.band.draw(mix(0.6, 3.4, eased), mix(0.5, 0.05, eased), 1 - portion);
     }
+  }
+}
+
+const HEALING = 0x7dffa8;
+/** Lies just above the tiles, and above the circles that were drawn before it. */
+const ON_GROUND = 0.045;
+
+/** The healers' circles on the ground. */
+export class Circles {
+  readonly group = new Group();
+  private readonly shown: { edge: Band; wave: Band; ground: Mesh<CircleGeometry, MeshBasicMaterial> }[] = [];
+
+  draw(circles: Circle[], time: number): void {
+    while (this.shown.length < circles.length) this.shown.push(this.add());
+    const { radius, duration } = tuning.mend;
+    this.shown.forEach(({ edge, wave, ground }, index) => {
+      const circle = circles[index];
+      edge.mesh.visible = wave.mesh.visible = ground.visible = circle !== undefined;
+      if (!circle) return;
+      const left = (circle.endsAt - time) * STEP;
+      const grown = 1 - (1 - clamp01((duration - left) / 0.25)) ** 3;
+      const strength = clamp01(left / 0.6);
+      for (const { position } of [edge.mesh, wave.mesh, ground]) {
+        position.set(circle.x, ON_GROUND, circle.z);
+      }
+      ground.scale.setScalar(Math.max(0.01, grown));
+      ground.material.opacity = 0.32 * strength;
+      edge.draw(radius * grown, 0.16, 0.95 * strength);
+      const beat = (Math.max(0, left) * 0.9) % 1;
+      wave.draw(radius * grown * (1 - beat), 0.1, 0.55 * beat * strength);
+    });
+  }
+
+  private add() {
+    const [edge, wave] = [new Band(HEALING, 3), new Band(0xffffff, 3)];
+    const ground = new Mesh(
+      new CircleGeometry(tuning.mend.radius, 48).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ color: HEALING, transparent: true, depthWrite: false }),
+    );
+    ground.renderOrder = 2;
+    this.group.add(ground, edge.mesh, wave.mesh);
+    return { edge, wave, ground };
+  }
+}
+
+/** Shows a healer where their circle would go. */
+export class Preview {
+  readonly band = new Band(0xd8ffe6, 3);
+
+  draw(spot: Point | undefined): void {
+    this.band.mesh.visible = spot !== undefined;
+    if (!spot) return;
+    this.band.mesh.position.set(spot.x, ON_GROUND, spot.z);
+    this.band.draw(tuning.mend.radius, 0.09, 0.6);
+  }
+}
+
+/** Rings around everyone who is down: how close a teammate has to be, and how far along they are. */
+export class Revivals {
+  readonly group = new Group();
+  private readonly rings = Array.from({ length: 4 }, () => ({
+    reach: new Band(0xffffff, 3),
+    progress: new Band(HEALING, 4),
+  }));
+
+  constructor() {
+    for (const { reach, progress } of this.rings) this.group.add(reach.mesh, progress.mesh);
+  }
+
+  draw(figures: Figure[]): void {
+    const down = figures.filter(({ health, state }) => health === 0 && state.respawnLeft === 0);
+    this.rings.forEach(({ reach, progress }, index) => {
+      const figure = down[index];
+      reach.mesh.visible = progress.mesh.visible = figure !== undefined;
+      if (!figure) return;
+      const { at, time, revival } = figure;
+      for (const { position } of [reach.mesh, progress.mesh]) {
+        position.set(at.x, Math.max(0, at.y) + ON_GROUND, at.z);
+      }
+      const pulse = 0.55 + 0.3 * Math.sin(time * STEP * 5);
+      reach.draw(tuning.revive.reach, 0.12, revival > 0 ? 0.35 : pulse);
+      progress.draw(tuning.revive.reach, 0.26, 1, revival);
+    });
   }
 }
 

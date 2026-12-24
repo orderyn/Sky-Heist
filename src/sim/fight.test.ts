@@ -4,14 +4,17 @@ import { STEP, steps, tuning } from '../tuning';
 import { Duel } from './duel';
 import { Fight, type Fighter } from './fight';
 import { createPlayer } from './player';
+import { fullHealth, type Role, ROLES, roleIn } from './roles';
 import { type AttackKind, createWarden } from './warden';
+
+const DPS_HEALTH = tuning.roles.dps.health;
 
 describe('the Warden', () => {
   /** Keeps the player alive so that a long run can be watched. */
   const endure = (duel: Duel, seconds: number) => {
     const landings: { kind: AttackKind; at: number }[] = [];
     for (let i = 0; i < steps(seconds); i++) {
-      duel.health = tuning.health;
+      duel.health = DPS_HEALTH;
       duel.run(1);
       for (const { kind, landsAt } of duel.warden.attacks) {
         if (landsAt === duel.fight.time) landings.push({ kind, at: landsAt });
@@ -41,7 +44,7 @@ describe('the Warden', () => {
     const duel = new Duel(1);
     const known = new Set<number>();
     for (let i = 0; i < steps(60); i++) {
-      duel.health = tuning.health;
+      duel.health = DPS_HEALTH;
       duel.run(1);
       for (const { id, startsAt, landsAt } of duel.warden.attacks) {
         if (known.has(id)) continue;
@@ -63,7 +66,7 @@ describe('the Warden', () => {
       duel.run(1);
       const { health } = duel.player;
       duel.run(1);
-      expect(duel.player.health).toBeCloseTo(health - damage, 0);
+      expect(duel.player.health).toBe(health - damage * tuning.untilPhases.damage);
     }
   });
 
@@ -73,7 +76,7 @@ describe('the Warden', () => {
     const swipe = duel.attackIn('swipe', 1);
     expect(duel.run(5)).toMatchObject([{ type: 'avoided' }]);
     expect(swipe.result).toBe('avoided');
-    expect(duel.player.health).toBe(tuning.health);
+    expect(duel.player.health).toBe(DPS_HEALTH);
 
     const kinds = new Set(endure(new Duel(outOfReach), 20).map(({ kind }) => kind));
     expect([...kinds]).toEqual(['rock']);
@@ -107,34 +110,41 @@ const bound = (duel: Duel) => ({
   run: (count: number) => duel.run(count),
 });
 
+/** Four players, or fewer, who do nothing by themselves. */
+const fighterAt = (role: Role, x: number, z: number): Fighter => ({
+  ...createPlayer({ x, z }, role),
+  seat: ROLES.indexOf(role),
+  revival: 0,
+  playedBy: 'person',
+});
+
+function teamFight(...fighters: Fighter[]) {
+  const warden = createWarden(1e9, { x: 1, z: 0 }, scatter(7));
+  const fight = new Fight(0, warden, fighters);
+  fight.outcome = 'fighting';
+  const run = (seconds: number, eachStep = () => {}) => {
+    for (let i = 0; i < steps(seconds); i++) {
+      fight.step();
+      for (const one of fighters) if (one.health > 0) one.health = fullHealth(one.seat);
+      eachStep();
+    }
+  };
+  return { fight, warden, run };
+}
+
 describe('a team', () => {
-  const fighterAt = (seat: number, x: number, z: number): Fighter => {
-    const player = createPlayer({ x, z });
-    return { ...player, seat, away: false, cutOff: false };
-  };
-  const teamFight = (...fighters: Fighter[]) => {
-    const warden = createWarden(1e9, { x: 1, z: 0 }, scatter(7));
-    const fight = new Fight(0, warden, fighters);
-    fight.outcome = 'fighting';
-    const run = (seconds: number, eachStep = () => {}) => {
-      for (let i = 0; i < steps(seconds); i++) {
-        fight.step();
-        for (const fighter of fighters) if (fighter.health > 0) fighter.health = tuning.health;
-        eachStep();
-      }
-    };
-    return { fight, warden, run };
-  };
   const targetsOf = (kind: AttackKind, { warden, run }: ReturnType<typeof teamFight>, seconds: number) => {
-    const targets = new Map<number, number>();
+    const targets = new Map<number, Role>();
     run(seconds, () => {
-      for (const attack of warden.attacks) if (attack.kind === kind) targets.set(attack.id, attack.target);
+      for (const { id, kind: one, target } of warden.attacks) {
+        if (one === kind) targets.set(id, roleIn(target));
+      }
     });
     return [...targets.values()];
   };
 
   it('is watched one at a time, starting with the nearest', () => {
-    const [near, far] = [fighterAt(0, 4, 0), fighterAt(1, -6, 0)];
+    const [near, far] = [fighterAt('dps', 4, 0), fighterAt('tank', -6, 0)];
     const { warden, run } = teamFight(near, far);
     run(1);
     expect(Math.cos(warden.heading)).toBeCloseTo(1);
@@ -144,7 +154,7 @@ describe('a team', () => {
   });
 
   it('does not make the Warden dither between two players who are equally near', () => {
-    const [left, right] = [fighterAt(0, 4, 0), fighterAt(1, -4, 0)];
+    const [left, right] = [fighterAt('dps', 4, 0), fighterAt('subDps', -4, 0)];
     const team = teamFight(left, right);
     let turns = 0;
     let last = team.warden.heading;
@@ -161,50 +171,74 @@ describe('a team', () => {
     expect(turns).toBeLessThanOrEqual(10 / tuning.warden.swipe.interval + 1);
   });
 
-  it('gets rocks thrown at everyone in turn, by chance', () => {
-    const fighters = [0, 1, 2, 3].map((seat) => fighterAt(seat, 8 - seat, 3 * seat));
+  it('gets rocks thrown at everyone but the tank, by chance', () => {
+    const fighters = ROLES.map((role, seat) => fighterAt(role, 8 - seat, 3 * seat));
     const targets = targetsOf('rock', teamFight(...fighters), 400);
-    for (const { seat } of fighters) {
-      const share = targets.filter((target) => target === seat).length / targets.length;
-      expect(share).toBeGreaterThan(0.12);
-      expect(share).toBeLessThan(0.4);
+    for (const role of ['dps', 'subDps', 'healer'] as const) {
+      const share = targets.filter((target) => target === role).length / targets.length;
+      expect(share).toBeGreaterThan(0.2);
+      expect(share).toBeLessThan(0.5);
     }
+    expect(targets).not.toContain('tank');
+    const alone = teamFight(fighterAt('tank', 9, 0));
+    expect(targetsOf('rock', alone, 20)).toContain('tank');
   });
 
-  it('is safe from the Warden while in a menu or cut off', () => {
-    for (const absent of ['away', 'cutOff'] as const) {
-      const [here, gone] = [fighterAt(0, 8, 0), fighterAt(1, 4, 0)];
-      gone[absent] = true;
-      const team = teamFight(here, gone);
-      expect(new Set(targetsOf('rock', team, 30))).toEqual(new Set([0]));
-      expect(targetsOf('swipe', team, 30)).toEqual([]);
-    }
+  it('is safe from the Warden while nobody plays', () => {
+    const [here, gone] = [fighterAt('dps', 8, 0), fighterAt('subDps', 4, 0)];
+    gone.playedBy = 'nobody';
+    const team = teamFight(here, gone);
+    expect(new Set(targetsOf('rock', team, 30))).toEqual(new Set(['dps']));
+    expect(targetsOf('swipe', team, 30)).toEqual([]);
   });
 
-  it('loses once nobody who is still connected can stand', () => {
-    const [first, second] = [fighterAt(0, 8, 0), fighterAt(1, 6, 0)];
-    const { fight, run } = teamFight(first, second);
-    first.health = 0;
-    second.away = true;
-    run(1);
+  it('loses once all of them are down', () => {
+    const fighters = ROLES.map((role, seat) => fighterAt(role, 8, 3 * seat));
+    const { fight, run } = teamFight(...fighters);
+    for (const one of fighters.slice(1)) one.health = 0;
+    run(0.5);
     expect(fight.outcome).toBe('fighting');
-    second.cutOff = true;
+    fighters[0]!.health = 0;
     run(0.1);
     expect(fight.outcome).toBe('lost');
   });
 });
 
-describe('health', () => {
-  it('comes back slowly while nobody can heal, and never past full', () => {
-    const duel = new Duel(6).calm();
-    duel.fight.settle(duel.fight.fighters[0]!, { type: 'fell' });
-    duel.run(steps(2));
-    const { healing } = tuning.untilRoles;
-    expect(duel.player.health).toBeCloseTo(tuning.health - tuning.fall.damage + 2 * healing);
-    duel.run(steps(60));
-    expect(duel.player.health).toBe(tuning.health);
+describe('the Warden’s attention', () => {
+  const lookingAt = ({ warden }: ReturnType<typeof teamFight>, { position: { x, z } }: Fighter) =>
+    Math.cos(warden.heading - Math.atan2(z, x));
+
+  it('stays on the tank for 4 s after each of their hits', () => {
+    const [tank, dps] = [fighterAt('tank', -5, 0), fighterAt('dps', 4, 0)];
+    const team = teamFight(tank, dps);
+    // It would finish a swipe that is under way before it looks elsewhere.
+    team.warden.swipeCooldown = Infinity;
+    team.run(1);
+    expect(lookingAt(team, dps)).toBeCloseTo(1);
+    team.fight.settle(dps, { type: 'hit', behind: false });
+    team.run(0.5);
+    expect(lookingAt(team, dps)).toBeCloseTo(1);
+
+    team.fight.settle(tank, { type: 'hit', behind: false });
+    team.run(2);
+    expect(lookingAt(team, tank)).toBeCloseTo(1);
+    team.run(1.9);
+    expect(lookingAt(team, tank)).toBeCloseTo(1);
+    team.run(2);
+    expect(lookingAt(team, dps)).toBeCloseTo(1);
   });
 
+  it('stays on the tank for as long as the Bulwark is up', () => {
+    const [tank, dps] = [fighterAt('tank', -5, 0), fighterAt('dps', 4, 0)];
+    const team = teamFight(tank, dps);
+    tank.bulwarkLeft = 1;
+    team.warden.swipeCooldown = Infinity;
+    team.run(10);
+    expect(lookingAt(team, tank)).toBeCloseTo(1);
+  });
+});
+
+describe('health', () => {
   it('drops by 30 in a fall, and the player is back at their start after 3 s', () => {
     const duel = new Duel(10);
     const { player, warden } = duel;
@@ -212,7 +246,7 @@ describe('health', () => {
     let events = duel.run(1, outward);
     while (!events.length) events = duel.run(1, outward);
     expect(events).toMatchObject([{ type: 'fell' }]);
-    expect(player.health).toBe(tuning.health - tuning.fall.damage);
+    expect(player.health).toBe(DPS_HEALTH - tuning.fall.damage);
 
     warden.attacks = [];
     const wait = steps(tuning.fall.respawnDelay);
@@ -220,7 +254,7 @@ describe('health', () => {
     expect(warden.attacks).toEqual([]);
     expect(duel.run(1)).toMatchObject([{ type: 'returned' }]);
     expect(player.position).toEqual({ ...player.spawn, y: 0 });
-    expect(player.health).toBeCloseTo(tuning.health - tuning.fall.damage, 0);
+    expect(player.health).toBe(DPS_HEALTH - tuning.fall.damage);
   });
 
   it('loses the fight at zero, from a hit or from a fall', () => {
@@ -228,7 +262,7 @@ describe('health', () => {
     hit.health = 10;
     hit.attackIn('swipe', 1);
     const events = hit.run(60, () => ({ attack: true }));
-    expect(events.map(({ type }) => type)).toEqual(['swing', 'hurt', 'lost']);
+    expect(events.map(({ type }) => type)).toEqual(['attacked', 'hurt', 'lost']);
 
     const fall = new Duel(10).calm();
     const outward = () => ({ move: { x: 1, z: 0 } });
@@ -243,9 +277,9 @@ describe('the end', () => {
     const duel = new Duel(1);
     const { warden, fight } = duel;
     while (!warden.attacks.length) duel.run(1);
-    warden.health = tuning.attack.damage;
+    warden.health = tuning.roles.dps.damage;
     const last = duel.run(1, () => ({ attack: true }));
-    expect(last.map(({ type }) => type)).toEqual(['swing', 'won']);
+    expect(last.map(({ type }) => type)).toEqual(['attacked', 'won']);
     expect(warden.attacks).toMatchObject([{ result: 'avoided' }]);
 
     const { duration } = fight;
@@ -273,6 +307,6 @@ describe('the end', () => {
     expect(warden.attacks[0]!.result).toBeUndefined();
     fight.step();
     expect(warden.attacks[0]!.result).toBe('avoided');
-    expect(fight.fighters[0]!.health).toBe(tuning.health);
+    expect(fight.fighters[0]!.health).toBe(DPS_HEALTH);
   });
 });

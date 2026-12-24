@@ -25,26 +25,61 @@ export const tuning = {
 
   dash: { distance: 4, duration: 0.2, cooldown: 2 },
 
-  health: 100,
+  /**
+   * What sets the roles apart. `reach` is measured to the edge of the target,
+   * `skillWait` runs from one use of the skill to the next, and a hit is
+   * cancelled if it lands within the `parryWindow` after the button press.
+   */
+  roles: {
+    /** Bashes with a shield. */
+    tank: { health: 200, damage: 12, interval: 0.6, reach: 2, parryWindow: 0.3, skillWait: 12 },
+    /** Swings a blade. */
+    dps: { health: 100, damage: 24, interval: 0.4, reach: 2, parryWindow: 0.2, skillWait: 10 },
+    /** Shoots a bow. Every hit adds a crack. */
+    subDps: { health: 100, damage: 15, interval: 0.5, reach: 12, parryWindow: 0.2, skillWait: 12 },
+    /** Throws orbs of light. Every hit also heals the teammate who is hurt the most. */
+    healer: { health: 100, damage: 8, interval: 0.5, reach: 8, parryWindow: 0.2, skillWait: 12 },
+  },
 
-  /** The DPS blade. The other roles get their own attacks later. */
-  attack: {
-    damage: 24,
-    interval: 0.4,
-    /** How far the blade reaches, measured to the edge of the target. */
-    reach: 2,
-    /** How far past the edge of a target the aim can be and still hit it. */
-    lockOn: 10,
+  /** How far past the edge of a target the aim can be and still hit it. */
+  lockOn: 10,
+
+  /** The DPS does this much more damage from behind, which is within `arc` of straight behind the target. */
+  behind: { bonus: 0.5, arc: 60 },
+
+  /** A target can have this many cracks at once. */
+  mostCracks: 5,
+
+  /** The tank's skill: a wide shield that blocks everything for the people behind it. */
+  bulwark: { duration: 5, width: 4, ahead: 0.8 },
+
+  /** The DPS's skill: one heavy hit that shatters the cracks in the target. */
+  breaker: { damage: 100, damagePerCrack: 100 },
+
+  /** The sub-DPS's skill: cracks in everything ahead, within `arc` past the edge of a target. */
+  volley: { cracks: 3, arc: 35 },
+
+  /** What each of the healer's orbs gives back. */
+  orbHealing: 5,
+
+  /** The healer's skill: a circle on the ground that heals everyone in it. */
+  mend: { radius: 3, distance: 8, healingPerSecond: 12, duration: 5 },
+
+  revive: {
+    /** A teammate this close brings someone back. */
+    reach: 1.5,
+    time: 3,
+    healerTime: 1.5,
+    /** The share of their health that they come back with. */
+    health: 0.5,
   },
 
   parry: {
-    /** A hit is cancelled if it lands within this long of the button press. */
-    window: 0.2,
     /** How long a player is stuck after a parry that cancels nothing. */
     missPenalty: 0.5,
     /**
      * The gold ring reaches the player this long before the hit. It is more than
-     * half the window, to allow for the delay of screens, mice and people.
+     * half the usual window, to allow for the delay of screens, mice and people.
      */
     cue: 0.15,
   },
@@ -59,6 +94,8 @@ export const tuning = {
   warden: {
     radius: 2.8,
     turnPerSecond: 120,
+    /** It looks at the tank for this long after each of their hits. */
+    attention: 4,
     /** The gold ring starts closing this long before a hit. */
     warning: 0.8,
     /** It settles on an attack this long before the attack starts, so that lag takes nothing off the warning. */
@@ -84,19 +121,18 @@ export const tuning = {
     },
   },
 
-  /** Until the four roles are built, everyone has the DPS blade and nobody can heal. */
-  untilRoles: {
-    /** The Warden's health for each player in the fight. The full fight has 50,000. */
-    wardenHealth: 5000,
-    /** Health everyone gets back each second, in place of a healer. */
-    healing: 4,
-  },
+  /** Until the Warden has its big attacks and its three phases, it has less health, and its hits do more damage. */
+  untilPhases: { wardenHealth: 25_000, damage: 2 },
+
+  /** A stand-in parries this share of all hits, and attacks for this share of the time. */
+  standIn: { parries: 0.5, attacks: 0.6 },
 
   online: {
-    teamSize: 4,
     updatesPerSecond: 20,
     /** A player who has not been heard from for this long is cut off. */
     cutOffAfter: 3,
+    /** A stand-in plays for someone who is cut off or in a menu for this long. */
+    standInAfter: 3,
     /** One who stays cut off for this long loses their place in the team. */
     goneAfter: 60,
   },
@@ -109,6 +145,8 @@ export const tuning = {
     minTilt: -10,
     maxTilt: 60,
     fieldOfView: 70,
+    /** The dot that shows where the player aims is this far down the screen, as a share of its height. */
+    aimHeight: 0.33,
     turnPerPixel: 0.12,
   },
 };

@@ -1,6 +1,8 @@
 import { startingPlace } from '../sim/arena';
 import { Fight, type Fighter } from '../sim/fight';
 import { createPlayer } from '../sim/player';
+import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
+import { StandIn } from '../sim/stand-in';
 import { createWarden } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import {
@@ -8,43 +10,74 @@ import {
   packRoomUpdate,
   type PlayerUpdate,
   readPlayerUpdate,
+  type RolePick,
   type RoomUpdate,
   toMs,
   toSteps,
 } from './messages';
 
 /** One person in the room, whether or not they are fighting. */
-interface Member extends Fighter {
+interface Member {
   readonly id: string;
   name: string;
+  /** The seat of the role they have, and the number of the last pick that arrived. */
+  seat: number;
+  picked: number;
   /** The last round they asked to fight in, and whether they want to start it without the others. */
   wants: number;
   hurry: boolean;
-  /** The step at which their own computer had them in their current state. */
-  time: number;
+  /** In a menu, or out of touch. */
+  away: boolean;
+  /** Their computer has gone quiet. */
+  cutOff: boolean;
   /** The number of the last report that arrived. */
   heard: number;
   /** When their last message was sent, on their clock, and when it came, on this one. */
   echo: number;
   cameAt: number;
+  /** When they were last playing, and not away. */
+  playedAt: number;
   /** When they were last known to be connected. A page in the background can be silent for long. */
   seenAt: number;
 }
 
-const { teamSize, cutOffAfter, goneAfter } = tuning.online;
+/** One of the four on the team. */
+interface TeamFighter extends Fighter {
+  /** The step at which they were in their current state. */
+  time: number;
+}
+
+const { cutOffAfter, standInAfter, goneAfter } = tuning.online;
 /** When the computer that runs a room has been asleep, no more than this gets played through. */
 const MOST_CATCH_UP = steps(10);
+
+/** Someone fresh at the start of a fight. */
+const atStart = (seat: number) => ({
+  ...createPlayer(startingPlace(seat), roleIn(seat)),
+  revival: 0,
+});
 
 /**
  * Up to four players and the fight they share. It runs on the server, or on
  * the computer of one of the players. Round after round, a new fight starts as
- * soon as everybody has asked for it, or somebody who has will not wait.
+ * soon as everybody has asked for it, or somebody who has will not wait. There
+ * are always four in a fight, because stand-ins play the roles that nobody has
+ * and those of players who are gone for a while. While all the players are
+ * gone, the fight waits for them.
  */
 export class Room {
   private id: number;
   /** The round being fought, or the last one that was. */
   private round = 0;
+  /** The four who fight, in the order of their seats. */
+  private readonly fighters: TeamFighter[] = ROLES.map((_, seat) => ({
+    ...atStart(seat),
+    seat,
+    playedBy: 'standIn',
+    time: 0,
+  }));
   private fight: Fight;
+  private standIns: (StandIn | undefined)[] = [];
   private readonly members: Member[] = [];
 
   constructor(
@@ -53,7 +86,7 @@ export class Room {
     private readonly random: () => number,
   ) {
     this.id = 1 + Math.floor(random() * 2 ** 32);
-    this.fight = this.nextFight(0, []);
+    this.fight = this.nextFight(0);
   }
 
   /** Carries on where another computer left off. Its last update came `ago` ms before `now`. */
@@ -61,14 +94,18 @@ export class Room {
     const room = new Room(now - ago - toMs(update.time), random);
     room.id = update.room;
     room.round = update.round;
-    for (const { state, ...rest } of update.members) {
-      room.members.push({ ...rest, ...state, hurry: false, cameAt: now, seenAt: now });
+    for (const [seat, { state, ...rest }] of update.fighters.entries()) {
+      Object.assign(room.fighters[seat]!, rest, state);
     }
-    const { round, outcome, duration, attacks } = update;
-    const fighters = room.members.filter(({ wants }) => wants >= round);
-    room.fight = room.nextFight(Math.floor(update.time), round > 0 ? fighters : []);
+    for (const member of update.members) {
+      const gone = update.fighters[member.seat]!.playedBy === 'standIn';
+      const playedAt = gone ? -Infinity : now;
+      room.members.push({ ...member, hurry: false, cameAt: now, seenAt: now, playedAt });
+    }
+    room.fight = room.nextFight(Math.floor(update.time));
     const { fight } = room;
-    Object.assign(fight, { outcome, duration });
+    const { outcome, duration, attacks, circles, lastBreak } = update;
+    Object.assign(fight, { outcome, duration, circles, lastBreak });
     Object.assign(fight.warden, update.warden, {
       attacks,
       // Leaves out some numbers, in case the other computer used them after its last update.
@@ -81,11 +118,11 @@ export class Room {
     return this.members.length === 0;
   }
 
-  /** Takes in a message from a player. Anyone new gets a seat, if there is one. */
+  /** Takes in a message from a player. Anyone new gets a role, if there is one. */
   receive(id: string, message: unknown, now: number): void {
     const update = readPlayerUpdate(message);
     if (!update) return;
-    const member = this.members.find((one) => one.id === id) ?? this.seat(id, now);
+    const member = this.members.find((one) => one.id === id) ?? this.admit(id, update.pick, now);
     if (!member || update.sentAt < member.echo) return;
 
     member.name = cleanName(update.name) || `Player ${member.seat + 1}`;
@@ -96,9 +133,16 @@ export class Room {
     // Someone who has not heard from this room yet does not know its clock and its rounds.
     if (update.room !== this.id) return;
     member.hurry = update.hurry;
-    member.time = Math.min(update.time, this.clock(now));
-    Object.assign(member, update.state);
-    this.letIn(member, update.wants);
+    this.givePick(member, update.pick);
+    this.letIn(member, update.wants, now);
+    if (!update.away) member.playedAt = now;
+
+    const fighter = this.fighters[member.seat]!;
+    this.cast(fighter, now);
+    // Until they hear of a swap, they are still in their old role.
+    if (fighter.playedBy !== 'standIn' && update.pick.seat === member.seat) {
+      Object.assign(fighter, update.state, { time: Math.min(update.time, this.clock(now)) });
+    }
     this.hear(member, update);
   }
 
@@ -116,13 +160,12 @@ export class Room {
 
   leave(id: string): void {
     const { members, fight } = this;
-    const member = members.find((one) => one.id === id);
-    if (!member) return;
-    remove(members, member);
-    remove(fight.fighters, member);
+    const place = members.findIndex((one) => one.id === id);
+    if (place < 0) return;
+    members.splice(place, 1);
     // A fight that everyone has left is called off.
-    if (fight.outcome === 'fighting' && fight.fighters.length === 0) {
-      this.fight = this.nextFight(fight.time, []);
+    if (fight.outcome === 'fighting' && !members.some((one) => this.isIn(one))) {
+      this.fight = this.nextFight(fight.time);
     }
   }
 
@@ -136,40 +179,39 @@ export class Room {
     const here = this.members.filter(({ cutOff }) => !cutOff);
     const ready = here.filter(({ wants }) => wants > this.round);
     const agreed = ready.length === here.length || ready.some(({ hurry }) => hurry);
-    if (ready.length > 0 && agreed && this.fight.outcome !== 'fighting') this.beginRound();
+    if (ready.length > 0 && agreed && this.fight.outcome !== 'fighting') this.beginRound(now);
 
+    for (const fighter of this.fighters) this.cast(fighter, now);
     const { fight } = this;
+    // Stand-ins never fight on by themselves.
+    fight.paused = this.fighters.every(({ playedBy }) => playedBy !== 'person');
     const present = Math.floor(this.clock(now));
     fight.time = Math.max(fight.time, present - MOST_CATCH_UP);
-    while (fight.time < present) fight.step();
+    while (fight.time < present) this.step();
   }
 
   /** The message that tells everyone everything. */
   update(now: number): object {
-    const { id: room, round, fight, members } = this;
-    const { outcome, duration, warden } = fight;
+    const { id: room, round, fight, members, fighters } = this;
+    const { outcome, duration, warden, circles, lastBreak } = fight;
+    const { health, fullHealth: full, cracks, heading, attacks } = warden;
     return packRoomUpdate({
       room,
       time: this.clock(now),
       round,
       outcome,
       duration,
-      warden: { health: warden.health, fullHealth: warden.fullHealth, heading: warden.heading },
-      attacks: warden.attacks,
-      members: members.map((member) => ({
-        id: member.id,
-        name: member.name,
-        seat: member.seat,
-        wants: member.wants,
-        away: member.away,
-        cutOff: member.cutOff,
-        health: member.health,
-        heard: member.heard,
-        echo: member.echo,
-        held: now - member.cameAt,
-        time: member.time,
-        state: member,
-      })),
+      warden: { health, fullHealth: full, cracks, heading },
+      attacks,
+      circles,
+      ...(lastBreak && { lastBreak }),
+      members: members.map(({ id, name, seat, picked, wants, away, cutOff, heard, echo, cameAt }) => {
+        return { id, name, seat, picked, wants, away, cutOff, heard, echo, held: now - cameAt };
+      }),
+      fighters: fighters.map((fighter) => {
+        const { health, revival, playedBy, time } = fighter;
+        return { health, revival, playedBy, time, state: fighter };
+      }),
     });
   }
 
@@ -177,81 +219,115 @@ export class Room {
     return toSteps(now - this.began);
   }
 
-  /** Finds a place for someone new. When the team is full, they take over from a player who is cut off. */
-  private seat(id: string, now: number): Member | undefined {
+  /** Whether someone takes part in the round that is on or was the last, or is ready for the next. */
+  private isIn({ wants }: Member): boolean {
+    return wants >= Math.max(1, this.round);
+  }
+
+  private step(): void {
+    const { fight, fighters } = this;
+    // Before a fight there are only people on the island.
+    const scripted = fighters.filter(
+      ({ playedBy }) => playedBy === 'standIn' && fight.outcome !== 'waiting' && !fight.paused,
+    );
+    for (const { seat } of scripted) (this.standIns[seat] ??= new StandIn(fight, seat)).step();
+    fight.step();
+    for (const fighter of scripted) fighter.time = fight.time;
+  }
+
+  /** Decides who plays one of the four right now. */
+  private cast(fighter: TeamFighter, now: number): void {
+    const { seat } = fighter;
+    const member = this.members.find((one) => one.seat === seat);
+    const plays = member && this.isIn(member) && now - member.playedAt <= standInAfter * 1000;
+    fighter.playedBy = !plays ? 'standIn' : member.away ? 'nobody' : 'person';
+    if (plays) this.standIns[seat] = undefined;
+  }
+
+  /** Finds a role for someone new. When the team is full, they take over from a player who is cut off. */
+  private admit(id: string, pick: RolePick, now: number): Member | undefined {
     const { members } = this;
-    if (members.length >= teamSize) {
+    if (members.length >= TEAM_SIZE) {
       const quietest = [...members].sort((a, b) => a.cameAt - b.cameAt)[0]!;
       if (!quietest.cutOff) return undefined;
       this.leave(quietest.id);
     }
-    const seat = Array.from({ length: teamSize }, (_, index) => index).find((index) =>
-      members.every((other) => other.seat !== index),
-    )!;
+    const isFree = (seat: number) => members.every((other) => other.seat !== seat);
     const member: Member = {
-      ...createPlayer(startingPlace(seat)),
       id,
       name: '',
-      seat,
+      seat: isFree(pick.seat) ? pick.seat : ROLES.findIndex((_, seat) => isFree(seat)),
+      picked: pick.number,
       wants: 0,
       hurry: false,
       away: true,
       cutOff: false,
-      time: this.clock(now),
       heard: 0,
       echo: 0,
       cameAt: now,
+      playedAt: now,
       seenAt: now,
     };
     members.push(member);
     return member;
   }
 
-  /** Signs a member up for the next round, or lets them join the fight that is on. */
-  private letIn(member: Member, wants: number): void {
-    const { round, fight } = this;
-    const fighting = fight.outcome === 'fighting';
-    const asked = Math.min(wants, fighting ? round : round + 1);
+  /**
+   * Gives a member the role they picked. If someone else has it, the two swap,
+   * unless that one is fighting or ready to. Nobody changes roles in a fight.
+   */
+  private givePick(member: Member, { number, seat }: RolePick): void {
+    if (number <= member.picked) return;
+    member.picked = number;
+    const fighting = this.fight.outcome === 'fighting';
+    const holder = this.members.find((one) => one.seat === seat);
+    if (holder && holder.wants > this.round) return;
+    if (fighting && (this.isIn(member) || (holder && this.isIn(holder)))) return;
+    if (holder) holder.seat = member.seat;
+    member.seat = seat;
+    if (member.wants > this.round) this.refresh(seat);
+  }
+
+  /** Signs a member up for the next round, or lets them take over from the stand-in in the fight that is on. */
+  private letIn(member: Member, wants: number, now: number): void {
+    const fighting = this.fight.outcome === 'fighting';
+    const asked = Math.min(wants, fighting ? this.round : this.round + 1);
     if (asked <= member.wants) return;
     member.wants = asked;
-    member.health = tuning.health;
-    if (!fighting || asked < round) return;
+    member.playedAt = now;
+    if (!fighting) this.refresh(member.seat);
+  }
 
-    fight.fighters.push(member);
-    const { warden } = fight;
-    const more = wardenHealth(fight.fighters.length) - warden.fullHealth;
-    if (more <= 0) return;
-    warden.fullHealth += more;
-    warden.health += more;
+  private refresh(seat: number): void {
+    Object.assign(this.fighters[seat]!, { health: fullHealth(seat), revival: 0 });
   }
 
   private hear(member: Member, { round, reports }: PlayerUpdate): void {
-    const fighting = round === this.round && this.fight.fighters.includes(member);
+    const fighting = round === this.round && this.isIn(member);
     for (const { number, report } of reports) {
       if (number <= member.heard) continue;
       member.heard = number;
-      if (fighting) this.fight.settle(member, report);
+      if (fighting) this.fight.settle(this.fighters[member.seat]!, report);
     }
   }
 
-  private beginRound(): void {
+  private beginRound(now: number): void {
     this.round += 1;
-    const fighters = this.members.filter(({ wants }) => wants === this.round);
-    for (const fighter of fighters) fighter.health = tuning.health;
-    this.fight = this.nextFight(this.fight.time, fighters);
+    this.fight = this.nextFight(this.fight.time);
     this.fight.outcome = 'fighting';
+    for (const fighter of this.fighters) {
+      const { seat } = fighter;
+      this.cast(fighter, now);
+      // People may already be walking about on the island.
+      if (fighter.playedBy === 'standIn') Object.assign(fighter, atStart(seat));
+      else this.refresh(seat);
+    }
   }
 
-  private nextFight(time: number, fighters: Member[]): Fight {
-    const warden = createWarden(wardenHealth(fighters.length), startingPlace(0), this.random);
-    return new Fight(time, warden, fighters);
+  private nextFight(time: number): Fight {
+    this.standIns = [];
+    const { wardenHealth } = tuning.untilPhases;
+    const warden = createWarden(wardenHealth, startingPlace(0), this.random);
+    return new Fight(time, warden, this.fighters);
   }
-}
-
-/** The Warden gets stronger with the team, and with everyone who joins it later. */
-const wardenHealth = (players: number) => tuning.untilRoles.wardenHealth * Math.max(1, players);
-
-function remove<T>(group: T[], one: T): void {
-  const place = group.indexOf(one);
-  if (place >= 0) group.splice(place, 1);
 }

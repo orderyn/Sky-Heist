@@ -1,22 +1,30 @@
 import { distanceBetween, mix, mixPlaces, type Place } from '../math';
 import type { PlayerState } from '../sim/player';
+import { roleIn } from '../sim/roles';
 import { STEP, steps, tuning } from '../tuning';
-import type { MemberUpdate } from './messages';
+import type { FighterUpdate } from './messages';
 import { Playback } from './playback';
 
-/** One player at the moment they are drawn. */
+/** One of the four at the moment they are drawn. */
 export interface Figure {
+  /** Also says which role they have. */
   seat: number;
+  /** Empty for a role that nobody picked. */
   name: string;
   health: number;
-  /** A teammate who is in a menu or cut off, and so out of the fight for now. */
+  /** How far along they are to get back up, from 0 to 1. */
+  revival: number;
+  /** Nobody plays them for the moment. */
   away: boolean;
+  /** A stand-in plays them. */
+  standIn: boolean;
   state: PlayerState;
   at: Place;
   /** The moment this shows, in steps on the shared clock. Teammates are shown a little in the past. */
   time: number;
-  /** Seconds since their last swing began. */
-  sinceSwing: number;
+  /** Seconds since they last attacked, and since they last used their skill. */
+  sinceAttack: number;
+  sinceSkill: number;
 }
 
 /** Moving farther than this in one go is a return to the island, so it is not smoothed. */
@@ -26,30 +34,49 @@ const LEAP = 3;
 export const alongTheWay = (from: Place, to: Place, portion: number) =>
   distanceBetween(from, to) > LEAP ? from : mixPlaces(from, to, portion);
 
-/** Another player, drawn from what their own computer last said. */
+/** The step on which something began that has to wait for `wait` seconds, with `left` steps still to go at `time`. */
+const beganAt = (time: number, left: number, wait: number) =>
+  left > 0 ? time + left - steps(wait) : -Infinity;
+
+/** Another player, drawn from what their own computer last said, or a stand-in. */
 export class Teammate {
   readonly figure: Figure;
   private readonly playback = new Playback<PlayerState>();
-  /** The state that was last looked at for a new swing. */
+  /** The state that was last looked at for new attacks. */
   private checkedAt = Infinity;
 
-  constructor({ seat, name, health, away, state, time }: MemberUpdate) {
-    this.figure = { seat, name, health, away, state, at: state.position, time, sinceSwing: Infinity };
+  constructor(seat: number, { state, time }: FighterUpdate) {
+    this.figure = {
+      seat,
+      name: '',
+      health: 0,
+      revival: 0,
+      away: false,
+      standIn: false,
+      state,
+      at: state.position,
+      time,
+      sinceAttack: Infinity,
+      sinceSkill: Infinity,
+    };
   }
 
-  hear(member: MemberUpdate, clock: number): void {
-    const { name, health, away, cutOff, time, state } = member;
-    Object.assign(this.figure, { name, health, away: away || cutOff });
+  hear(name: string, fighter: FighterUpdate, clock: number): void {
+    const { health, revival, playedBy, time, state } = fighter;
+    const [away, standIn] = [playedBy === 'nobody', playedBy === 'standIn'];
+    Object.assign(this.figure, { name, health, revival, away, standIn });
     this.playback.add(time, state, clock);
   }
 
-  /** Moves the figure on to what it should show now. Says whether a swing has begun. */
-  show(clock: number): boolean {
+  /** Moves the figure on to what it should show now. Says whether they have attacked or used their skill since the last time. */
+  show(clock: number): { attacked: boolean; usedSkill: boolean } {
     const shown = this.playback.at(clock);
-    if (!shown) return false;
+    if (!shown) return { attacked: false, usedSkill: false };
     const { time, from, to, fromTime, portion } = shown;
-    const { attackCooldown, facing } = from;
-    const swungAt = fromTime + attackCooldown - steps(tuning.attack.interval);
+    const { facing, attackCooldown, skillCooldown } = from;
+    const { interval, skillWait } = tuning.roles[roleIn(this.figure.seat)];
+    const attackAt = beganAt(fromTime, attackCooldown, interval);
+    const skillAt = beganAt(fromTime, skillCooldown, skillWait);
     Object.assign(this.figure, {
       time,
       at: alongTheWay(from.position, to.position, portion),
@@ -57,10 +84,12 @@ export class Teammate {
         ...from,
         facing: { x: mix(facing.x, to.facing.x, portion), z: mix(facing.z, to.facing.z, portion) },
       },
-      sinceSwing: attackCooldown > 0 ? (time - swungAt) * STEP : Infinity,
+      sinceAttack: (time - attackAt) * STEP,
+      sinceSkill: (time - skillAt) * STEP,
     });
-    const swung = attackCooldown > 0 && swungAt > this.checkedAt;
+    const isNew = (begun: number) => begun > this.checkedAt;
+    const news = { attacked: isNew(attackAt), usedSkill: isNew(skillAt) };
     this.checkedAt = fromTime;
-    return swung;
+    return news;
   }
 }

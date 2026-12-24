@@ -13,7 +13,7 @@ const small = new Arena({ firstRing: 0, lastRing: 2, core: 0 });
 
 /** One player, moved by `step`. */
 function runner(start: Point, arena: Arena) {
-  const player = createPlayer(start);
+  const player = createPlayer(start, 'dps');
   const step = (actions: Partial<Actions> = {}, times = 1) => {
     for (let i = 0; i < times; i++) movePlayer(player, act(actions), arena);
   };

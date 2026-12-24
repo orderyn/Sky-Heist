@@ -3,7 +3,8 @@ import { capturePointer } from './input/pointer';
 import { type Line, LocalLine, SlowLine } from './online/line';
 import { findRoute, forgetRoom, isInvited } from './online/route';
 import { Session } from './online/session';
-import { find, remember } from './view/dom';
+import { ROLES } from './sim/roles';
+import { find, recall, remember, store } from './view/dom';
 import { Hud } from './view/hud';
 import { SceneView } from './view/scene';
 import { type ScreenName, Screens, type Situation } from './view/screens';
@@ -18,7 +19,11 @@ const lagSwitch = find<HTMLInputElement>('lag');
 const scene = openView();
 const hud = new Hud();
 const controls = new Controls();
-const screens = new Screens(mainAction, otherAction);
+const screens = new Screens(mainAction, otherAction, pickRole);
+
+/** The role the player picked last, also on earlier visits. */
+let favorite = ROLES.findIndex((role) => role === recall('role'));
+if (favorite < 0) favorite = ROLES.indexOf('dps');
 
 const now: Situation = { session: alone(), withFriends: false, route: 'found' };
 /** The clock for playing alone, in ms. It stops while the menu is open. */
@@ -46,8 +51,20 @@ function withTestLag(line: Line): Line {
   return lagSwitch.checked ? new SlowLine(line, TEST_LAG) : line;
 }
 
+function openSession(id: string, line: Line): Session {
+  const session = new Session(id, withTestLag(line));
+  session.pickRole(favorite);
+  return session;
+}
+
 function alone(): Session {
-  return new Session('me', withTestLag(new LocalLine()));
+  return openSession('me', new LocalLine());
+}
+
+function pickRole(seat: number): void {
+  favorite = seat;
+  store('role', ROLES[seat]!);
+  now.session.pickRole(seat);
 }
 
 function use(session: Session, withFriends: boolean): void {
@@ -72,7 +89,7 @@ function mainAction(): void {
 function otherAction(): void {
   if (screens.current === 'start') {
     use(alone(), false);
-    void play();
+    screens.show('team');
     return;
   }
   if (now.withFriends) forgetRoom();
@@ -93,7 +110,7 @@ async function meetFriends(): Promise<void> {
     return;
   }
   now.route = route ? 'found' : 'none';
-  if (route) use(new Session(route.id, withTestLag(route.line)), true);
+  if (route) use(openSession(route.id, route.line), true);
 }
 
 async function play(): Promise<void> {
@@ -164,12 +181,18 @@ function frame(time: number): void {
     const mine = 'seat' in event && event.seat === session.me.seat;
     if (mine && event.type === 'returned') faceWarden();
     scene.react(event, session);
-    if (mine) hud.react(event);
+    hud.react(event, mine, scene.tagSpot({ x: 0, y: 4, z: 0 }, 0));
   }
 
-  scene.draw(session, controls.look, screens.width, elapsed);
+  if (withFriends && session.watching) {
+    const { x, z } = session.me.at;
+    controls.easeTo({ x: -x, z: -z }, elapsed);
+  }
+  const spot = playing ? session.circleSpot(controls.read()) : undefined;
+  const view = { look: controls.look, menuWidth: screens.width, spot };
+  scene.draw(session, view, elapsed);
   hud.show(playing);
-  if (playing) hud.draw(session, (at) => scene.tagPlace(at));
+  if (playing) hud.draw(session, (at) => scene.tagSpot(at));
   screens.draw(now);
   followRounds(elapsed);
   requestAnimationFrame(frame);

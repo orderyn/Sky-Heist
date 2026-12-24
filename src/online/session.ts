@@ -1,9 +1,16 @@
 import { clamp01, mixAngle, type Place } from '../math';
-import { createArena, startingPlace } from '../sim/arena';
-import { bladeReachesWarden, type PlayerEvent, stepPlayer } from '../sim/combat';
-import { damageOf, type Report, reportOf } from '../sim/fight';
-import { type Actions, createPlayer, type Player, standStill } from '../sim/player';
-import type { Attack, AttackKind } from '../sim/warden';
+import { createArena, type Point, startingPlace } from '../sim/arena';
+import { type PlayerEvent, reaches, spotOf, stepPlayer } from '../sim/combat';
+import { type Circle, costOf, type Report, reportOf } from '../sim/fight';
+import {
+  type Actions,
+  createPlayer,
+  type Player,
+  type PlayerState,
+  standStill,
+} from '../sim/player';
+import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
+import { type Attack, type AttackKind, isBehind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import type { Line } from './line';
 import {
@@ -13,6 +20,7 @@ import {
   Pace,
   packPlayerUpdate,
   readRoomUpdate,
+  type RolePick,
   type RoomUpdate,
 } from './messages';
 import { Playback } from './playback';
@@ -23,6 +31,10 @@ import { alongTheWay, type Figure, Teammate } from './teammate';
 export type SessionEvent =
   | (PlayerEvent & { seat: number })
   | { type: 'rockReturned'; seat: number }
+  /** What a Breaker did to the Warden. */
+  | { type: 'broke'; seat: number; damage: number }
+  | { type: 'down'; seat: number }
+  | { type: 'revived'; seat: number }
   | { type: 'began' }
   | { type: 'won' }
   | { type: 'lost' };
@@ -45,6 +57,9 @@ const LONG_STALL = steps(0.25);
 /** An attack that lag hides for longer than this does nothing, because nobody could be ready for it. */
 const LEAST_WARNING = steps(tuning.warden.warning / 2);
 
+/** The role of someone who has not picked one. */
+const FIRST_SEAT = ROLES.indexOf('dps');
+
 const arena = createArena();
 const emptyTally = (): Tally => ({ swipe: { parried: 0, total: 0 }, rock: { parried: 0, total: 0 } });
 
@@ -64,8 +79,11 @@ export class Session {
   /** The last word from the room. */
   room: RoomUpdate | undefined;
 
-  player: Player = createPlayer(startingPlace(0));
+  /** Which of the four this player is, which also says their role. */
+  seat = FIRST_SEAT;
+  player: Player = createPlayer(startingPlace(FIRST_SEAT), roleIn(FIRST_SEAT));
   me: Figure;
+  /** The other three, in the order of their seats. */
   team: Figure[] = [];
   /** The direction the Warden faces. */
   heading = 0;
@@ -77,17 +95,22 @@ export class Session {
   private heardAt = -Infinity;
   private quiet = false;
 
-  private seat = 0;
+  private pick: RolePick = { number: 0, seat: FIRST_SEAT };
   private round = 0;
+  /** A stand-in plays for this player, who can only watch until they enter the fight again. */
+  watching = false;
   /** The last step this player took on the shared clock, and where they were before it. */
   private time = 0;
   private before: Place = this.player.position;
   private reports: NumberedReport[] = [];
   private lastReport = 0;
 
-  private readonly teammates = new Map<string, Teammate>();
+  /** Everyone on the island by their seat. This player is only drawn from here while they watch a stand-in. */
+  private readonly figures = new Map<number, Teammate>();
   private turning = new Playback<number>();
   private events: SessionEvent[] = [];
+  /** A Breaker that is still to be shown, and the step on which the room told of it. */
+  private broke: { time: number; seat: number; damage: number } | undefined;
 
   constructor(
     /** What the room knows this player by. */
@@ -108,12 +131,22 @@ export class Session {
     if (!room) return 'connecting';
     if (this.quiet) return 'lost';
     if (room.members.some(({ id }) => id === this.id)) return 'in';
-    return room.members.length === tuning.online.teamSize ? 'full' : 'connecting';
+    return room.members.length === TEAM_SIZE ? 'full' : 'connecting';
   }
 
   /** Whether this player is in the fight that is on. */
   get fighting(): boolean {
     return this.room?.outcome === 'fighting' && this.wants === this.round && !this.quiet;
+  }
+
+  /** How many cracks the Warden has. */
+  get cracks(): number {
+    return this.room?.warden.cracks ?? 0;
+  }
+
+  /** The healer's circles on the ground. */
+  get circles(): Circle[] {
+    return this.room?.circles ?? [];
   }
 
   /** Whether the Warden is down. */
@@ -130,13 +163,43 @@ export class Session {
     );
   }
 
+  /** Whether the room would give this player a role. Nobody changes roles in the middle of a fight. */
+  canPick(seat: number): boolean {
+    const { room } = this;
+    if (!room) return true;
+    const holder = room.members.find((member) => member.seat === seat);
+    if (!holder) return !this.fighting;
+    if (holder.wants > room.round) return false;
+    return room.outcome !== 'fighting' || (!this.fighting && holder.wants < room.round);
+  }
+
+  /** Where a circle would go right now, if this player is a healer who can use one. */
+  circleSpot(actions: Actions): Point | undefined {
+    const { player, fighting } = this;
+    const { role, skillCooldown, health, respawnLeft } = player;
+    const ready = role === 'healer' && skillCooldown === 0 && health > 0 && respawnLeft === 0;
+    if (!fighting || !ready) return undefined;
+    return spotOf(player.position, actions, this.standingTeammates());
+  }
+
+  /** Asks for a role. The room gives it if nobody else needs it. */
+  pickRole(seat: number): void {
+    this.pick = { number: this.pick.number + 1, seat };
+    if (this.room || seat === this.seat) return;
+    this.seat = seat;
+    this.goToStart();
+  }
+
   /** Puts the player on the island, in the fight that is on or ready for the next one. */
   enter(): void {
     this.away = false;
-    const asked = this.room?.outcome === 'fighting' ? this.round : this.round + 1;
-    if (asked <= this.wants) return;
-    this.wants = asked;
-    this.goToStart();
+    const fighting = this.room?.outcome === 'fighting';
+    const asked = fighting ? this.round : this.round + 1;
+    const isNew = asked > this.wants;
+    this.wants = Math.max(this.wants, asked);
+    if (fighting && this.watching) this.takeOver();
+    else if (isNew) this.goToStart();
+    this.watching = false;
   }
 
   leave(): void {
@@ -167,9 +230,11 @@ export class Session {
   }
 
   private send(now: number): void {
-    const { name, round, wants, hurry, away, time, player: state, reports } = this;
+    const { name, pick, round, wants, hurry, time, player: state, reports } = this;
     const room = this.room?.room ?? 0;
-    const update = { name, room, round, wants, hurry, away, sentAt: now, time, state, reports };
+    // Without word from the room, this player cannot know what goes on, so a stand-in had better play.
+    const away = this.away || this.quiet;
+    const update = { name, pick, room, round, wants, hurry, away, sentAt: now, time, state, reports };
     this.line.send(packPlayerUpdate(update), now);
   }
 
@@ -179,7 +244,8 @@ export class Session {
     if (this.room && update.room !== this.room.room) this.startOver();
     else if (this.room && update.time < this.room.time) return;
 
-    const outcomeBefore = this.room?.outcome;
+    const before = this.room;
+    const wasSilent = now - this.heardAt > SILENCE;
     this.room = update;
     this.heardAt = now;
     const mine = update.members.find(({ id }) => id === this.id);
@@ -187,24 +253,43 @@ export class Session {
 
     this.clock.measure(now, update.time, now - mine.echo - mine.held);
     const clock = this.clock.read(now) ?? update.time;
+    // Two players can swap roles, and the room can say no to a pick.
+    if (mine.picked >= this.pick.number) this.pick.seat = mine.seat;
     if (mine.seat !== this.seat) {
       this.seat = mine.seat;
       this.goToStart();
     }
     if (update.round !== this.round) this.beginRound(update.round);
-    else if (outcomeBefore === 'fighting' && (update.outcome === 'won' || update.outcome === 'lost')) {
-      this.events.push({ type: update.outcome });
-    }
+    else if (before) this.compare(before, update);
 
     this.reports = this.reports.filter(({ number }) => number > mine.heard);
     // What the room has not heard of yet still counts here.
-    const lost = this.reports.reduce((sum, { report }) => sum + damageOf(report), 0);
+    const lost = this.reports.reduce((sum, { report }) => sum + costOf(report), 0);
+    const { health, playedBy } = update.fighters[this.seat]!;
     const ready = this.wants > this.round;
-    this.player.health = ready ? tuning.health : Math.max(0, mine.health - lost);
+    this.player.health = ready ? fullHealth(this.seat) : Math.max(0, health - lost);
 
     this.turning.add(update.time, update.warden.heading, clock);
     this.hearOfAttacks(update.attacks, clock);
     this.hearOfTeam(update, clock);
+
+    if (playedBy !== 'standIn' || update.outcome === 'waiting') this.watching = false;
+    else if (this.away || this.wants < this.round) this.watching = true;
+    else if (wasSilent) this.takeOver();
+  }
+
+  /** Finds out what has happened since the last update. */
+  private compare(before: RoomUpdate, { time, outcome, lastBreak, fighters }: RoomUpdate): void {
+    if (before.outcome !== 'fighting') return;
+    if (outcome === 'won' || outcome === 'lost') this.events.push({ type: outcome });
+    if (lastBreak && lastBreak.id !== before.lastBreak?.id) {
+      this.broke = { time, seat: lastBreak.seat, damage: lastBreak.damage };
+    }
+    for (const [seat, { health }] of fighters.entries()) {
+      const had = before.fighters[seat]!.health;
+      if (had > 0 && health === 0) this.events.push({ type: 'down', seat });
+      if (had === 0 && health > 0) this.events.push({ type: 'revived', seat });
+    }
   }
 
   /** This is a new room, which knows nothing of what went on in the old one. */
@@ -213,7 +298,8 @@ export class Session {
     this.wants = this.wants > 0 && this.wants >= this.round ? 1 : 0;
     this.round = 0;
     this.attacks = [];
-    this.teammates.clear();
+    this.figures.clear();
+    this.watching = false;
     this.clock = new SharedClock();
     this.turning = new Playback();
   }
@@ -240,43 +326,52 @@ export class Session {
     });
   }
 
-  private hearOfTeam({ members, round }: RoomUpdate, clock: number): void {
-    const onIsland = members.filter(
-      ({ id, wants }) => id !== this.id && wants >= Math.max(1, round),
-    );
-    for (const id of this.teammates.keys()) {
-      if (!onIsland.some((member) => member.id === id)) this.teammates.delete(id);
+  private hearOfTeam({ members, fighters, outcome }: RoomUpdate, clock: number): void {
+    for (const [seat, fighter] of fighters.entries()) {
+      // Before a fight, only those who are ready for it are on the island.
+      if (fighter.playedBy === 'standIn' && outcome === 'waiting') {
+        this.figures.delete(seat);
+        continue;
+      }
+      let teammate = this.figures.get(seat);
+      if (!teammate) this.figures.set(seat, (teammate = new Teammate(seat, fighter)));
+      const name = members.find((member) => member.seat === seat)?.name ?? '';
+      teammate.hear(name, fighter, clock);
     }
-    for (const member of onIsland) {
-      let teammate = this.teammates.get(member.id);
-      if (!teammate) this.teammates.set(member.id, (teammate = new Teammate(member)));
-      teammate.hear(member, clock);
-    }
-    this.team = [...this.teammates.values()].map(({ figure }) => figure);
+    this.team = [...this.figures.values()]
+      .map(({ figure }) => figure)
+      .filter(({ seat }) => seat !== this.seat)
+      .sort((a, b) => a.seat - b.seat);
   }
 
   private isOnMe({ target, result }: Attack): boolean {
-    return target === this.seat && !result && this.wants === this.round;
+    return target === this.seat && !result && this.wants === this.round && !this.watching;
   }
 
   /** Moves the player up to the present, one step at a time. */
   private walk(present: number, act: (() => Actions) | undefined): void {
     if (Math.abs(present - this.time) > LONG_STALL) this.time = present - 1;
-    const teammates = this.team
-      .filter(({ health, away, state }) => health > 0 && !away && state.respawnLeft === 0)
-      .map(({ at }) => at);
+    if (this.watching) this.time = present;
+    const teammates = this.standingTeammates();
 
     while (this.time < present) {
       this.time += 1;
-      const { player, time, fighting } = this;
+      const { player, time, heading, fighting } = this;
       this.before = { ...player.position };
       const attacks = this.attacks.filter((attack) => this.isOnMe(attack));
       for (const attack of attacks) if (attack.landsAt < time) this.avoid(attack);
 
       const actions = act?.() ?? standStill(player.facing);
-      const around = { time, arena, attacks, teammates, fighting };
+      const around = { time, arena, heading, attacks, teammates, fighting };
       for (const event of stepPlayer(player, actions, around)) this.note(event);
     }
+  }
+
+  /** The others who can be bumped into, sheltered behind or healed, where this player sees them. */
+  private standingTeammates(): PlayerState[] {
+    return this.team
+      .filter(({ health, away, state }) => health > 0 && !away && state.respawnLeft === 0)
+      .map(({ state, at }) => ({ ...state, position: at }));
   }
 
   /** Settles an attack that this player never got to see. */
@@ -289,9 +384,10 @@ export class Session {
     this.events.push({ ...event, seat: this.seat });
     const report = reportOf(event);
     if (report) this.report(report);
-    if (event.type !== 'parried' && event.type !== 'hurt') return;
+    if (event.type !== 'parried' && event.type !== 'blocked' && event.type !== 'hurt') return;
     const { attack } = event;
     (attack as ShownAttack).ended = true;
+    if (event.type === 'blocked') return;
     this.tally[attack.kind].total += 1;
     if (event.type === 'parried') this.tally[attack.kind].parried += 1;
   }
@@ -303,43 +399,71 @@ export class Session {
   }
 
   private goToStart(): void {
-    this.player = createPlayer(startingPlace(this.seat));
+    this.player = createPlayer(startingPlace(this.seat), roleIn(this.seat));
     this.before = this.player.position;
     this.events.push({ type: 'returned', seat: this.seat });
   }
 
+  /** Carries on where the stand-in is now. */
+  private takeOver(): void {
+    const { state, health } = this.room!.fighters[this.seat]!;
+    this.goToStart();
+    Object.assign(this.player, structuredClone(state), { health });
+    this.before = this.player.position;
+    this.watching = false;
+    // Nobody can be ready for a hit that lands right after.
+    for (const attack of this.attacks) {
+      if (this.isOnMe(attack) && attack.landsAt - this.time < LEAST_WARNING) this.avoid(attack);
+    }
+  }
+
   /** Works out what to draw at one moment on the shared clock. */
   private look(clock: number): void {
-    this.me = this.lookAtMyself(clamp01(clock - this.time));
-
-    for (const teammate of this.teammates.values()) {
-      if (!teammate.show(clock)) continue;
-      const { seat, state } = teammate.figure;
-      const fighting = this.room?.outcome === 'fighting';
-      const hit = fighting && bladeReachesWarden(state.position, state.facing);
-      this.events.push({ type: 'swing', seat, hit });
-    }
-
     const turn = this.turning.at(clock);
     if (turn) this.heading = mixAngle(turn.from, turn.to, turn.portion);
 
+    for (const [seat, teammate] of this.figures) {
+      const { attacked, usedSkill } = teammate.show(clock);
+      if (seat === this.seat && !this.watching) continue;
+      const { position, facing } = teammate.figure.state;
+      const behind = roleIn(seat) === 'dps' && isBehind(position, this.heading);
+      const fighting = this.room?.outcome === 'fighting';
+      const hit = fighting && reaches(position, facing, tuning.roles[roleIn(seat)].reach);
+      if (attacked) this.events.push({ type: 'attacked', seat, hit, behind });
+      if (usedSkill) this.events.push({ type: 'skill', seat, behind, spot: position });
+    }
+    const standIn = this.watching && this.figures.get(this.seat)?.figure;
+    this.me = standIn || this.lookAtMyself(clamp01(clock - this.time));
+
     for (const attack of this.attacks) this.showEnd(attack);
+
+    // It shows together with the blow, and others are drawn a little in the past.
+    const { broke } = this;
+    const breaker = broke && [this.me, ...this.team].find(({ seat }) => seat === broke.seat);
+    if (!broke || (breaker && breaker.time < broke.time)) return;
+    this.events.push({ type: 'broke', seat: broke.seat, damage: broke.damage });
+    this.broke = undefined;
   }
 
   /** `portion` is how far the moment to draw is between the last two steps. */
   private lookAtMyself(portion: number): Figure {
     const { seat, name, player, before, time } = this;
-    const { position, health, attackCooldown } = player;
-    const swungFor = steps(tuning.attack.interval) - attackCooldown - 1 + portion;
+    const { position, health, attackCooldown, skillCooldown, role } = player;
+    const { interval, skillWait } = tuning.roles[role];
+    const since = (left: number, wait: number) =>
+      left > 0 ? (steps(wait) - left - 1 + portion) * STEP : Infinity;
     return {
       seat,
       name,
       health,
+      revival: this.room?.fighters[seat]?.revival ?? 0,
       away: false,
+      standIn: false,
       state: player,
       at: alongTheWay(before, position, portion),
       time: time - 1 + portion,
-      sinceSwing: attackCooldown > 0 ? swungFor * STEP : Infinity,
+      sinceAttack: since(attackCooldown, interval),
+      sinceSkill: since(skillCooldown, skillWait),
     };
   }
 
@@ -350,7 +474,9 @@ export class Session {
     if (!figure || !result) return;
     if (!attack.ended && figure.time >= landsAt) {
       attack.ended = true;
-      if (result === 'parried') this.events.push({ type: 'parried', attack, seat });
+      if (result === 'parried' || result === 'blocked') {
+        this.events.push({ type: result, attack, seat });
+      }
       if (result === 'hurt') this.events.push({ type: 'hurt', attack, early: false, seat });
     }
     const returnsAt = landsAt + steps(tuning.warden.rock.returnTime);

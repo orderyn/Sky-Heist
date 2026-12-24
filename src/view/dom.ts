@@ -1,3 +1,5 @@
+import type { Role } from '../sim/roles';
+
 export const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /** Leaves the page alone when nothing changed, since this runs every frame. */
@@ -28,17 +30,32 @@ export function fillList<T>(
   items.forEach((item, index) => fill(rows[index]!, item));
 }
 
+/** Shows the sign of a role in an `svg`. */
+export function setIcon(svg: Element, role: Role): void {
+  const use = svg.querySelector('use')!;
+  if (use.getAttribute('href') !== `#${role}`) use.setAttribute('href', `#${role}`);
+}
+
 export const part = (row: HTMLElement, name: string) => row.querySelector<HTMLElement>(`.${name}`)!;
+
+/** What was stored on an earlier visit. */
+export function recall(key: string): string | undefined {
+  // Some browsers let a page store nothing, which is no reason to stop the game.
+  try {
+    return localStorage.getItem(key) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function store(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
 
 /** Keeps what a player puts in a field for their next visit. */
 export function remember(field: HTMLInputElement): void {
-  // Some browsers let a page store nothing, which is no reason to stop the game.
-  try {
-    field.value = localStorage.getItem(field.id) ?? field.value;
-  } catch {}
-  field.addEventListener('input', () => {
-    try {
-      localStorage.setItem(field.id, field.value);
-    } catch {}
-  });
+  field.value = recall(field.id) ?? field.value;
+  field.addEventListener('input', () => store(field.id, field.value));
 }

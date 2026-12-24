@@ -4,41 +4,45 @@ import { Arena, type Point } from './arena';
 import { stepPlayer } from './combat';
 import { Duel } from './duel';
 import { createPlayer, standStill } from './player';
+import { ROLES } from './roles';
+
+const FULL = tuning.untilPhases.wardenHealth;
 
 const direction = (degrees: number): Point => ({
   x: Math.cos((degrees * Math.PI) / 180),
   z: Math.sin((degrees * Math.PI) / 180),
 });
 
-describe('blade', () => {
-  const { damage, interval, reach, lockOn } = tuning.attack;
-
-  it('swings every 0.4 s for as long as the button is held', () => {
-    const duel = new Duel(1).calm();
-    const swings = duel.run(steps(interval) * 5, () => ({ attack: true }));
-    expect(swings.map(({ type, at }) => [type, at])).toEqual(
-      [0, 1, 2, 3, 4].map((i) => ['swing', 1 + i * steps(interval)]),
+describe('attacks', () => {
+  it.each(ROLES)('of the %s come as fast as in the design doc, for as long as the button is held', (role) => {
+    const { interval, damage } = tuning.roles[role];
+    const duel = new Duel(1, role).calm();
+    const attacks = duel.run(steps(interval) * 5, () => ({ attack: true }));
+    expect(attacks.map(({ type, at }) => [type, at])).toEqual(
+      [0, 1, 2, 3, 4].map((i) => ['attacked', 1 + i * steps(interval)]),
     );
-    expect(duel.warden.health).toBe(tuning.untilRoles.wardenHealth - 5 * damage);
+    expect(duel.warden.health).toBe(FULL - 5 * damage);
   });
 
-  it('hits only within its reach', () => {
+  it.each(ROLES)('of the %s hit only within their reach', (role) => {
+    const { reach } = tuning.roles[role];
     for (const [distance, hit] of [
       [reach - 0.01, true],
       [reach + 0.01, false],
     ] as const) {
-      const duel = new Duel(distance).calm();
-      expect(duel.run(1, () => ({ attack: true }))).toMatchObject([{ type: 'swing', hit }]);
+      const duel = new Duel(distance, role).calm();
+      expect(duel.run(1, () => ({ attack: true }))).toMatchObject([{ type: 'attacked', hit }]);
     }
   });
 
-  it('locks on when the aim is within 10 degrees of the edge of the Warden', () => {
+  it('lock on when the aim is within 10 degrees of the edge of the Warden', () => {
+    const { reach } = tuning.roles.dps;
     const edge =
       (Math.asin(tuning.warden.radius / (tuning.warden.radius + reach)) * 180) / Math.PI;
     for (const side of [-1, 1]) {
       for (const [past, hit] of [
-        [lockOn - 1, true],
-        [lockOn + 1, false],
+        [tuning.lockOn - 1, true],
+        [tuning.lockOn + 1, false],
       ] as const) {
         const aim = direction(180 + side * (edge + past));
         const duel = new Duel(reach).calm();
@@ -49,7 +53,7 @@ describe('blade', () => {
 });
 
 describe('parry', () => {
-  const window = steps(tuning.parry.window);
+  const window = steps(tuning.roles.dps.parryWindow);
 
   /** What a swipe does when parry is pressed this many steps before it lands. */
   const pressBefore = (early: number) => {
@@ -63,7 +67,7 @@ describe('parry', () => {
     for (let early = 0; early < window; early++) {
       expect(pressBefore(early)).toMatchObject({
         types: ['parried'],
-        player: { health: tuning.health },
+        player: { health: tuning.roles.dps.health },
       });
     }
   });
@@ -74,12 +78,26 @@ describe('parry', () => {
       { type: 'hurt', early: true },
     ]);
     expect(pressBefore(-1).types).toEqual(['hurt', 'late']);
-    expect(pressBefore(window).player.health).toBeLessThan(tuning.health);
+    expect(pressBefore(window).player.health).toBeLessThan(tuning.roles.dps.health);
+  });
+
+  it('gives the tank more time', () => {
+    for (const [role, early, result] of [
+      ['tank', 17, 'parried'],
+      ['tank', 18, 'hurt'],
+      ['healer', 12, 'hurt'],
+    ] as const) {
+      const duel = new Duel(1, role).calm();
+      const swipe = duel.attackIn('swipe', 30);
+      duel.run(30, (i) => ({ parry: i === 29 - early }));
+      expect(swipe.result).toBe(result);
+    }
   });
 
   it('leaves the player stuck for half a second when it cancels nothing', () => {
     const duel = new Duel(1).calm();
-    const everything = { move: { x: 0, z: 1 }, attack: true, jump: true, dash: true, parry: true };
+    const buttons = { attack: true, skill: true, jump: true, dash: true, parry: true };
+    const everything = { move: { x: 0, z: 1 }, ...buttons };
     expect(duel.run(window, (i) => ({ parry: i === 0 }))).toMatchObject([{ type: 'missed' }]);
     expect(duel.run(steps(tuning.parry.missPenalty), () => everything)).toEqual([]);
     expect(duel.player.position).toMatchObject({ y: 0, z: 0 });
@@ -106,33 +124,44 @@ describe('parry', () => {
   it('sends a rock back at the Warden', () => {
     const duel = new Duel(6).calm();
     duel.attackIn('rock', 10);
-    const full = tuning.untilRoles.wardenHealth;
     const { returnTime, returnDamage } = tuning.warden.rock;
     expect(duel.run(10, (i) => ({ parry: i === 5 }))).toMatchObject([{ type: 'parried' }]);
     duel.run(steps(returnTime) - 1);
-    expect(duel.warden.health).toBe(full);
+    expect(duel.warden.health).toBe(FULL);
     duel.run(1);
-    expect(duel.warden.health).toBe(full - returnDamage);
+    expect(duel.warden.health).toBe(FULL - returnDamage);
     duel.run(60);
-    expect(duel.warden.health).toBe(full - returnDamage);
+    expect(duel.warden.health).toBe(FULL - returnDamage);
   });
 });
 
-it('keeps players from standing inside each other', () => {
+describe('two players', () => {
   const arena = new Arena({ firstRing: 0, lastRing: 9, core: 0 });
-  const [left, right] = [createPlayer({ x: -4, z: 0 }), createPlayer({ x: -1, z: 0 })];
-  const closest = 2 * tuning.body.radius;
-  const walk = (player: typeof left, other: typeof left, x: number) =>
-    stepPlayer(
-      player,
-      { ...standStill({ x: 1, z: 0 }), move: { x, z: 0 } },
-      { time: 1, arena, attacks: [], teammates: [other.position], fighting: false },
-    );
-  for (let i = 0; i < 60; i++) {
-    walk(left, right, 1);
-    walk(right, left, 0);
-  }
-  // Someone who walks into a teammate pushes them along, and may sink in a little.
-  expect(right.position.x).toBeGreaterThan(0);
-  expect(right.position.x - left.position.x).toBeGreaterThan(closest * 0.8);
+  /** One walks into the other for a second. */
+  const meet = (health: number) => {
+    const left = createPlayer({ x: -4, z: 0 }, 'tank');
+    const right = { ...createPlayer({ x: -1, z: 0 }, 'dps'), health };
+    const walk = (player: typeof left, teammates: (typeof left)[], x: number) =>
+      stepPlayer(
+        player,
+        { ...standStill({ x: 1, z: 0 }), move: { x, z: 0 } },
+        { time: 1, arena, heading: 0, attacks: [], teammates, fighting: false },
+      );
+    for (let i = 0; i < 60; i++) {
+      walk(left, health > 0 ? [right] : [], 1);
+      walk(right, [left], 0);
+    }
+    return { left, right };
+  };
+
+  it('cannot stand inside each other', () => {
+    const { left, right } = meet(100);
+    // Someone who walks into a teammate pushes them along, and may sink in a little.
+    expect(right.position.x).toBeGreaterThan(0);
+    expect(right.position.x - left.position.x).toBeGreaterThan(2 * tuning.body.radius * 0.8);
+  });
+
+  it('do not push each other along when one is down', () => {
+    expect(meet(0).right.position.x).toBe(-1);
+  });
 });

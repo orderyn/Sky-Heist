@@ -1,5 +1,6 @@
 import { scatter } from '../random';
 import { type Actions, standStill } from '../sim/player';
+import { type Role, ROLES } from '../sim/roles';
 import type { Attack } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import type { Line } from './line';
@@ -15,6 +16,11 @@ export interface Connection {
   jitter?: number;
   /** The share of messages that never arrive. */
   loss?: number;
+}
+
+interface Joining extends Connection {
+  /** The role they ask for. */
+  role?: Role;
 }
 
 export type Act = (visitor: Visitor) => Partial<Actions>;
@@ -70,7 +76,7 @@ export class Network {
   }
 
   /** Connects someone new. They go straight to the island unless told to wait. */
-  join(id: string, { lag = 0, jitter = 0, loss = 0 }: Connection = {}, enter = true): Visitor {
+  join(id: string, { lag = 0, jitter = 0, loss = 0, role }: Joining = {}, enter = true): Visitor {
     let visitor: Visitor;
     // Messages on one connection never overtake each other.
     const latest = { up: 0, down: 0 };
@@ -102,8 +108,16 @@ export class Network {
     visitor = new Visitor(id, line, 5000 + this.random() * 1e6);
     this.visitors.push(visitor);
     this.lines.push(line);
+    if (role) visitor.session.pickRole(ROLES.indexOf(role));
     if (enter) visitor.session.enter();
     return visitor;
+  }
+
+  /** Someone for every role, so that there are no stand-ins. */
+  joinAll(...connections: Connection[]): [Visitor, Visitor, Visitor, Visitor] {
+    const names = ['An', 'Binh', 'Chi', 'Dung'];
+    const all = ROLES.map((role, i) => this.join(names[i]!, { ...connections[i], role }));
+    return all as [Visitor, Visitor, Visitor, Visitor];
   }
 
   /** Lets time pass, frame by frame. `eachFrame` runs after every frame. */

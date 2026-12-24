@@ -1,9 +1,10 @@
 import type { MemberUpdate } from '../online/messages';
 import { isInvited, onClaude } from '../online/route';
 import type { Session } from '../online/session';
-import { fillList, find, part, remember, setText } from './dom';
+import { ROLES } from '../sim/roles';
+import { fillList, find, part, remember, setIcon, setText } from './dom';
 import { drawResults } from './results';
-import { namesOf } from './words';
+import { namesOf, ROLE_NAMES, ROLE_TEXTS, SKILL_NAMES } from './words';
 
 export type ScreenName = 'start' | 'team' | 'paused' | 'won' | 'lost';
 
@@ -37,8 +38,12 @@ export class Screens {
   /** Set while the game is on its way to what the player chose. */
   private busy = false;
 
-  /** Calls back when the player presses the big button on a screen, or the one beside it. */
-  constructor(onMain: () => void, onOther: () => void) {
+  /** Calls back when the player presses the big button on a screen, the one beside it, or a role. */
+  constructor(
+    onMain: () => void,
+    onOther: () => void,
+    private readonly onRole: (seat: number) => void,
+  ) {
     this.main.addEventListener('click', () => {
       // Capturing the mouse can take a second, and must not start twice.
       this.busy = true;
@@ -49,7 +54,6 @@ export class Screens {
     this.nameField.addEventListener('keydown', ({ key }) => {
       if (key === 'Enter') this.nameField.blur();
     });
-    find('invite-link').hidden = onClaude;
     const link = find<HTMLInputElement>('link');
     link.addEventListener('focus', () => link.select());
     find('copy').addEventListener('click', () => void copy(link));
@@ -73,7 +77,7 @@ export class Screens {
     if (!name) return;
     this.screen.dataset.name = name;
     const over = name === 'won' || name === 'lost';
-    find('gathering').hidden = name !== 'team';
+    find('gathering').hidden = name !== 'team' && !over;
     find('results').hidden = !over;
     find('help').hidden = over;
     find('test').hidden = name !== 'start';
@@ -97,24 +101,41 @@ export class Screens {
     if (wasDisabled && !this.main.disabled && free) this.main.focus();
 
     if (over) drawResults(situation.session);
-    if (current === 'team') this.drawTeam(situation);
+    if (over || current === 'team') this.drawTeam(situation);
   }
 
   private get nameField(): HTMLInputElement {
     return find('name');
   }
 
-  private drawTeam({ session, route }: Situation): void {
-    find('invite-people').hidden = !onClaude || route === 'none';
+  private drawTeam({ session, route, withFriends }: Situation): void {
+    const invites = withFriends && this.current === 'team';
+    find('own-name').hidden = !invites;
+    find('invite-link').hidden = !invites || onClaude;
+    find('invite-people').hidden = !invites || !onClaude || route === 'none';
     const link = find<HTMLInputElement>('link');
     if (isInvited() && link.value !== location.href) link.value = location.href;
-    const { room } = session;
-    const members = route === 'found' && room ? room.members : [];
-    fillList(find('members'), members, (row, member) => {
-      row.dataset.seat = String(member.seat);
-      const { name } = member;
-      setText(part(row, 'name'), member.id === session.id ? `${name} (you)` : name);
-      setText(part(row, 'status'), statusOf(member, session));
+
+    const connected = route === 'found' && session.room !== undefined;
+    const members = connected ? session.room!.members : [];
+    fillList(find('roles'), [...ROLES], (row, role) => {
+      const seat = ROLES.indexOf(role);
+      const member = members.find((one) => one.seat === seat);
+      const own = seat === session.seat;
+      row.dataset.seat = String(seat);
+      const button = row.firstElementChild as HTMLButtonElement;
+      button.onclick = () => this.onRole(seat);
+      button.setAttribute('aria-pressed', String(own));
+      button.disabled = !own && !session.canPick(seat);
+      setIcon(part(row, 'icon'), role);
+      setText(part(row, 'role'), ROLE_NAMES[role]);
+      const name = member && withFriends ? member.name : '';
+      setText(part(row, 'name'), own ? (name ? `${name} (you)` : 'You') : name);
+      const status = member ? (withFriends ? statusOf(member, session) : '') : own ? '' : 'Stand-in';
+      setText(part(row, 'status'), status);
+      const { job, skill } = ROLE_TEXTS[role];
+      setText(part(row, 'job'), job);
+      setText(part(row, 'skill').lastElementChild!, `${SKILL_NAMES[role]} ${skill}`);
     });
   }
 }
@@ -135,19 +156,26 @@ function describe(screen: ScreenName, situation: Situation): Words {
     case 'won':
       return {
         title: 'You beat the Warden',
-        summary: whoIsReady(situation) || 'The giant is back to rubble.',
+        summary: whoIsReady(situation) || 'The giant is back to rubble. You can also try another role.',
         main: 'Fight again',
         other,
       };
     case 'lost':
       return {
-        title: withFriends ? 'Your team went down' : 'You went down',
-        summary: whoIsReady(situation) || 'The Warden is still standing.',
+        title: 'Your team went down',
+        summary: whoIsReady(situation) || 'The Warden is still standing. You can also try another role.',
         main: 'Try again',
         other,
       };
     case 'team':
-      return { title: 'Your team', other, ...describeTeam(situation) };
+      return withFriends
+        ? { title: 'Your team', other, ...describeTeam(situation) }
+        : {
+            title: 'Pick your role',
+            summary: 'The computer plays the other three.',
+            main: 'Start the fight',
+            other,
+          };
   }
 }
 
@@ -178,17 +206,23 @@ function describeTeam({ session, route }: Situation): Omit<Words, 'title' | 'oth
   if (room.outcome === 'fighting') {
     return wants === room.round
       ? {
-          summary: 'Your team fights on. The Warden leaves you alone while this menu is open.',
+          summary: 'A stand-in plays for you while this menu is open.',
           main: 'Back to the fight',
         }
-      : { summary: 'Your team is fighting right now.', main: 'Join the fight' };
+      : {
+          summary: 'Your team is fighting right now. You can take over from a stand-in.',
+          main: 'Join the fight',
+        };
   }
   if (wants > room.round) {
     return { summary: 'The fight starts when everyone is ready.', main: 'Back to the island' };
   }
   const others = room.members.filter((member) => member.id !== id && !member.cutOff);
   if (others.length === 0) {
-    return { summary: 'Invite up to three friends. They can also join later.', main: start };
+    return {
+      summary: 'Invite up to three friends. The computer plays every role that nobody takes.',
+      main: start,
+    };
   }
   const ready = others.every((member) => member.wants > room.round);
   return { summary: 'The fight starts when everyone is ready.', main: ready ? start : 'Ready' };
@@ -201,11 +235,12 @@ function whoIsReady({ session: { room, id } }: Situation): string {
   return `${namesOf(ready)} ${ready.length === 1 ? 'is' : 'are'} ready to go again.`;
 }
 
-function statusOf({ cutOff, wants, health, away }: MemberUpdate, { room }: Session): string {
+function statusOf({ cutOff, wants, seat, away }: MemberUpdate, { room }: Session): string {
   if (cutOff || !room) return 'Away';
   if (wants > room.round) return 'Ready';
   if (room.outcome !== 'fighting' || wants < room.round) return 'Not ready';
-  return health === 0 ? 'Down' : away ? 'In the menu' : 'Fighting';
+  const { health } = room.fighters[seat]!;
+  return away ? 'In the menu' : health === 0 ? 'Down' : 'Fighting';
 }
 
 async function copy(field: HTMLInputElement): Promise<void> {

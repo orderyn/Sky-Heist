@@ -1,5 +1,6 @@
 import { STEP, steps, tuning } from '../tuning';
 import type { Arena, Point } from './arena';
+import type { Role } from './roles';
 
 /** What a player asks for in one simulation step. */
 export interface Actions {
@@ -7,9 +8,12 @@ export interface Actions {
   move: Point;
   /** Unit direction the player looks in. */
   aim: Point;
+  /** How far ahead of the player the spot on the ground is that they point at. */
+  aimDistance: number;
   /** True for as long as the button is held. */
   attack: boolean;
   /** True only on the step the button goes down. */
+  skill: boolean;
   parry: boolean;
   jump: boolean;
   dash: boolean;
@@ -27,6 +31,9 @@ export interface PlayerState {
   grounded: boolean;
   dashLeft: number;
   attackCooldown: number;
+  skillCooldown: number;
+  /** Steps that the tank's Bulwark stays up, or 0 while it is down. */
+  bulwarkLeft: number;
   /** Steps left in which a hit is parried. */
   parryLeft: number;
   /** Steps left of being stuck after a parry that cancelled nothing. */
@@ -37,6 +44,7 @@ export interface PlayerState {
 
 /** A player as their own computer knows them. */
 export interface Player extends PlayerState {
+  readonly role: Role;
   /** A player at 0 is down and cannot act. */
   health: number;
   jumpPressLeft: number;
@@ -49,22 +57,25 @@ export interface Player extends PlayerState {
 }
 
 /** Starts a player at `spawn`, looking at the middle of the island. */
-export function createPlayer(spawn: Point): Player {
+export function createPlayer(spawn: Point, role: Role): Player {
   const distance = Math.hypot(spawn.x, spawn.z);
   const facing =
     distance > 0 ? { x: -spawn.x / distance, z: -spawn.z / distance } : { x: 1, z: 0 };
   return {
+    role,
     position: { x: spawn.x, y: 0, z: spawn.z },
     velocity: { x: 0, y: 0, z: 0 },
     facing,
     grounded: true,
-    health: tuning.health,
+    health: tuning.roles[role].health,
     jumpPressLeft: 0,
     edgeGraceLeft: 0,
     dashLeft: 0,
     dashDirection: facing,
     dashCooldown: 0,
     attackCooldown: 0,
+    skillCooldown: 0,
+    bulwarkLeft: 0,
     parryLeft: 0,
     stuckLeft: 0,
     sinceHurt: Infinity,
@@ -75,7 +86,8 @@ export function createPlayer(spawn: Point): Player {
 
 /** Puts a player who fell off back at their start. */
 export function returnToIsland(player: Player): void {
-  Object.assign(player, createPlayer(player.spawn), { health: player.health });
+  const { spawn, role, health, skillCooldown } = player;
+  Object.assign(player, createPlayer(spawn, role), { health, skillCooldown });
 }
 
 /** False for a player who is down, waiting to come back, or already falling past the edge. */
@@ -86,7 +98,9 @@ export const inPlay = (player: PlayerState & { health: number }) =>
 export const standStill = (aim: Point): Actions => ({
   move: { x: 0, z: 0 },
   aim,
+  aimDistance: 0,
   attack: false,
+  skill: false,
   parry: false,
   jump: false,
   dash: false,

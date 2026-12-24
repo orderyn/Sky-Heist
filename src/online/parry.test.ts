@@ -1,28 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { type Attack, distanceFromWarden } from '../sim/warden';
+import { tuning } from '../tuning';
 import { type Act, type Connection, Network, parryLikeAPerson } from './network';
 
-/** Walks up to the Warden and parries everything that comes. */
+// Nobody loses health here, so that one fight can go on for long.
+tuning.untilPhases = { wardenHealth: 1e9, damage: 0 };
+// The tank gets the most swipes, but the others have the least time to parry.
+tuning.roles.tank.parryWindow = tuning.roles.dps.parryWindow;
+
+/** Walks up to the Warden, keeps its attention and parries everything that comes. */
 function standFast(): Act {
   const parry = parryLikeAPerson();
   return (visitor) => {
     const { x, z } = visitor.session.player.position;
     const distance = Math.hypot(x, z);
     const near = distanceFromWarden({ x, z }) < 1;
-    return {
-      ...parry(visitor),
-      move: near ? { x: 0, z: 0 } : { x: -x / distance, z: -z / distance },
-    };
+    const inward = { x: -x / distance, z: -z / distance };
+    return { ...parry(visitor), move: near ? { x: 0, z: 0 } : inward, aim: inward, attack: true };
   };
 }
 
-/** One person fights for twenty minutes. Gives the share of hits they parried, and how late they first saw an attack. */
+/**
+ * A tank fights for twenty minutes next to three stand-ins. Gives the share of
+ * hits they parried, and how late they first saw an attack.
+ */
 function fightOn(connection: Connection) {
   const network = new Network();
-  const player = network.join('An', connection);
+  const player = network.join('An', { ...connection, role: 'tank' });
   player.act = standFast();
-
-  const count = { parried: 0, total: 0 };
   const seen = new Set<Attack>();
   let latest = -Infinity;
   network.run(20 * 60, () => {
@@ -32,19 +37,16 @@ function fightOn(connection: Connection) {
       seen.add(attack);
       latest = Math.max(latest, session.me.time - attack.startsAt);
     }
-    if (!session.room || session.fighting || session.wants > session.room.round) return;
-    for (const { parried, total } of Object.values(session.tally)) {
-      count.parried += parried;
-      count.total += total;
-    }
-    session.enter();
   });
-  return { share: count.parried / count.total, hits: count.total, latest };
+  const { swipe, rock } = player.session.tally;
+  const hits = swipe.total + rock.total;
+  return { share: (swipe.parried + rock.parried) / hits, hits, latest };
 }
 
 describe('parrying over a network', () => {
   const without = fightOn({ lag: 0 });
 
+  // Each of these plays out twenty minutes of fighting, which a busy machine needs a while for.
   it.each([
     { lag: 60, jitter: 10 },
     { lag: 150 },
@@ -57,5 +59,5 @@ describe('parrying over a network', () => {
     expect(Math.abs(share - without.share)).toBeLessThan(0.05);
     // Every attack is known before its ring starts to close, so nobody loses any of the warning.
     if (!connection.loss) expect(latest).toBeLessThanOrEqual(0);
-  });
+  }, 30_000);
 });
