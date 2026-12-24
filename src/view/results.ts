@@ -5,9 +5,9 @@ import { find, setText } from './dom';
 type Count = Tally[keyof Tally];
 
 /** Lag shorter than this is not worth a mention, in ms. */
-const LEAST_LAG = 5;
+export const LEAST_LAG = 5;
 
-export const parriedOf = ({ parried, total }: Count) => `${parried} of ${total}`;
+const parriedOf = ({ parried, total }: Count) => `${parried} of ${total}`;
 export const phaseOf = (phase: number) => `${phase + 1} of ${tuning.phases.length}`;
 
 const withShare = (count: Count) =>

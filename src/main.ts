@@ -5,6 +5,7 @@ import { findRoute, forgetRoom, isInvited } from './online/route';
 import { Session } from './online/session';
 import { ROLES } from './sim/roles';
 import { Sound } from './sound/sound';
+import { wayOut } from './view/danger';
 import { find, recall, remember, store } from './view/dom';
 import { Hud } from './view/hud';
 import { Moves } from './view/moves';
@@ -154,10 +155,11 @@ document.addEventListener('visibilitychange', () => {
   pause();
   now.session.stepOut(now.withFriends ? performance.now() : ownTime);
 });
-addEventListener('keydown', ({ code }) => {
+addEventListener('keydown', ({ code, repeat }) => {
   // With the mouse captured, the browser handles Esc itself.
   if (code === 'Escape') pause();
   if (code === 'Enter' && playing && now.session.waitingFor.length > 0) now.session.hurry = true;
+  if (code === 'KeyQ' && playing && !repeat) now.session.pointOut(controls.read());
 });
 // A link to another room only changes the end of the address, which loads nothing by itself.
 addEventListener('hashchange', () => {
@@ -231,12 +233,16 @@ function frame(time: number): void {
   }
   const spot = playing ? session.circleSpot(controls.read()) : undefined;
   const steps = moves.look([session.me, ...session.team], elapsed);
-  for (const move of steps) sound.move(move, session);
-  const view = { look: controls.look, menuWidth: screens.width, spot, moves: steps };
+  for (const move of steps) {
+    sound.move(move, session);
+    if (move.figure === session.me) hud.move(move);
+  }
+  const way = playing ? wayOut(session) : undefined;
+  const view = { look: controls.look, menuWidth: screens.width, spot, way, moves: steps };
   scene.draw(session, view, elapsed);
-  sound.update(session, controls.look, playing, elapsed);
+  sound.update(session, { look: controls.look, way, playing }, elapsed);
   hud.show(playing);
-  if (playing) hud.draw(session, tagSpot);
+  if (playing) hud.draw(session, controls.look.turn, tagSpot, elapsed);
   screens.draw(now);
   followRounds(elapsed);
   requestAnimationFrame(frame);

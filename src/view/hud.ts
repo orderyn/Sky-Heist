@@ -1,12 +1,20 @@
 import type { Place } from '../math';
+import { type Ping, placeOf } from '../online/pings';
 import type { Session, SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
+import type { Stone } from '../sim/arena';
+import { WARDEN } from '../sim/combat';
 import { middleOf } from '../sim/fight';
 import { fullHealth, roleIn } from '../sim/roles';
+import { hits } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import { callFor } from './calls';
 import { fillList, find, part, setBar, setIcon, setText } from './dom';
-import { drawLag, parriedOf, phaseOf } from './results';
+import { isWorthARing } from './effects';
+import { Hints } from './hints';
+import { SmallMap } from './map';
+import type { Move } from './moves';
+import { LEAST_LAG, phaseOf } from './results';
 import type { Spot } from './scene';
 import { mention, nameOf, namesOf, ROLE_NAMES, SKILL_NAMES } from './words';
 
@@ -25,6 +33,8 @@ const CALLOUT_ENDS = 136;
 export class Hud {
   private readonly hud = find('hud');
   private readonly note = find('note');
+  private readonly map = new SmallMap(find<HTMLCanvasElement>('map'));
+  private readonly hints = new Hints();
 
   constructor() {
     find('aim').style.top = `${tuning.camera.aimHeight * 100}%`;
@@ -40,8 +50,9 @@ export class Hud {
     this.hud.hidden = !shown;
   }
 
-  draw(session: Session, tagSpot: TagSpot): void {
-    const { player, seat, team, room, lag, tally, cracks, phase, isShielded } = session;
+  /** `turn` is the angle that the player looks along. */
+  draw(session: Session, turn: number, tagSpot: TagSpot, elapsed: number): void {
+    const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn } = session;
     const { health, fullHealth: full } = room?.warden ?? { health: 1, fullHealth: 1 };
     setBar(find('warden-health'), health, full);
     find('warden').classList.toggle('shielded', isShielded);
@@ -60,10 +71,10 @@ export class Hud {
     drawSlot(find('skill'), player.skillCooldown, 'E', isDown);
     drawSlot(find('dash'), player.dashCooldown, 'Shift', isDown);
 
-    setText(find('swipes-parried'), parriedOf(tally.swipe));
-    setText(find('rocks-parried'), parriedOf(tally.rock));
-    setText(find('slams-parried'), parriedOf(room?.slams ?? { parried: 0, total: 0 }));
-    drawLag(find('tally'), lag);
+    find('watched').toggleAttribute('hidden', eyesOn !== seat);
+    this.map.draw(session, turn, elapsed);
+    find('hud-lag').hidden = lag < LEAST_LAG;
+    setText(find('hud-lag'), `Lag ${Math.round(lag)} ms`);
 
     fillList(find('team'), team, (row, figure) => {
       const { seat: place, away, standIn, state } = figure;
@@ -74,6 +85,7 @@ export class Hud {
       setText(part(row, 'name'), nameOf(figure));
       const trouble = figure.health === 0 ? 'Down' : state.heldLeft > 0 ? 'Caught' : '';
       setText(part(row, 'status'), trouble || (away ? 'Away' : standIn ? 'Stand-in' : ''));
+      part(row, 'eye').toggleAttribute('hidden', eyesOn !== place);
       setBar(part(row, 'bar'), figure.health, fullHealth(place));
       drawSlot(part(row, 'slot'), state.skillCooldown, '✓', figure.health === 0);
     });
@@ -88,15 +100,24 @@ export class Hud {
       else putAbove(tag, tagSpot(figure.at));
     });
     this.pointToHelp(about, tagSpot);
-    this.keepNote(steadyNote(session));
+    this.drawPings(session, tagSpot);
+    this.teachParry(session, tagSpot);
+    const steady = steadyNote(session);
+    this.keepNote(steady);
 
     const call = callFor(session);
+    this.drawHint(session, !steady && call?.mood !== 'urgent', elapsed);
     const panel = find('call');
     panel.hidden = !call;
     if (!call) return;
     panel.className = call.mood;
     setText(find('call-title'), call.title);
     setText(find('call-job'), call.job);
+  }
+
+  /** Call for everything that this player's feet did. */
+  move(move: Move): void {
+    this.hints.move(move);
   }
 
   /** Tells the player something for a moment. */
@@ -115,6 +136,7 @@ export class Hud {
       this.say(aboutShare(event.seats.length, Math.round(event.share)), '', 2600);
       if (event.seats.length === 0 && player.health > 0) this.flashRed();
     }
+    if (mine || event.type === 'began') this.hints.react(event);
     if (!mine) return;
     if (event.type === 'parried') this.say('Parried', 'good');
     if (event.type === 'blocked') this.say('Blocked', 'good');
@@ -162,16 +184,57 @@ export class Hud {
     fillList(find('help-needed'), away, (sign, { figure, spot }) => {
       sign.dataset.seat = String(figure.seat);
       setIcon(part(sign, 'icon'), roleIn(figure.seat));
-      const [middleX, middleY] = [innerWidth / 2, innerHeight / 2];
-      const [across, down] = [spot.x - middleX, spot.y - middleY];
-      const fit = Math.min(
-        (middleX - MARGIN) / Math.max(1, Math.abs(across)),
-        (middleY - 2.4 * MARGIN) / Math.max(1, Math.abs(down)),
-      );
-      const [x, y] = [middleX + across * fit, middleY + down * fit];
-      sign.style.translate = `calc(${x}px - 50%) calc(${y}px - 50%)`;
-      sign.style.setProperty('--turn', `${Math.atan2(down, across)}rad`);
+      putAtEdge(sign, spot);
     });
+  }
+
+  /** What everyone points out. A sign for something out of view goes to the edge of the window. */
+  private drawPings({ pings, me, team, arena }: Session, tagSpot: TagSpot): void {
+    const figures = [me, ...team];
+    fillList(find('pings'), pings, (sign, { seat, ping }) => {
+      const isWarden = ping.target === WARDEN;
+      const at = { ...placeOf(ping, figures, arena), y: 0 };
+      const spot = tagSpot(at, isWarden ? CHEST : ping.target ? 3.4 : ping.about === undefined ? 1.5 : 2.9);
+      sign.dataset.seat = String(seat);
+      const who = seat === me.seat ? 'You' : nameOf(figures.find((one) => one.seat === seat) ?? { name: '', seat });
+      setText(sign, `${who}: ${meaningOf(ping, figures, arena.stones.find(({ id }) => id === ping.target))}`);
+      sign.classList.toggle('away', !spot.inView);
+      if (spot.inView) sign.style.translate = `calc(${spot.x}px - 50%) max(${CALLOUT_ENDS}px, ${spot.y}px - 100%)`;
+      else putAtEdge(sign, spot);
+    });
+  }
+
+  /** Shows a new player which button to press when the gold rings meet. */
+  private teachParry({ me, attacks, arena, fighting }: Session, tagSpot: TagSpot): void {
+    const sign = find('parry-sign');
+    const { cue } = tuning.parry;
+    // Everyone but the tank should leave a Slam's tiles instead.
+    const isForTank = roleIn(me.seat) === 'tank';
+    const lefts = attacks
+      .filter(({ target, result, kind }) => target === me.seat && !result && (kind !== 'slam' || isForTank))
+      .filter((attack) => isWorthARing(attack, me.at, arena) && hits(attack, me.at, arena))
+      .map(({ landsAt }) => (landsAt - me.time) * STEP - cue);
+    const left = Math.min(...lefts.filter((one) => one > -0.12));
+    const isShown = fighting && this.hints.teachesParry && me.health > 0 && left < tuning.warden.warning - cue;
+    const spot = isShown ? tagSpot(me.at, 2.6) : undefined;
+    sign.hidden = !spot?.inView;
+    if (!spot?.inView) return;
+    // People take a moment to press after they have read it.
+    const isNow = left < 0.16;
+    sign.classList.toggle('now', isNow);
+    setText(sign.querySelector('span')!, isNow ? 'Now!' : 'Press when the rings meet');
+    sign.style.translate = `calc(${spot.x}px - 50%) ${spot.y - 60}px`;
+  }
+
+  private drawHint(session: Session, isCalm: boolean, elapsed: number): void {
+    const hint = this.hints.update(session, isCalm && session.me.health > 0, elapsed);
+    const panel = find('hint');
+    panel.hidden = !hint;
+    if (!hint) return;
+    const isButton = hint.keys[0] === 'left';
+    panel.querySelector('.mouse')!.toggleAttribute('hidden', !isButton);
+    fillList(find('hint-keys'), isButton ? [] : hint.keys, setText);
+    setText(find('hint-text'), hint.text);
   }
 
   /** The damage of a Breaker, which everyone on the team should see. */
@@ -216,6 +279,28 @@ export class Hud {
       { duration, fill: 'forwards' },
     );
   }
+}
+
+/** Puts a sign at the edge of the window, with an arrow that points to a place out of view. */
+function putAtEdge(sign: HTMLElement, spot: Spot): void {
+  const [middleX, middleY] = [innerWidth / 2, innerHeight / 2];
+  const [across, down] = [spot.x - middleX, spot.y - middleY];
+  const fit = Math.min(
+    (middleX - MARGIN) / Math.max(1, Math.abs(across)),
+    (middleY - 2.4 * MARGIN) / Math.max(1, Math.abs(down)),
+  );
+  const [x, y] = [middleX + across * fit, middleY + down * fit];
+  sign.style.translate = `calc(${x}px - 50%) calc(${y}px - 50%)`;
+  sign.style.setProperty('--turn', `${Math.atan2(down, across)}rad`);
+}
+
+/** What somebody means who points at something. */
+function meaningOf({ target, about }: Ping, figures: Figure[], stone: Stone | undefined): string {
+  if (target === WARDEN) return 'attack the Warden';
+  if (stone) return stone.kind === 'hand' ? 'break the hand' : 'this pillar';
+  const mate = figures.find(({ seat }) => seat === about);
+  if (!mate) return 'here';
+  return `${needsHelp(mate) ? 'help' : 'watch'} ${mention(mate)}`;
 }
 
 /** Down, or in the grip of the hand. */

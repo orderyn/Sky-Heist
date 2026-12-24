@@ -144,7 +144,7 @@ dl:not(.with-warden) > .warden {
   grid-template-columns: auto 1fr auto;
   gap: 6px 14px;
   align-items: center;
-  /* Leaves room for the team and the parry counter beside it. */
+  /* Leaves room for the team and the map beside it. */
   width: min(560px, 100vw - 540px);
   translate: -50%;
   text-shadow: 0 0 4px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
@@ -290,6 +290,7 @@ dl:not(.with-warden) > .warden {
 
 #team li {
   --fill: #63c768;
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
@@ -310,7 +311,7 @@ dl:not(.with-warden) > .warden {
 #team p {
   display: flex;
   gap: 10px;
-  justify-content: space-between;
+  align-items: center;
   margin-bottom: 3px;
 }
 
@@ -319,6 +320,7 @@ dl:not(.with-warden) > .warden {
 }
 
 #team .status {
+  margin-left: auto;
   font-weight: 400;
 }
 
@@ -408,23 +410,110 @@ dl:not(.with-warden) > .warden {
   opacity: 1 !important;
 }
 
-#tally {
+/* The small map, and the lag under it. */
+#overview {
   position: absolute;
   top: 14px;
   right: 16px;
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 2px 14px;
-  padding: 10px 14px;
+  width: 196px;
+  font-size: 13px;
+  text-align: center;
+}
+
+#map {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgb(18 27 38 / 0.6);
+}
+
+#hud-lag {
+  margin-top: 4px;
+}
+
+/* On the sign of whoever the Warden is watching. */
+.eye {
+  position: absolute;
+  top: -3px;
+  left: 27px;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  border-radius: 50%;
+  background: #2a1408;
+  fill: #ffb347;
+}
+
+#watched {
+  top: 0;
+  left: 40px;
+}
+
+#pings span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 10px;
+  border: 2px solid var(--seat);
+  border-radius: 6px;
+  background: var(--panel);
   font-size: 14px;
+  white-space: nowrap;
 }
 
-#tally dt {
-  font-weight: 400;
+/* The keys, for someone new. */
+.mouse {
+  width: 27px;
+  height: 36px;
+  flex: none;
+  fill: rgb(10 20 30 / 0.45);
+  stroke: #fff;
+  stroke-width: 2;
 }
 
-#tally dd {
-  text-align: right;
+#parry-sign {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 17px;
+  text-shadow: 0 0 4px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
+  white-space: nowrap;
+}
+
+#parry-sign.now {
+  color: var(--gold);
+  font-size: 26px;
+}
+
+#hint {
+  position: absolute;
+  bottom: 104px;
+  left: 50%;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  max-width: 92vw;
+  padding: 9px 16px;
+  outline: 2px solid var(--gold);
+  font-size: 17px;
+  translate: -50%;
+}
+
+#hint-keys {
+  display: flex;
+  gap: 4px;
+}
+
+#hint-keys:not(:has(kbd)) {
+  display: none;
+}
+
+#hint-keys kbd {
+  font-size: 16px;
 }
 
 #player {
@@ -443,8 +532,13 @@ dl:not(.with-warden) > .warden {
 
 #player p {
   display: flex;
-  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
   margin-bottom: 4px;
+}
+
+#player-number {
+  margin-left: auto;
 }
 
 #player-icon {
@@ -467,8 +561,16 @@ dl:not(.with-warden) > .warden {
   }
 
   #team,
-  #tally {
+  #overview {
     top: 48px;
+  }
+
+  #team {
+    width: 210px;
+  }
+
+  #overview {
+    width: 130px;
   }
 }
 

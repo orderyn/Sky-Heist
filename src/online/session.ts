@@ -42,6 +42,7 @@ import {
   type RolePick,
   type RoomUpdate,
 } from './messages';
+import { isFresh, type Ping, PING_WAIT, pointAt } from './pings';
 import { Playback } from './playback';
 import { SharedClock } from './shared-clock';
 import { alongTheWay, type Figure, Teammate } from './teammate';
@@ -65,6 +66,8 @@ export type SessionEvent =
   | { type: 'split'; island?: number }
   /** The next phase begins, with the ground changing. */
   | { type: 'phase'; phase: number }
+  /** Someone points something out to the team. */
+  | { type: 'pinged'; seat: number; ping: Ping }
   | { type: 'down'; seat: number }
   | { type: 'revived'; seat: number }
   | { type: 'began' }
@@ -159,6 +162,9 @@ export class Session {
   /** A Breaker that is still to be shown, and the step on which the room told of it. */
   private broke: { time: number; seat: number; target: number; damage: number } | undefined;
   private wasReeling = false;
+  /** The last thing this player pointed out, and when each of the others last did, by their seats. */
+  private ping: Ping | undefined;
+  private readonly pinged = new Map<number, number>();
   /** The stones that stood a frame ago, and how much ground was lost by then. */
   private stood: Stone[] = [];
   private lost = 0;
@@ -234,6 +240,15 @@ export class Session {
     return next && { kind: next.kind, seconds: next.wait * STEP };
   }
 
+  /** What everyone points out right now, and who does. */
+  get pings(): { seat: number; ping: Ping }[] {
+    const { ping, seat: mine, room, me } = this;
+    const others = (room?.members ?? []).filter(({ id }) => id !== this.id);
+    return [{ seat: mine, ping }, ...others].flatMap(({ seat, ping }) =>
+      ping && isFresh(ping, me.time) ? [{ seat, ping }] : [],
+    );
+  }
+
   /** Whether the Warden is down. */
   get beaten(): boolean {
     return this.room?.outcome === 'won';
@@ -264,6 +279,15 @@ export class Session {
     const isReady = player.role === 'healer' && player.skillCooldown === 0 && isFree(player);
     if (!fighting || !isReady) return undefined;
     return spotOf(player.position, actions, this.standingTeammates(), this.arena.holes);
+  }
+
+  /** Points something out to the team: whatever the player aims at. */
+  pointOut(actions: Actions): void {
+    const { me, time, ping: last, arena, team } = this;
+    if (this.standing !== 'in' || this.watching) return;
+    if (last && Math.abs(time - last.time) < steps(PING_WAIT)) return;
+    this.ping = { ...pointAt(me.at, actions, arena, team), time };
+    this.events.push({ type: 'pinged', seat: this.seat, ping: this.ping });
   }
 
   /** Asks for a role. The room gives it if nobody else needs it. */
@@ -314,12 +338,13 @@ export class Session {
   }
 
   private send(now: number): void {
-    const { name, pick, round, wants, hurry, time, player: state, reports } = this;
+    const { name, pick, round, wants, hurry, time, player: state, reports, ping } = this;
     const room = this.room?.room ?? 0;
     // Without word from the room, this player cannot know what goes on, so a stand-in had better play.
     const away = this.away || this.quiet;
     const update = { name, pick, room, round, wants, hurry, away, sentAt: now, time, state, reports };
-    this.line.send(packPlayerUpdate(update), now);
+    const isShown = ping && isFresh(ping, time);
+    this.line.send(packPlayerUpdate({ ...update, ...(isShown && { ping }) }), now);
   }
 
   private receive(message: unknown, now: number): void {
@@ -358,6 +383,7 @@ export class Session {
     this.hearOfStrikes(update, clock);
     this.hearOfAttacks(update.attacks, clock);
     this.hearOfTeam(update, clock);
+    this.hearOfPings(update, clock);
 
     if (playedBy !== 'standIn' || update.outcome === 'waiting') this.watching = false;
     else if (this.away || this.wants < this.round) this.watching = true;
@@ -390,6 +416,7 @@ export class Session {
     this.round = 0;
     this.forgetAttacks();
     this.figures.clear();
+    this.ping = undefined;
     this.watching = false;
     this.clock = new SharedClock();
     this.turning = new Playback();
@@ -470,6 +497,14 @@ export class Session {
       .map(({ figure }) => figure)
       .filter(({ seat }) => seat !== this.seat)
       .sort((a, b) => a.seat - b.seat);
+  }
+
+  private hearOfPings({ members }: RoomUpdate, clock: number): void {
+    for (const { id, seat, ping } of members) {
+      if (id === this.id || !ping || this.pinged.get(seat) === ping.time) continue;
+      this.pinged.set(seat, ping.time);
+      if (isFresh(ping, clock)) this.events.push({ type: 'pinged', seat, ping });
+    }
   }
 
   private isOnMe({ target, result }: Attack): boolean {

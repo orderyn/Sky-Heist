@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { apart, gridToWorld, isInHole, PILLARS, type Point, worldToGrid } from '../sim/arena';
 import { isRed } from '../sim/warden';
+import { tuning } from '../tuning';
 import { wayOut } from './danger';
-import { figure, ground, HERE, hole, NOW, strike, THERE } from './test-figures';
+import { figure, ground, HERE, hole, NOW, strike } from './test-figures';
 
 const [TANK, DPS] = [0, 1];
 type Situation = Parameters<typeof wayOut>[0];
@@ -24,7 +25,7 @@ describe('the way out of danger', () => {
 
   it('leads off the red tiles of a Slam, but not for the tank', () => {
     const slam = strike('slam', 2);
-    const way = wayOut(situation(DPS, { strikes: [slam] }))!;
+    const way = wayOut(situation(DPS, { strikes: [slam] }))!.end;
     expect(isRed(cellOf(way), slam, ground())).toBe(false);
     expect(apart(way, gridToWorld(HERE.q, HERE.r))).toBeLessThan(6);
     expect(wayOut(situation(TANK, { strikes: [slam] }))).toBeUndefined();
@@ -32,7 +33,7 @@ describe('the way out of danger', () => {
 
   it('leads off ground that is about to break, for everyone', () => {
     const arena = ground({ holes: [hole] });
-    const way = wayOut(situation(TANK, { arena }))!;
+    const way = wayOut(situation(TANK, { arena }))!.end;
     expect(isInHole(cellOf(way), hole)).toBe(false);
   });
 
@@ -44,7 +45,7 @@ describe('the way out of danger', () => {
     const blast = strike('pillars', 3, { q: 0, r: 0 });
     const me = figure(DPS, { q: 3, r: -3 });
     expect(isRed(cellOf(me.at), blast, arena)).toBe(true);
-    const way = wayOut(situation(DPS, { me, arena, strikes: [blast] }))!;
+    const way = wayOut(situation(DPS, { me, arena, strikes: [blast] }))!.end;
     expect(isRed(cellOf(way), blast, arena)).toBe(false);
 
     const [x, z] = [-me.at.x, -me.at.z].map((one) => one / Math.hypot(me.at.x, me.at.z)) as [number, number];
@@ -54,8 +55,11 @@ describe('the way out of danger', () => {
 
   it('leads to the island that a Skyfall hits', () => {
     const skyfall = strike('skyfall', 3);
-    const way = wayOut(situation(DPS, { me: figure(DPS, THERE), strikes: [skyfall] }))!;
-    expect(isRed(cellOf(way), skyfall, ground())).toBe(true);
+    const { stop, end } = wayOut(situation(DPS, { me: figure(DPS, { q: -4, r: 0 }), strikes: [skyfall] }))!;
+    expect(isRed(cellOf(end), skyfall, ground())).toBe(true);
+    // The first stop is beside the Warden, who stands in the way.
+    expect(apart(stop, { x: 0, z: 0 })).toBeGreaterThan(tuning.warden.radius);
+    expect(stop).not.toEqual(end);
     expect(wayOut(situation(DPS, { strikes: [skyfall] }))).toBeUndefined();
   });
 

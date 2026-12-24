@@ -28,7 +28,7 @@ export const GOLD = 0xffd23c;
 const SEGMENTS = 64;
 
 /** A flat ring on the ground whose line stays the same width at any size. */
-class Band {
+export class Band {
   readonly mesh: Mesh<BufferGeometry, MeshBasicMaterial>;
 
   constructor(color: number, order: number) {

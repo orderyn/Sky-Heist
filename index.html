@@ -25,6 +25,22 @@
       <symbol id="healer" viewBox="0 0 34 34">
         <path d="M14 8h6v6h6v6h-6v6h-6v-6H8v-6h6z" />
       </symbol>
+      <symbol id="eye" viewBox="0 0 24 24">
+        <path d="M12 5C6.5 5 2.5 9.3 1 12c1.5 2.7 5.5 7 11 7s9.5-4.3 11-7c-1.5-2.7-5.5-7-11-7zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z" />
+        <circle cx="12" cy="12" r="2.2" />
+      </symbol>
+      <symbol id="mouse" viewBox="0 0 24 32">
+        <rect x="2" y="2" width="20" height="28" rx="10" />
+        <path d="M12 2v11M2 13h20" />
+      </symbol>
+      <symbol id="left" viewBox="0 0 24 32">
+        <use href="#mouse" />
+        <path fill="#ffd23c" stroke="none" d="M11 3.1A9 9 0 0 0 3 12h8z" />
+      </symbol>
+      <symbol id="right" viewBox="0 0 24 32">
+        <use href="#mouse" />
+        <path fill="#ffd23c" stroke="none" d="M13 3.1A9 9 0 0 1 21 12h-8z" />
+      </symbol>
     </svg>
 
     <canvas id="game"></canvas>
@@ -50,6 +66,9 @@
           <span><i></i><svg class="icon"><use /></svg></span>
         </template>
       </div>
+      <div id="pings">
+        <template><span></span></template>
+      </div>
       <p id="blow"></p>
       <div id="warden">
         <span id="warden-name">The Warden</span>
@@ -67,8 +86,11 @@
         <template>
           <li>
             <svg class="icon"><use /></svg>
+            <svg class="eye" aria-label="The Warden is watching"><use href="#eye" /></svg>
             <div>
-              <p><span class="name"></span> <span class="status"></span></p>
+              <p>
+                <span class="name"></span> <span class="status"></span>
+              </p>
               <div class="bar" role="meter" aria-label="Health"></div>
             </div>
             <span class="slot"></span>
@@ -77,20 +99,28 @@
       </ul>
       <div id="aim"></div>
       <p id="note"></p>
-      <dl id="tally" class="panel">
-        <dt>Swipes parried</dt>
-        <dd id="swipes-parried"></dd>
-        <dt>Rocks parried</dt>
-        <dd id="rocks-parried"></dd>
-        <dt>Slams parried</dt>
-        <dd id="slams-parried"></dd>
-        <dt class="lag">Lag</dt>
-        <dd class="lag"></dd>
-      </dl>
+      <div id="overview">
+        <canvas id="map"></canvas>
+        <p id="hud-lag" hidden></p>
+      </div>
+      <p id="parry-sign" hidden>
+        <svg class="mouse"><use href="#right" /></svg> <span></span>
+      </p>
+      <p id="hint" class="panel" hidden>
+        <span id="hint-keys"><template><kbd></kbd></template></span>
+        <svg class="mouse"><use href="#left" /></svg>
+        <span id="hint-text"></span>
+      </p>
       <div id="player" class="panel">
         <svg id="player-icon" class="icon"><use /></svg>
+        <svg id="watched" class="eye" aria-label="The Warden is watching you" hidden>
+          <use href="#eye" />
+        </svg>
         <div>
-          <p><span id="player-name"></span> <span id="player-number"></span></p>
+          <p>
+            <span id="player-name"></span>
+            <span id="player-number"></span>
+          </p>
           <div id="player-health" class="bar" role="meter" aria-label="Your health"></div>
         </div>
         <div class="action">
@@ -196,6 +226,8 @@
               <dd><kbd>Shift</kbd></dd>
               <dt>Jump</dt>
               <dd><kbd>Space</kbd></dd>
+              <dt>Point something out</dt>
+              <dd><kbd>Q</kbd></dd>
               <dt>Menu</dt>
               <dd><kbd>Esc</kbd></dd>
               <dt>Sound on or off</dt>

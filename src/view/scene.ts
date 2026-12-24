@@ -9,11 +9,13 @@ import {
   WebGLRenderer,
 } from 'three';
 import { mix, type Place } from '../math';
+import type { Ping } from '../online/pings';
 import type { SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
 import { type Arena, type Point, stoneRadius, type Tile } from '../sim/arena';
 import { WARDEN } from '../sim/combat';
 import { type Circle, middleOf, mostHurt } from '../sim/fight';
+import type { Way } from '../sim/paths';
 import { type Role, ROLES, roleIn } from '../sim/roles';
 import type { Attack, Strike } from '../sim/warden';
 import { radians, STEP, tuning } from '../tuning';
@@ -24,8 +26,10 @@ import { Giant } from './giant';
 import { Ground } from './ground';
 import { ROLE_COLORS } from './figures';
 import { createHeroes } from './hero';
+import { Guide, PingLights } from './markers';
 import { Moods } from './mood';
 import type { Move } from './moves';
+import { Sharpness } from './sharpness';
 import { Shield } from './shield';
 import { type Kind, Shots } from './shots';
 import { Sky, SUN } from './sky';
@@ -43,8 +47,6 @@ const SPEED = { arrow: 55, orb: 26, mote: 16 };
 const STRAY = [-34, -22, 22, 34];
 /** How hard each big attack shakes the view of someone right next to it. */
 const JOLT = { slam: 0.55, mark: 0.3, pillars: 0.7, grasp: 0.12, skyfall: 1 };
-/** Sharper than this costs more than it shows on a laptop's own graphics. */
-const MOST_PIXELS = 1.5;
 /** Name tags float this high above a player's feet. */
 const TAG_HEIGHT = 2.35;
 
@@ -73,6 +75,8 @@ export interface Picture {
   /** Which phase the fight is in, from 0. */
   phase: number;
   circles: Circle[];
+  /** What everyone points out to the team right now, and who does. */
+  pings: { seat: number; ping: Ping }[];
   /** Whether the Warden is down for good. */
   beaten: boolean;
 }
@@ -84,6 +88,8 @@ export interface View {
   menuWidth: number;
   /** Where a healer's circle would go right now. */
   spot: Point | undefined;
+  /** Where the player should go, if they stand in the wrong place. */
+  way: Way | undefined;
   /** What people's feet did since the last frame. */
   moves: Move[];
 }
@@ -124,7 +130,10 @@ export class SceneView {
   private readonly circles = new Circles();
   private readonly preview = new Preview();
   private readonly revivals = new Revivals();
+  private readonly guide = new Guide();
+  private readonly pings = new PingLights();
   private readonly spectacle = new Spectacle(this.moods.now);
+  private readonly sharpness = new Sharpness(devicePixelRatio);
   private picture: Picture | undefined;
   private madeRoom: number | undefined;
 
@@ -165,6 +174,8 @@ export class SceneView {
       this.circles.group,
       this.preview.band.mesh,
       this.revivals.group,
+      this.guide.group,
+      this.pings.group,
       this.spectacle.group,
       this.shocks.group,
       this.opening.mesh,
@@ -430,7 +441,7 @@ export class SceneView {
   }
 
   /** Draws one frame. */
-  draw(picture: Picture, { look, menuWidth, spot, moves }: View, elapsed: number): void {
+  draw(picture: Picture, { look, menuWidth, spot, way, moves }: View, elapsed: number): void {
     this.picture = picture;
     const { me, team, attacks, circles, arena, changesUntil } = picture;
     const { sight } = this.follow;
@@ -458,12 +469,15 @@ export class SceneView {
     this.circles.draw(circles, me.time);
     this.preview.draw(spot);
     this.revivals.draw([me, ...team]);
+    this.guide.draw(me.at, way, elapsed);
+    this.pings.draw(picture.pings, [me, ...team], arena, me.time);
     this.shots.update(elapsed, this.lightUp);
     this.fillAir(picture, moves, elapsed);
     this.shocks.update(elapsed);
     for (const wave of [this.opening, this.turning, ...this.bursts]) wave.update(elapsed);
     this.chips.update(elapsed);
     this.renderer.render(this.scene, this.camera);
+    if (this.sharpness.look(elapsed)) this.fitWindow();
   }
 
   /** Whatever a healer sends off leaves light behind. */
@@ -518,7 +532,7 @@ export class SceneView {
   }
 
   private fitWindow(): void {
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, MOST_PIXELS));
+    this.renderer.setPixelRatio(this.sharpness.ratio);
     this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight;
   }

@@ -18,6 +18,7 @@ import {
   text,
   whole,
 } from './checks';
+import type { Ping } from './pings';
 
 /**
  * What goes back and forth between the players and their room. Every message
@@ -62,6 +63,8 @@ export interface PlayerUpdate {
   state: PlayerState;
   /** Everything the room has not yet confirmed. */
   reports: NumberedReport[];
+  /** The last thing they pointed out. */
+  ping?: Ping;
 }
 
 /** One person in the room. */
@@ -79,6 +82,8 @@ export interface MemberUpdate {
   /** The `sentAt` of their last message, and how long ago it came, in ms. */
   echo: number;
   held: number;
+  /** What they are pointing out right now. */
+  ping?: Ping;
 }
 
 /** One of the four on the team, whoever plays them. */
@@ -237,6 +242,15 @@ const readReport: Check<Report> = (value) => {
   }
 };
 
+const pingRow = row<Ping>({
+  time: count,
+  x: place,
+  z: place,
+  target: optional(count),
+  about: optional(seat),
+});
+const packPing = (ping: Ping) => pingRow.pack({ ...ping, x: round(ping.x, 1), z: round(ping.z, 1) });
+
 /** More reports than this never wait at once, because a player who is cut off stops fighting. */
 export const MOST_REPORTS = 20;
 
@@ -252,6 +266,7 @@ const playerUpdate = shape<PlayerUpdate>({
   time: count,
   state: readState,
   reports: list(shape<NumberedReport>({ number: count, report: readReport }), MOST_REPORTS),
+  ping: optional(pingRow.read),
 });
 
 const attackRow = row<Omit<Attack, 'at'>>({
@@ -296,6 +311,7 @@ const memberRow = row<MemberUpdate>({
   heard: count,
   echo: count,
   held: count,
+  ping: optional(pingRow.read),
 });
 const fighterRow = row<FighterUpdate>({
   health: number(0, 1000),
@@ -346,6 +362,7 @@ export const packPlayerUpdate = (update: PlayerUpdate): object => ({
   sentAt: round(update.sentAt, 1),
   state: packState(update.state),
   reports: [...update.reports],
+  ...(update.ping && { ping: packPing(update.ping) }),
 });
 
 export const packRoomUpdate = (update: RoomUpdate): object => ({
@@ -362,7 +379,9 @@ export const packRoomUpdate = (update: RoomUpdate): object => ({
   circles: update.circles.map((circle) =>
     circleRow.pack({ ...circle, x: round(circle.x, 2), z: round(circle.z, 2) }),
   ),
-  members: update.members.map((member) => memberRow.pack({ ...member, held: round(member.held, 1) })),
+  members: update.members.map(({ ping, held, ...member }) =>
+    memberRow.pack({ ...member, held: round(held, 1), ping: ping && packPing(ping) }),
+  ),
   fighters: update.fighters.map((fighter) =>
     fighterRow.pack({
       ...fighter,

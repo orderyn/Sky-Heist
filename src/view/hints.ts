@@ -1,0 +1,134 @@
+import type { Session, SessionEvent } from '../online/session';
+import { type Role, roleIn } from '../sim/roles';
+import { tuning } from '../tuning';
+import { recall, store } from './dom';
+import type { Move } from './moves';
+import { SKILL_NAMES } from './words';
+
+/** What there is to learn, in this order. */
+const LESSONS = ['move', 'attack', 'dash', 'skill', 'jump', 'ping'] as const;
+type Lesson = (typeof LESSONS)[number];
+
+/** What to press, which is a mouse button or a key, and what it is good for. */
+export interface Hint {
+  keys: string[];
+  text: string;
+}
+
+/** After this many parries, nobody needs to be told which button it is. */
+const PARRIES = 3;
+/** A lesson that a player leaves alone for this long, in seconds, waits for the next fight. */
+const PATIENCE = 14;
+/** How long to wait between two of them, in seconds. */
+const PAUSE = 1.2;
+/** Running this far shows that somebody knows how, in seconds. */
+const ENOUGH_RUNNING = 0.8;
+
+const TO_ATTACK: Record<Role, string> = {
+  tank: 'Get close to the Warden and hold to attack',
+  dps: 'Get close to the Warden and hold to attack',
+  subDps: 'Aim at the Warden and hold to shoot',
+  healer: 'Aim at the Warden and hold. Every hit also heals',
+};
+const TO_USE_SKILL: Record<Role, string> = {
+  tank: 'raise a shield for everyone behind you',
+  dps: 'one heavy blow that shatters every crack',
+  subDps: 'three cracks at once',
+  healer: 'heal everyone in a circle',
+};
+
+type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena'>;
+
+/** Teaches a new player the keys, one at a time and only until they have used each of them. */
+export class Hints {
+  private readonly learned: Set<string>;
+  private parries: number;
+  private running = 0;
+  /** How long each has been on screen in this fight, in seconds. */
+  private shown = new Map<Lesson, number>();
+  private pause = PAUSE;
+
+  constructor() {
+    this.learned = new Set(recall('learned')?.split(' '));
+    this.parries = Number(recall('parries') ?? 0);
+  }
+
+  /** Whether to say which button parries. */
+  get teachesParry(): boolean {
+    return this.parries < PARRIES;
+  }
+
+  /** Call for everything that this player did, or that happened to them. */
+  react(event: SessionEvent): void {
+    if (event.type === 'began') this.shown.clear();
+    if (event.type === 'attacked' && event.target !== undefined) this.learn('attack');
+    if (event.type === 'skill') this.learn('skill');
+    if (event.type === 'pinged') this.learn('ping');
+    if (event.type === 'parried' && this.teachesParry) {
+      this.parries += 1;
+      store('parries', String(this.parries));
+    }
+  }
+
+  move({ kind }: Move): void {
+    if (kind === 'dashed') this.learn('dash');
+    if (kind === 'jumped') this.learn('jump');
+  }
+
+  /** Call for every frame, with whether there is time to read. */
+  update(situation: Situation, isCalm: boolean, elapsed: number): Hint | undefined {
+    const { me } = situation;
+    const { x, z } = me.state.velocity;
+    if (Math.hypot(x, z) > tuning.run.speed / 2) this.running += elapsed;
+    if (this.running > ENOUGH_RUNNING) this.learn('move');
+
+    this.pause = Math.max(0, this.pause - elapsed);
+    if (!isCalm || this.pause > 0) return undefined;
+    const isDue = (lesson: Lesson) =>
+      !this.learned.has(lesson) && (this.shown.get(lesson) ?? 0) < PATIENCE && isUseful(lesson, situation);
+    const lesson = LESSONS.find(isDue);
+    if (!lesson) return undefined;
+    this.shown.set(lesson, (this.shown.get(lesson) ?? 0) + elapsed);
+    return hintFor(lesson, roleIn(me.seat));
+  }
+
+  private learn(lesson: Lesson): void {
+    if (this.learned.has(lesson)) return;
+    this.learned.add(lesson);
+    this.pause = PAUSE;
+    store('learned', [...this.learned].join(' '));
+  }
+}
+
+function isUseful(lesson: Lesson, { me, fighting, room, arena }: Situation): boolean {
+  switch (lesson) {
+    case 'attack':
+      return fighting;
+    case 'skill':
+      return fighting && me.state.skillCooldown === 0;
+    // There is nothing to jump over while the ground is whole.
+    case 'jump':
+      return arena.holes.length + arena.losses.length > 0;
+    case 'ping':
+      return room !== undefined && room.members.length > 1;
+    default:
+      return true;
+  }
+}
+
+function hintFor(lesson: Lesson, role: Role): Hint {
+  switch (lesson) {
+    case 'move':
+      return { keys: ['W', 'A', 'S', 'D'], text: 'Move. The mouse turns the view' };
+    case 'attack':
+      return { keys: ['left'], text: TO_ATTACK[role] };
+    case 'dash':
+      return { keys: ['Shift'], text: 'Dash out of danger' };
+    case 'skill':
+      return { keys: ['E'], text: `${SKILL_NAMES[role]}: ${TO_USE_SKILL[role]}` };
+    case 'jump':
+      return { keys: ['Space'], text: 'Jump over gaps in the ground' };
+    case 'ping':
+      return { keys: ['Q'], text: 'Point something out to your team' };
+  }
+}

@@ -15,6 +15,7 @@ import {
   toMs,
   toSteps,
 } from './messages';
+import { isFresh, type Ping } from './pings';
 
 /** One person in the room, whether or not they are fighting. */
 interface Member {
@@ -39,6 +40,8 @@ interface Member {
   playedAt: number;
   /** When they were last known to be connected. A page in the background can be silent for long. */
   seenAt: number;
+  /** The last thing they pointed out. */
+  ping?: Ping | undefined;
 }
 
 /** One of the four on the team. */
@@ -134,6 +137,7 @@ export class Room {
     // Someone who has not heard from this room yet does not know its clock and its rounds.
     if (update.room !== this.id) return;
     member.hurry = update.hurry;
+    member.ping = update.ping;
     this.givePick(member, update.pick);
     this.letIn(member, update.wants, now);
     if (!update.away) member.playedAt = now;
@@ -219,8 +223,10 @@ export class Room {
       slams,
       circles,
       ...(lastBreak && { lastBreak }),
-      members: members.map(({ id, name, seat, picked, wants, away, cutOff, heard, echo, cameAt }) => {
-        return { id, name, seat, picked, wants, away, cutOff, heard, echo, held: now - cameAt };
+      members: members.map(({ id, name, seat, picked, wants, away, cutOff, heard, echo, cameAt, ping }) => {
+        const held = now - cameAt;
+        const isShown = ping && isFresh(ping, this.clock(now));
+        return { id, name, seat, picked, wants, away, cutOff, heard, echo, held, ...(isShown && { ping }) };
       }),
       fighters: fighters.map((fighter) => {
         const { health, revival, playedBy, time } = fighter;

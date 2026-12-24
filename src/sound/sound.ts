@@ -3,12 +3,12 @@ import type { Session, SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
 import type { Point } from '../sim/arena';
 import { WARDEN } from '../sim/combat';
+import type { Way } from '../sim/paths';
 import { roleIn } from '../sim/roles';
 import type { StrikeKind } from '../sim/warden';
 import { STEP, tuning } from '../tuning';
 import type { Look } from '../view/camera';
 import { callFor } from '../view/calls';
-import { wayOut } from '../view/danger';
 import { isWorthARing } from '../view/effects';
 import type { Move } from '../view/moves';
 import { cue, type EffectName, playEffect } from './effects';
@@ -52,6 +52,12 @@ const APPROACHES: Partial<Record<StrikeKind, { effect: EffectName; before: numbe
 export interface Volumes {
   effects: number;
   music: number;
+}
+
+interface Moment {
+  look: Look;
+  way: Way | undefined;
+  playing: boolean;
 }
 
 /** Everything there is to hear. */
@@ -165,6 +171,8 @@ export class Sound {
         return this.play('split');
       case 'phase':
         return this.play('roar', { later: 0.2 });
+      case 'pinged':
+        return this.play('ping', { gain: isMine ? 0.7 : 1, ...(!isMine && { at: event.ping }) });
       case 'down':
         return this.play('down', { gain: isMine ? 1 : 0.7 });
       case 'revived':
@@ -191,8 +199,8 @@ export class Sound {
     if (kind === 'stepped' && isMine) this.play('step');
   }
 
-  /** Call for every frame. `isPlaying` is false while a menu is open. */
-  update(session: Session, look: Look, isPlaying: boolean, elapsed: number): void {
+  /** Call for every frame. `way` leads out of danger, and `playing` is false while a menu is open. */
+  update(session: Session, { look, way, playing }: Moment, elapsed: number): void {
     const { context, music } = this;
     const { x, z } = session.me.at;
     this.ear = { x, z, turn: look.turn };
@@ -201,10 +209,10 @@ export class Sound {
       music.play(pieceFor(session));
       music.update();
     }
-    if (!isPlaying || !session.fighting) return;
+    if (!playing || !session.fighting) return;
     this.warnOfHits(session);
     this.warnOfStrikes(session);
-    this.warnOfPlace(session, elapsed);
+    this.warnOfPlace(session, way !== undefined, elapsed);
   }
 
   private playAttack(
@@ -246,9 +254,9 @@ export class Sound {
   }
 
   /** An alarm for as long as the player stands in the wrong place, and a single one for other bad news. */
-  private warnOfPlace(session: Session, elapsed: number): void {
+  private warnOfPlace(session: Session, isWrong: boolean, elapsed: number): void {
     this.alarmIn = Math.max(0, this.alarmIn - elapsed);
-    if (wayOut(session)) {
+    if (isWrong) {
       if (this.alarmIn === 0) this.play('alarm');
       if (this.alarmIn === 0) this.alarmIn = ALARM_EVERY;
       return;

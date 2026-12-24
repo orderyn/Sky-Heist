@@ -387,6 +387,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
     members: Array(4).fill({
       ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, wants: 99 },
       ...{ away: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
+      ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
     }),
     fighters: Array(4).fill({ health: 199.99, revival: 0.123, playedBy: 'standIn', time, state }),
   };
@@ -395,10 +396,12 @@ it('has space for the busiest moment there can be, with the longest names', () =
     ...{ name, pick: { number: 99, seat: 3 }, room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false },
     ...{ sentAt: 12_345_678.9, time, state },
     reports: Array(4).fill({ number: 9999, report: { type: 'skill', targets: [9999, 9999, 9999], behind: false, spot } }),
+    ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
   };
   const [packedRoom, packedPlayer] = [packRoomUpdate(update), packPlayerUpdate(player)];
   expect(readRoomUpdate(packedRoom)).toMatchObject({ stones: update.stones, strikes: update.strikes });
-  expect(readPlayerUpdate(packedPlayer)).toMatchObject({ reports: player.reports });
+  expect(readRoomUpdate(packedRoom)!.members[0]!.ping).toEqual(update.members[0]!.ping);
+  expect(readPlayerUpdate(packedPlayer)).toMatchObject({ reports: player.reports, ping: player.ping });
   expect(bytesIn({ ticket: START, player: packedPlayer, room: packedRoom })).toBeLessThan(MOST_BYTES);
 });
 
