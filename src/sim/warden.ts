@@ -108,6 +108,8 @@ export interface Warden {
   heldUntil: number;
   /** The seat of the player it has turned to and not yet swiped at. */
   watching?: number;
+  /** The seat of the player that its eyes are on right now, for everyone to see. */
+  eyesOn?: number;
   /** Steps until it can swipe or throw again. */
   swipeCooldown: number;
   rockCooldown: number;
@@ -287,8 +289,10 @@ export function holdAttention(warden: Warden, time: number): void {
  * They have to land by step `landBy`, when the next big attack begins.
  */
 export function directWarden(warden: Warden, targets: Target[], time: number, landBy = Infinity): void {
+  warden.eyesOn = undefined;
   if (isReeling(warden, time)) return;
   const watched = chooseWhomToWatch(warden, targets, time);
+  warden.eyesOn = watched?.seat;
   if (!watched) return;
   const { warning, notice, spacing, turnPerSecond, swipe, rock, pillars } = tuning.warden;
 

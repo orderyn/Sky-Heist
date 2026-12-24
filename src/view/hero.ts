@@ -1,37 +1,31 @@
 import {
-  BoxGeometry,
-  CapsuleGeometry,
-  Color,
-  DoubleSide,
+  EqualStencilFunc,
+  GreaterDepth,
   Group,
+  IncrementStencilOp,
   type Line3,
   type Material,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
-  PlaneGeometry,
-  RingGeometry,
-  SphereGeometry,
+  type SkinnedMesh,
   Vector3,
 } from 'three';
 import { clamp01, mix } from '../math';
 import type { Figure } from '../online/teammate';
-import type { Role } from '../sim/roles';
-import { radians, tuning } from '../tuning';
+import { type Role, ROLES } from '../sim/roles';
+import { STEP, tuning } from '../tuning';
+import { Bulwark } from './bulwark';
 import { gapTo } from './camera';
-import { Blade, doingOf, type Gear, gearFor, SMASH_TILT } from './gear';
-import { add, flat, leaveNote, NOTHING } from './shapes';
+import { figureFor, type Joints, ROLE_COLORS } from './figures';
+import { Blade, doingOf, type Gear, gearFor } from './gear';
+import { bendArm } from './limbs';
+import { paint, Rig, type Tints } from './sculpt';
+import { leaveNote, NOTHING, WARDEN } from './shapes';
 import { HELD_UP } from './stones';
+import { Trails } from './trails';
 
-export const ROLE_COLORS: Record<Role, number> = {
-  tank: 0x3f7fd6,
-  dps: 0xf08a24,
-  subDps: 0x9460d8,
-  healer: 0x1fa58c,
-};
-/** While stuck after a missed parry. */
-const GRAY = new Color(0x7d7468);
 const GOLD = 0xffc21a;
+const HURT = 0xff4030;
 /** How solid someone looks who is in a menu or cut off, and someone who is in the way of the camera. */
 const AWAY = 0.3;
 const IN_THE_WAY = 0.14;
@@ -40,21 +34,23 @@ const TUMBLE = 8;
 /** A figure needs this much room to itself in the picture, and this much around the camera. */
 const ROOM = 0.8;
 const ROOM_AT_CAMERA = 2.2;
-
-const seeThrough = (color: number) =>
-  new MeshBasicMaterial({ color, transparent: true, side: DoubleSide, depthWrite: false });
+/** How far to the side the shoulders are, how high, and how long half an arm is. */
+const SHOULDER = { up: 1.03, aside: 0.4 };
+const BONE = 0.31;
+/** How far the legs go round for each metre. */
+const STRIDE = 2;
 
 /** The figure for one role. */
 export class Hero {
   readonly group = new Group();
-  private readonly body = new Group();
+  private readonly joints: Joints;
   private readonly gear: Gear;
   private readonly trails: Trails | undefined;
-  private readonly wall: BulwarkWall | undefined;
-  private readonly color: Color;
-  private readonly cloth: MeshLambertMaterial;
-  private readonly shine = flat(0xd5dbe2);
+  private readonly wall: Bulwark | undefined;
+  private readonly tints: Tints;
   private readonly materials = new Set<Material>();
+  /** The outline that shows through the Warden. */
+  private readonly outline: SkinnedMesh;
 
   private flash = 0;
   private strides = 0;
@@ -63,33 +59,51 @@ export class Hero {
   private lift = 0;
   private turned = 0;
   private opacity = 1;
+  /** How far each row of the cape is blown back and to the side, in radians. */
+  private readonly blown: { back: number; aside: number }[];
 
   constructor(role: Role) {
     const color = ROLE_COLORS[role];
-    this.color = new Color(color);
-    this.cloth = new MeshLambertMaterial({ color });
-    const { body, cloth, shine } = this;
-    this.group.add(body);
+    const rig = new Rig();
+    const body = rig.bone(this.group);
+    this.joints = figureFor(role, rig, body);
+    this.gear = gearFor(role, rig, body);
+    this.blown = this.joints.cape.map(() => ({ back: 0, aside: 0 }));
 
-    add(body, new CapsuleGeometry(0.38, 0.62, 6, 16), cloth, 0, 0.72, 0);
-    add(body, new SphereGeometry(0.3, 18, 14), new MeshLambertMaterial({ color: 0xf0c9a4 }), 0, 1.42, 0);
-    add(body, new SphereGeometry(0.33, 18, 12, 0, Math.PI * 2, 0, 1.5), cloth, 0, 1.45, 0);
-    add(body, new BoxGeometry(0.1, 0.1, 0.36), flat(0x22303d), 0.27, 1.4, 0);
-    for (const z of [-0.42, 0.42]) add(body, new SphereGeometry(0.17, 12, 10), cloth, 0, 1.08, z);
-
-    this.gear = gearFor(role, shine);
-    body.add(this.gear.group);
-    body.traverse((part) => {
+    const { material, tints } = paint(color);
+    tints.rim.value.multiplyScalar(0.75);
+    tints.flashColor.value.set(HURT);
+    this.tints = tints;
+    const shape = rig.sculpture.build();
+    this.group.add(rig.dress(shape, material));
+    this.group.traverse((part) => {
       if (part instanceof Mesh) this.materials.add(part.material);
     });
-    for (const material of this.materials) {
+    for (const one of this.materials) {
       // Switching this on later would rebuild the shaders in the middle of a fight.
-      material.transparent = true;
-      leaveNote(material, NOTHING);
+      one.transparent = true;
+      leaveNote(one, NOTHING);
     }
 
+    const behindWarden = new MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      depthFunc: GreaterDepth,
+      stencilWrite: true,
+      stencilRef: WARDEN,
+      stencilFunc: EqualStencilFunc,
+      // Each spot is drawn once, however many parts of the figure lie behind each other there.
+      stencilZPass: IncrementStencilOp,
+    });
+    this.outline = rig.dress(shape, behindWarden);
+    this.outline.castShadow = false;
+    this.outline.renderOrder = 2;
+    this.group.add(this.outline);
+
     if (this.gear instanceof Blade) this.trails = new Trails(this.gear);
-    if (role === 'tank') this.wall = new BulwarkWall();
+    if (role === 'tank') this.wall = new Bulwark();
     for (const extra of [this.trails, this.wall]) if (extra) this.group.add(extra.group);
   }
 
@@ -115,8 +129,9 @@ export class Hero {
 
   /** `sight` is the line that this figure must not stand in, unless it is the player's own. */
   pose(figure: Figure, sight: Line3 | undefined, elapsed: number): void {
-    const { state, at, health, away } = figure;
-    const { group, body } = this;
+    const { state, at, health, away, time } = figure;
+    const { group, joints, tints } = this;
+    const { body } = joints;
     const held = state.heldLeft > 0;
     this.lift = mix(this.lift, held ? HELD_UP : 0, 1 - Math.exp(-16 * elapsed));
     this.turned = state.thrown ? (this.turned + TUMBLE * elapsed) % (2 * Math.PI) : 0;
@@ -126,6 +141,8 @@ export class Hero {
     const solid = sight && this.isIn(sight) ? IN_THE_WAY : away ? AWAY : 1;
     this.opacity = mix(this.opacity, solid, 1 - Math.exp(-12 * elapsed));
     for (const material of this.materials) material.opacity = this.opacity;
+    // Somebody who already shows through has no need of an outline.
+    this.outline.visible = this.opacity > 0.9;
 
     const stuck = state.stuckLeft > 0;
     this.laidDown = mix(this.laidDown, health === 0 ? 1 : 0, 1 - Math.exp(-9 * elapsed));
@@ -133,27 +150,88 @@ export class Hero {
     // Lean into the run, or right into a dash.
     const { x: speedX, z: speedZ } = state.velocity;
     const { facing } = state;
+    const ahead = speedX * facing.x + speedZ * facing.z;
+    const aside = speedZ * facing.x - speedX * facing.z;
     const lean = state.dashLeft > 0 ? 0.028 : 0.02;
-    const ahead = (speedX * facing.x + speedZ * facing.z) * lean;
-    const aside = (speedZ * facing.x - speedX * facing.z) * lean;
     this.strides += Math.hypot(speedX, speedZ) * elapsed * (state.grounded ? 1 : 0);
     const slump = stuck ? 0.42 : 0;
     const rate = 1 - Math.exp(-16 * elapsed);
-    body.rotation.z = mix(body.rotation.z, -ahead - slump - this.laidDown * 1.5, rate);
+    body.rotation.z = mix(body.rotation.z, -ahead * lean - slump - this.laidDown * 1.5, rate);
     // Whoever is held squirms to get free.
-    body.rotation.x = mix(body.rotation.x, held ? 0.16 * Math.sin(figure.time * 0.23) : aside, rate);
+    body.rotation.x = mix(body.rotation.x, held ? 0.16 * Math.sin(time * 0.23) : aside * lean, rate);
     if (state.thrown) body.rotation.z = -this.turned;
-    body.position.y = Math.abs(Math.sin(this.strides * 1.5)) * 0.09 + this.laidDown * 0.25;
+    const breath = 0.012 * Math.sin(time * STEP * 2.4 + figure.seat);
+    body.position.y = Math.abs(Math.sin(this.strides * STRIDE)) * 0.08 + this.laidDown * 0.25 + breath;
+
+    this.moveLegs(figure, ahead, aside, rate);
+    this.moveCape(figure, ahead, aside, elapsed);
+    joints.head.rotation.z = mix(joints.head.rotation.z, stuck ? -0.3 : 0.06, rate);
 
     const doing = doingOf(figure, elapsed);
     this.gear.pose(doing);
+    this.moveArms();
     this.trails?.draw(doing);
     this.wall?.draw(doing.shielding, elapsed);
 
     this.flash *= Math.exp(-9 * elapsed);
-    this.cloth.emissive.setRGB(this.flash * 0.8, 0, 0);
-    this.cloth.color.lerp(stuck ? GRAY : this.color, 1 - Math.exp(-18 * elapsed));
-    this.shine.emissive.set(doing.parrying ? GOLD : 0);
+    tints.flash.value = this.flash * 0.65;
+    tints.gray.value = mix(tints.gray.value, stuck || health === 0 ? 0.85 : 0, 1 - Math.exp(-18 * elapsed));
+    tints.glint.value.set(doing.parrying ? GOLD : 0);
+  }
+
+  private moveLegs({ state, health, time }: Figure, ahead: number, aside: number, rate: number): void {
+    const { legs } = this.joints;
+    const pace = clamp01(Math.hypot(ahead, aside) / tuning.run.speed);
+    const swing = Math.sin(this.strides * STRIDE) * pace;
+    for (const [index, leg] of legs.entries()) {
+      const side = index === 0 ? -1 : 1;
+      let [forward, sideways] = [0, 0.05 * side];
+      if (health === 0) forward = 0.1 * side;
+      else if (state.heldLeft > 0) forward = 0.7 * Math.sin(time * 0.31 + index * 2.6);
+      else if (state.dashLeft > 0) forward = side * 0.9;
+      else if (!state.grounded) forward = side === 1 ? 0.75 : -0.45;
+      else if (pace > 0) {
+        const total = Math.hypot(ahead, aside);
+        forward = side * swing * 0.95 * (ahead / total);
+        sideways += side * swing * -0.5 * (aside / total);
+      }
+      leg.rotation.z = mix(leg.rotation.z, forward, rate);
+      leg.rotation.x = mix(leg.rotation.x, sideways, rate);
+    }
+  }
+
+  /** Each row of the cape follows the one above it a moment later. */
+  private moveCape({ state, time }: Figure, ahead: number, aside: number, elapsed: number): void {
+    const { cape } = this.joints;
+    const dash = state.dashLeft > 0 ? 0.35 : 0;
+    const drop = state.grounded ? 0 : clamp01(-state.velocity.y / 14) * 0.8;
+    const wind = 0.05 * Math.sin(time * STEP * 1.7);
+    const target = { back: 0.05 + Math.max(-0.12, ahead * 0.034) + dash + drop + wind, aside: aside * 0.02 };
+    this.blown.forEach((row, index) => {
+      const portion = 1 - Math.exp(-(15 - index * 2.6) * elapsed);
+      const flutter = 0.05 * index * Math.sin(time * STEP * 9 - index * 1.3) * clamp01(Math.abs(ahead) / 7);
+      // The first row carries most of it, and the others bend on from there.
+      const share = index === 0 ? 1 : 0.32;
+      row.back = mix(row.back, target.back * share + flutter, portion);
+      row.aside = mix(row.aside, target.aside * share, portion);
+      cape[index]!.rotation.set(-row.aside, 0, -Math.min(1.35, row.back));
+    });
+  }
+
+  /** Puts both hands where the weapon is held, or lets an arm swing. */
+  private moveArms(): void {
+    const { body, arms } = this.joints;
+    body.updateWorldMatrix(true, true);
+    for (const [index, [upper, lower]] of arms.entries()) {
+      const side = index === 0 ? -1 : 1;
+      const shoulder = new Vector3(0, SHOULDER.up, SHOULDER.aside * side);
+      const grip = this.gear.grips[index as 0 | 1];
+      const swing = Math.sin(this.strides * STRIDE) * 0.22 * -side;
+      const hand = grip
+        ? body.worldToLocal(grip.getWorldPosition(new Vector3()))
+        : new Vector3(0.1 + swing, 0.56 + Math.abs(swing) * 0.4, 0.5 * side);
+      bendArm(upper, lower, shoulder, hand, BONE, new Vector3(-0.6, -0.6, 0.8 * side));
+    }
   }
 
   private isIn(sight: Line3): boolean {
@@ -164,82 +242,5 @@ export class Hero {
   }
 }
 
-/** The arcs that a blade leaves in the air. */
-class Trails {
-  readonly group = new Group();
-  private readonly swing: Mesh<RingGeometry, MeshBasicMaterial>;
-  private readonly smash: Mesh<RingGeometry, MeshBasicMaterial>;
-
-  constructor(private readonly blade: Blade) {
-    const outer = tuning.roles.dps.reach + 0.35;
-    this.swing = new Mesh(
-      new RingGeometry(0.95, outer, 28, 1, radians(-80), radians(160)).rotateX(-Math.PI / 2),
-      seeThrough(0xffffff),
-    );
-    this.swing.position.y = 1;
-    this.smash = new Mesh(
-      new RingGeometry(1.1, outer + 0.3, 28, 1, radians(-15), radians(125)),
-      seeThrough(0xffc27a),
-    );
-    this.smash.position.set(0.25, 1.15, 0);
-    this.smash.rotation.x = SMASH_TILT;
-    this.group.add(this.swing, this.smash);
-  }
-
-  draw({ parrying, sinceAttack, sinceSkill }: ReturnType<typeof doingOf>): void {
-    const { swing, smash } = this;
-    const { swingTo } = this.blade;
-    const smashed = 1 - clamp01(sinceSkill / 0.34);
-    smash.visible = smashed > 0;
-    smash.material.opacity = 0.8 * smashed;
-
-    const fade = 1 - clamp01(sinceAttack / 0.24);
-    swing.visible = fade > 0 && !parrying && !smash.visible;
-    swing.material.opacity = 0.55 * fade;
-    // The arc opens in the direction of the swing.
-    swing.scale.z = swingTo;
-    swing.rotation.y = swingTo * mix(-0.7, 0.25, clamp01(sinceAttack / 0.17));
-  }
-}
-
-const WALL_HEIGHT = 2.5;
-const WALL_COLOR = 0x8cc4ff;
-
-/** The wide wall of light in front of a tank. It is as wide as what it shelters. */
-class BulwarkWall {
-  readonly group = new Group();
-  private readonly pane: MeshBasicMaterial;
-  private raised = 0;
-  private flash = 0;
-
-  constructor() {
-    const { width, ahead } = tuning.bulwark;
-    this.pane = seeThrough(WALL_COLOR);
-    const pane = new Mesh(new PlaneGeometry(width, WALL_HEIGHT).rotateY(Math.PI / 2), this.pane);
-    pane.position.y = WALL_HEIGHT / 2;
-    this.group.add(pane);
-
-    const edge = seeThrough(0xe4f2ff);
-    edge.opacity = 0.85;
-    const beam = (height: number, wide: number, y: number, z: number) => {
-      const mesh = new Mesh(new BoxGeometry(0.06, height, wide), edge);
-      mesh.position.set(0, y, z);
-      this.group.add(mesh);
-    };
-    for (const y of [0.05, WALL_HEIGHT]) beam(0.08, width, y, 0);
-    for (const side of [-0.5, -1 / 6, 1 / 6, 0.5]) beam(WALL_HEIGHT, 0.06, WALL_HEIGHT / 2, side * width);
-    this.group.position.x = ahead;
-  }
-
-  showBlock(): void {
-    this.flash = 1;
-  }
-
-  draw(up: boolean, elapsed: number): void {
-    this.raised = mix(this.raised, up ? 1 : 0, 1 - Math.exp(-(up ? 26 : 16) * elapsed));
-    this.flash *= Math.exp(-7 * elapsed);
-    this.group.visible = this.raised > 0.02;
-    this.group.scale.set(1, this.raised, 0.4 + 0.6 * this.raised);
-    this.pane.opacity = 0.2 + 0.5 * this.flash;
-  }
-}
+/** One figure for each role, in the order of the seats. */
+export const createHeroes = () => ROLES.map((role) => new Hero(role));

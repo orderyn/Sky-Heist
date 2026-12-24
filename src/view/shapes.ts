@@ -9,9 +9,10 @@ import {
   type Object3D,
   Quaternion,
   ReplaceStencilOp,
-  Vector3,
+  type Vector3,
 } from 'three';
 import { mix } from '../math';
+import { paint, type Tints } from './sculpt';
 
 export const flat = (color: number) => new MeshLambertMaterial({ color, flatShading: true });
 
@@ -30,16 +31,6 @@ export function add(
   mesh.receiveShadow = true;
   parent.add(mesh);
   return mesh;
-}
-
-const UP = new Vector3(0, 1, 0);
-
-/** Stretches a mesh that is 1 m high between two points. */
-export function stretchBetween(mesh: Mesh, from: Vector3, to: Vector3): void {
-  const along = to.clone().sub(from);
-  mesh.position.copy(from).addScaledVector(along, 0.5);
-  mesh.scale.y = along.length();
-  mesh.quaternion.setFromUnitVectors(UP, along.normalize());
 }
 
 interface Copy {
@@ -72,21 +63,23 @@ export function leaveNote(material: Material, note: number): void {
 /** How solid something is that hides the player. */
 const IN_THE_WAY = 0.16;
 
+/** The colors of the Warden, and of what it raises out of the ground. */
+export const ROCK = { light: 0x9a9285, medium: 0x857d72, dark: 0x5f5950, moss: 0x6fa04f } as const;
+
 /** The stone of the Warden and of what it raises out of the ground. It fades while it is in the way. */
 export class FadingStone {
-  readonly light = flat(0x8b857b);
-  readonly medium = flat(0x79736a);
-  readonly dark = flat(0x5e594f);
-  readonly moss = flat(0x6f9a55);
+  readonly material: MeshLambertMaterial;
   opacity = 1;
+  private readonly tints: Tints;
   private flash = 0;
 
   constructor(note: number) {
-    for (const material of this.all) {
-      // Switching this on later would rebuild the shaders in the middle of a fight.
-      material.transparent = true;
-      leaveNote(material, note);
-    }
+    const { material, tints } = paint(0x2a3540);
+    // Switching this on later would rebuild the shaders in the middle of a fight.
+    material.transparent = true;
+    leaveNote(material, note);
+    this.material = material;
+    this.tints = tints;
   }
 
   /** Whitens it for a moment. */
@@ -95,15 +88,13 @@ export class FadingStone {
   }
 
   color(inTheWay: boolean, elapsed: number): void {
-    this.opacity = mix(this.opacity, inTheWay ? IN_THE_WAY : 1, 1 - Math.exp(-12 * elapsed));
+    this.opacity = fade(this.opacity, inTheWay, elapsed);
     this.flash *= Math.exp(-14 * elapsed);
-    for (const material of this.all) {
-      material.opacity = this.opacity;
-      material.emissive.setScalar(this.flash * 0.22);
-    }
-  }
-
-  private get all(): MeshLambertMaterial[] {
-    return [this.light, this.medium, this.dark, this.moss];
+    this.material.opacity = this.opacity;
+    this.tints.flash.value = this.flash * 0.3;
   }
 }
+
+/** Moves toward how solid something should be that is or is not in the way. */
+export const fade = (opacity: number, inTheWay: boolean, elapsed: number) =>
+  mix(opacity, inTheWay ? IN_THE_WAY : 1, 1 - Math.exp(-12 * elapsed));

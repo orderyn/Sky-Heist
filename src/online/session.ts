@@ -195,6 +195,11 @@ export class Session {
     return this.room?.warden.cracks ?? 0;
   }
 
+  /** The seat of the player that the Warden is watching. */
+  get eyesOn(): number | undefined {
+    return this.fighting || this.watching ? this.room?.warden.eyesOn : undefined;
+  }
+
   /** The healer's circles on the ground. */
   get circles(): Circle[] {
     return this.room?.circles ?? [];

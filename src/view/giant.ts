@@ -3,25 +3,28 @@ import {
   Color,
   CylinderGeometry,
   DodecahedronGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
   Group,
-  IcosahedronGeometry,
   type Line3,
   Mesh,
   MeshBasicMaterial,
   OctahedronGeometry,
   Vector3,
 } from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp01, mix, slowDown, smooth, speedUp, turnBetween } from '../math';
 import type { Figure } from '../online/teammate';
-import { scatter } from '../random';
 import { gridToWorld, type Point, worldToGrid } from '../sim/arena';
 import { ROLES } from '../sim/roles';
 import { type Attack, isRed, isReeling, type Strike } from '../sim/warden';
 import { radians, STEP, steps, tuning } from '../tuning';
 import { gapTo } from './camera';
+import { type ArmBones, buildColossus, CHEST, CHEST_SIZE, type Colossus, WAIST } from './colossus';
 import { Cracks } from './cracks';
+import { bendArm } from './limbs';
 import type { Picture } from './scene';
-import { add, FadingStone, leaveNote, stretchBetween, WARDEN } from './shapes';
+import { add, fade, flat, leaveNote, ROCK, WARDEN } from './shapes';
 
 /**
  * How one arm and the upper body are held. The fist is placed by degrees out
@@ -64,15 +67,20 @@ const PULLED: Pose = { angle: 36, out: 4.3, up: 2.4, twist: 0, lean: 12 };
 const REACHING: Pose = { angle: 72, out: 3.8, up: 6.2, twist: -12, lean: -8 };
 const BURIED: Pose = { angle: 58, out: 3.6, up: -0.3, twist: 16, lean: 26 };
 
-const WAIST = 2.6;
 /** Length of the upper arm, and of the forearm. */
 const BONE = 2.3;
 /** How far to the side of a player the fist is when it touches them, in a swipe and in a Slam. */
 const FIST_TO_PLAYER = 1.2;
 const SLAM_TO_PLAYER = 1.5;
 const COLLAPSE_TIME = 2.6;
-const EYES = 0xffd23c;
-const DIM_EYES = 0x3a352c;
+const GOLD = 0xffd23c;
+const WHITE = new Color(0xffffff);
+/** What still glows on it while it reels, and once it is beaten. */
+const DIM = new Color(0x3a352c);
+/** Its head turns this far to either side, in radians. */
+const NECK = 1;
+/** The light from its eyes reaches this far, in metres. */
+const GAZE = 6.5;
 /** How quickly it goes limp and gets up again, per second. */
 const SLUMP_RATE = 9;
 const RISE_RATE = 6;
@@ -82,9 +90,6 @@ const CHANGE_TIME = 0.2;
 const BLAST_WIND_UP = 2.4;
 const RECOVERY = 1.4;
 const TANK = ROLES.indexOf('tank');
-/** The middle of its chest, and half its size each way. */
-const CHEST = new Vector3(0.25, 4.25, 0);
-const CHEST_SIZE = new Vector3(1.9, 1.95, 2.65);
 /** Each crack as points on the chest: metres up, and degrees round. The same five are on three sides of it. */
 const CRACKS: [up: number, round: number][][] = [
   [[5.3, 20], [4.9, 11], [4.65, 18], [4.2, 12]],
@@ -105,9 +110,7 @@ interface Arm {
   /** 1 for its right arm, on the +z side, and -1 for its left. */
   side: 1 | -1;
   shoulder: Vector3;
-  upper: Mesh;
-  lower: Mesh;
-  fist: Group;
+  bones: ArmBones;
   /** Where the current swipe or Slam is headed. It stays put once that has landed. */
   strike: { angle: number; out: number };
   /** How it is held right now. */
@@ -116,7 +119,8 @@ interface Arm {
   task: string;
   since: number;
   from: Pose;
-  stone: FadingStone;
+  /** How solid it is, because it fades while it hides the player. */
+  opacity: number;
   /** Points along the arm, for telling whether it hides the player. */
   points: Vector3[];
 }
@@ -136,11 +140,7 @@ interface Task {
 /** The Warden's figure and the rock it throws. */
 export class Giant {
   readonly group = new Group();
-  /** Turns with the Warden. It faces +x at a heading of 0. */
-  private readonly figure = new Group();
-  /** Everything above the waist. */
-  private readonly torso = new Group();
-  private readonly head = new Group();
+  private readonly body: Colossus;
   private readonly arms: Arm[];
   private readonly rock: Mesh;
   private readonly cracks: Cracks;
@@ -151,91 +151,51 @@ export class Giant {
   /** Which throw the rock belongs to, where it was let go, and where it was parried. */
   private thrown: { attack?: Attack; from?: Vector3; parriedAt?: Vector3 } = {};
 
-  private readonly stone = new FadingStone(WARDEN);
-  private readonly eyes = new MeshBasicMaterial({ color: EYES, transparent: true });
+  private readonly eyes = new MeshBasicMaterial({ transparent: true });
+  private readonly gaze: Mesh<CylinderGeometry, MeshBasicMaterial>;
+  private opacity = 1;
+  private flash = 0;
+  /** How wide open its mouth is, from 0 to 1. */
+  private open = 0;
   /** Seconds since it was beaten. */
   private beatenFor = 0;
 
   constructor() {
-    const random = scatter(5);
-    const { group, figure, torso, head } = this;
-    const { light, medium, dark, moss } = this.stone;
-    group.add(figure);
-    figure.add(torso);
-    torso.position.y = WAIST;
-    torso.rotation.order = 'ZYX';
-
-    const boulder = (
-      parent: Group,
-      radius: number,
-      at: [number, number, number],
-      material = medium,
-      scale: [number, number, number] = [1, 1, 1],
-    ) => {
-      const mesh = add(parent, new DodecahedronGeometry(radius, 0), material, ...at);
-      mesh.scale.set(...scale);
-      mesh.rotation.set(random() * 0.6, random() * 3, random() * 0.6);
-    };
-
-    // The rubble at its feet stays behind when it falls.
-    for (let i = 0; i < 12; i++) {
-      const angle = (i / 12) * Math.PI * 2;
-      const radius = 0.6 + random() * 0.4;
-      const out = tuning.warden.radius - radius * 0.75;
-      boulder(
-        group,
-        radius,
-        [Math.cos(angle) * out, 0.15, Math.sin(angle) * out],
-        i % 3 ? medium : dark,
-      );
-    }
-    add(figure, new CylinderGeometry(1.6, 2.3, 3.1, 7), medium, 0, 1.35, 0);
-
-    const chest = add(torso, new IcosahedronGeometry(1, 1), light, CHEST.x, CHEST.y - WAIST, 0);
-    chest.scale.copy(CHEST_SIZE);
+    const { group } = this;
+    this.body = buildColossus(group);
+    const { torso, head, arms } = this.body;
     this.cracks = new Cracks(CRACKS.map(onChest), WARDEN);
     torso.add(this.cracks.mesh);
-    add(torso, new CylinderGeometry(0.75, 0.95, 1.1, 7), medium, 0.5, 6 - WAIST, 0);
 
-    head.position.set(1, 6.95 - WAIST, 0);
-    torso.add(head);
-    const skull = add(head, new DodecahedronGeometry(1.05, 0), light);
-    skull.rotation.set(0.2, 0.35, 0);
-    add(head, new BoxGeometry(0.5, 0.3, 1.55), dark, 0.72, 0.34, 0);
-    add(head, new BoxGeometry(0.6, 0.5, 1.05), medium, 0.6, -0.62, 0);
-    for (const z of [-0.37, 0.37]) {
-      add(head, new BoxGeometry(0.16, 0.2, 0.36), this.eyes, 0.98, 0.06, z).castShadow = false;
-    }
-    boulder(head, 0.62, [-0.85, 0.83, 0], moss, [1.35, 0.4, 1.35]);
+    const pair = [-0.38, 0.38].map((z) => new BoxGeometry(0.16, 0.22, 0.4).translate(0.82, 0.1, z));
+    head.add(new Mesh(mergeGeometries(pair), this.eyes));
+    leaveNote(this.eyes, WARDEN);
+    this.gaze = new Mesh(gazeShape(), new MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      side: DoubleSide,
+      depthWrite: false,
+    }));
+    this.gaze.renderOrder = 4;
+    group.add(this.gaze);
 
-    this.arms = ([-1, 1] as const).map((side): Arm => {
-      boulder(torso, 1.15, [0.2, 5.45 - WAIST, 2.45 * side], light, [1, 0.95, 1.05]);
-      boulder(torso, 0.75, [0.1, 6.2 - WAIST, 2.35 * side], moss, [1.3, 0.42, 1.3]);
-      const stone = new FadingStone(WARDEN);
-      const fist = new Group();
-      figure.add(fist);
-      boulder(fist, 1.05, [0, 0, 0], stone.medium, [1, 0.95, 1.05]);
-      for (const x of [-0.5, 0.15, 0.7]) boulder(fist, 0.42, [x, 0.62, 0.35], stone.dark);
-      return {
-        kind: side === -1 ? 'swipe' : 'rock',
-        side,
-        shoulder: new Vector3(0.3, 5.4 - WAIST, 2.75 * side),
-        upper: add(figure, new CylinderGeometry(0.62, 0.74, 1, 7), stone.medium),
-        lower: add(figure, new CylinderGeometry(0.8, 0.62, 1, 7), stone.light),
-        fist,
-        strike: { angle: 0, out: 4 },
-        pose: { ...REST },
-        task: '',
-        since: 0,
-        from: REST,
-        stone,
-        points: [],
-      };
-    });
+    this.arms = ([-1, 1] as const).map((side, index): Arm => ({
+      kind: side === -1 ? 'swipe' : 'rock',
+      side,
+      shoulder: new Vector3(0.3, 5.4 - WAIST, 2.75 * side),
+      bones: arms[index]!,
+      strike: { angle: 0, out: 4 },
+      pose: { ...REST },
+      task: '',
+      since: 0,
+      from: REST,
+      opacity: 1,
+      points: [],
+    }));
 
-    this.rock = add(this.group, new DodecahedronGeometry(0.62, 0), dark);
+    this.rock = add(this.group, new DodecahedronGeometry(0.62, 0), flat(ROCK.dark));
 
-    const gold = new MeshBasicMaterial({ color: EYES });
+    const gold = new MeshBasicMaterial({ color: GOLD });
     for (let i = 0; i < STARS; i++) {
       const star = new Mesh(new OctahedronGeometry(i % 2 ? 0.2 : 0.28, 0), gold);
       const angle = (i / STARS) * Math.PI * 2;
@@ -243,12 +203,25 @@ export class Giant {
       this.stars.add(star);
     }
     group.add(this.stars);
-    leaveNote(this.eyes, WARDEN);
   }
 
   /** Whitens the stone for a moment. */
   showHurt(): void {
-    for (const stone of [this.stone, ...this.arms.map((arm) => arm.stone)]) stone.showHurt();
+    this.flash = 1;
+  }
+
+  /** The middle of its head, and where the rock is that it holds or has thrown, if there is one. */
+  get face(): Vector3 {
+    return this.body.head.getWorldPosition(new Vector3());
+  }
+
+  get rockAt(): Vector3 | undefined {
+    return this.rock.visible ? this.rock.position.clone() : undefined;
+  }
+
+  /** The place of the fist that comes down in a Slam. */
+  get fistAt(): Vector3 {
+    return this.arms[0]!.points.at(-1)?.clone() ?? this.face;
   }
 
   /** A point on its chest, on the side that faces `toward`. */
@@ -262,9 +235,9 @@ export class Giant {
    * drawn, so that a hit and a parry always meet. Whatever stands in `sight`,
    * the line from the camera to the player, fades.
    */
-  pose(picture: Picture, sight: Line3, elapsed: number): void {
+  pose(picture: Picture, sight: Line3, aura: Color, elapsed: number): void {
     const { attacks, me, team, heading, beaten, cracks } = picture;
-    const { figure, torso, head } = this;
+    const { figure, torso, head, jaw } = this.body;
     figure.rotation.y = -heading;
     const breath = Math.sin(me.time * STEP * 1.6);
     const reels = isReeling(picture, me.time) && !beaten;
@@ -290,13 +263,21 @@ export class Giant {
 
     this.beatenFor = beaten ? this.beatenFor + elapsed : 0;
     const sunk = speedUp(clamp01(this.beatenFor / COLLAPSE_TIME));
-    const flicker = 0.35 + 0.25 * Math.sin(me.time * 0.7) * Math.sin(me.time * 0.23);
-    this.eyes.color.set(EYES).lerp(new Color(DIM_EYES), beaten ? 1 : this.limp * (1 - flicker));
+    this.light(aura, me.time, beaten);
     figure.position.set(sunk > 0 && sunk < 1 ? Math.sin(me.time * 1.9) * 0.08 : 0, -9.5 * sunk, 0);
     const sway = Math.sin(me.time * STEP * 2.8) * this.limp;
     torso.rotation.set(sway * 0.09, bend('twist'), -bend('lean') - sunk * 0.9);
     torso.position.y = WAIST + breath * 0.04;
-    head.rotation.set(sway * 0.12, -torso.rotation.y * 0.8, -0.45 * this.limp);
+    const watched = [me, ...team].find(({ seat }) => seat === picture.eyesOn);
+    const turn = watched ? turnBetween(heading, Math.atan2(watched.at.z, watched.at.x)) : 0;
+    const looking = 1 - Math.exp(-7 * elapsed);
+    const aside = -Math.max(-NECK, Math.min(NECK, turn)) - torso.rotation.y * 0.8;
+    // It keeps its face level while the body bends, and looks down at whoever it watches.
+    const down = (watched ? -0.3 : -0.08) - torso.rotation.z * 0.45;
+    head.rotation.set(sway * 0.12, mix(head.rotation.y, aside, looking), mix(head.rotation.z, down, looking) - 0.06 * this.limp);
+    const roars = held.some(({ arm }) => arm.task.startsWith('change')) || (beaten && sunk < 1);
+    this.open = mix(this.open, roars ? 1 : 0.12 + this.limp * 0.5, 1 - Math.exp(-8 * elapsed));
+    jaw.rotation.z = -0.55 * this.open;
     torso.updateMatrix();
     figure.updateMatrix();
     this.placeStars(me.time);
@@ -306,7 +287,31 @@ export class Giant {
       if (arm.kind === 'rock') this.placeRock(latest, fist);
     }
     this.color(sight, elapsed);
-    this.cracks.show(beaten ? 0 : cracks, this.stone.opacity, elapsed, 0.4 * this.limp);
+    this.cracks.show(beaten ? 0 : cracks, this.opacity, elapsed, 0.4 * this.limp);
+    this.pointGaze(beaten || this.limp > 0.5 ? undefined : watched, aura, me.time);
+  }
+
+  /** Lights up its eyes and the signs on it. They go out while it reels, and for good when it is beaten. */
+  private light(aura: Color, time: number, beaten: boolean): void {
+    const flicker = 0.35 + 0.25 * Math.sin(time * 0.7) * Math.sin(time * 0.23);
+    const out = beaten ? 1 : this.limp * (1 - flicker);
+    const { color } = this.body.runes.material as MeshBasicMaterial;
+    const beat = 0.82 + 0.18 * Math.sin(time * STEP * 2.2);
+    color.copy(aura).multiplyScalar(beat).lerp(DIM, out);
+    this.eyes.color.copy(aura).lerp(WHITE, 0.55).lerp(DIM, out);
+  }
+
+  /** The light that falls from its eyes on whoever it is watching. */
+  private pointGaze(watched: Figure | undefined, aura: Color, time: number): void {
+    const { gaze } = this;
+    const strength = watched ? this.opacity * (0.5 + 0.06 * Math.sin(time * 0.11)) : 0;
+    gaze.material.opacity = strength;
+    gaze.visible = strength > 0.02;
+    if (!watched || !gaze.visible) return;
+    gaze.material.color.copy(aura).lerp(WHITE, 0.25);
+    const from = this.body.head.localToWorld(new Vector3(0.95, 0.1, 0));
+    gaze.position.copy(from);
+    gaze.lookAt(watched.at.x, watched.at.y + 1, watched.at.z);
   }
 
   /** Finds out what an arm is busy with. A swipe or a rock can start before it has recovered from a big attack. */
@@ -439,28 +444,21 @@ export class Giant {
       pose.up + sway,
       Math.sin(angle) * pose.out,
     );
-    const shoulder = arm.shoulder.clone().applyMatrix4(this.torso.matrix);
-    const along = fist.clone().sub(shoulder);
-    const half = along.length() / 2;
-    along.normalize();
-    // The elbow points out and a little back. A target past arm's length stretches the arm.
-    const elbowSide = new Vector3(-0.4, 0.3, arm.side).projectOnPlane(along).normalize();
-    const elbow = shoulder
-      .clone()
-      .addScaledVector(along, half)
-      .addScaledVector(elbowSide, Math.sqrt(Math.max(0, BONE * BONE - half * half)));
-    stretchBetween(arm.upper, shoulder, elbow);
-    stretchBetween(arm.lower, elbow, fist);
-    arm.fist.position.copy(fist);
-    arm.fist.quaternion.copy(arm.lower.quaternion);
-    fist.applyMatrix4(this.figure.matrix);
-    elbow.applyMatrix4(this.figure.matrix);
+    const { figure, torso } = this.body;
+    const { bones } = arm;
+    const shoulder = arm.shoulder.clone().applyMatrix4(torso.matrix);
+    // The elbow points out and a little back.
+    const elbow = bendArm(bones.upper, bones.lower, shoulder, fist, BONE, new Vector3(-0.4, 0.3, arm.side));
+    bones.fist.position.copy(fist);
+    bones.fist.quaternion.copy(bones.lower.quaternion);
+    fist.applyMatrix4(figure.matrix);
+    elbow.applyMatrix4(figure.matrix);
     arm.points = [elbow, elbow.clone().lerp(fist, 0.5), fist];
     return fist;
   }
 
   private placeStars(time: number): void {
-    const { stars, head } = this;
+    const { stars, body: { head } } = this;
     stars.visible = this.limp > 0.05;
     if (!stars.visible) return;
     head.getWorldPosition(stars.position);
@@ -506,12 +504,15 @@ export class Giant {
     const across = sight.clone();
     across.start.y = across.end.y = 0;
     const hides = gapTo(across, new Vector3()) < tuning.warden.radius - 0.1;
-    this.stone.color(hides, elapsed);
-    this.eyes.opacity = this.stone.opacity;
-    for (const { stone, points } of this.arms) {
-      const reachesIn = points.some((point) => gapTo(sight, point) < ARM_ROOM);
-      stone.color(hides || reachesIn, elapsed);
+    this.opacity = this.eyes.opacity = fade(this.opacity, hides, elapsed);
+    for (const arm of this.arms) {
+      const reachesIn = arm.points.some((point) => gapTo(sight, point) < ARM_ROOM);
+      arm.opacity = fade(arm.opacity, hides || reachesIn, elapsed);
     }
+    const { solid, flash } = this.body.tints;
+    solid.value.set(this.opacity, this.arms[0]!.opacity, this.arms[1]!.opacity);
+    this.flash *= Math.exp(-14 * elapsed);
+    flash.value = this.flash * 0.28;
   }
 }
 
@@ -545,7 +546,7 @@ const onChest = (points: [up: number, round: number][]) =>
       const level = Math.sqrt(Math.max(0, 1 - ((up - CHEST.y) / CHEST_SIZE.y) ** 2));
       const [x, z] = [Math.cos(angle), Math.sin(angle)];
       // Just above the stone, whose flat faces lie a little inside the round shape.
-      const out = (level / Math.hypot(x / CHEST_SIZE.x, z / CHEST_SIZE.z)) * 0.985;
+      const out = (level / Math.hypot(x / CHEST_SIZE.x, z / CHEST_SIZE.z));
       return new Vector3(CHEST.x + x * out, up - WAIST, z * out);
     }),
   );
@@ -574,4 +575,13 @@ function sample(at: number, frames: Frame[]): Pose {
   const to = frames[next]!;
   const portion = (to.ease ?? smooth)((at - from.at) / (to.at - from.at));
   return between(from.pose, to.pose, portion);
+}
+
+/** A beam that points along +z from both eyes and gets fainter on the way. */
+function gazeShape(): CylinderGeometry {
+  const shape = new CylinderGeometry(0.85, 0.3, GAZE, 12, 6, true).rotateX(Math.PI / 2).translate(0, 0, GAZE / 2);
+  const place = shape.getAttribute('position');
+  const colors = Array.from({ length: place.count }, (_, i) => [1, 1, 1, (1 - place.getZ(i) / GAZE) ** 1.6]);
+  shape.setAttribute('color', new Float32BufferAttribute(colors.flat(), 4));
+  return shape;
 }

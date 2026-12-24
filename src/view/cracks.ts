@@ -1,6 +1,7 @@
 import { type BufferGeometry, Color, CylinderGeometry, Mesh, MeshBasicMaterial, type Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { leaveNote, stretchBetween } from './shapes';
+import { stretchBetween } from './limbs';
+import { leaveNote } from './shapes';
 
 export const GLOW = 0xffb02e;
 const WHITE = new Color(0xffffff);

@@ -110,6 +110,8 @@ export interface RoomUpdate {
     fullHealth: number;
     cracks: number;
     heading: number;
+    /** The seat of the player it is watching. */
+    eyesOn?: number;
     reelsUntil?: number;
   };
   attacks: Attack[];
@@ -323,6 +325,7 @@ const roomUpdate = shape<RoomUpdate>({
     fullHealth: count,
     cracks: number(0, tuning.mostCracks),
     heading: number(-1e6, 1e6),
+    eyesOn: optional(seat),
     reelsUntil: optional(count),
   }),
   attacks: list(attackRow.read, 100),

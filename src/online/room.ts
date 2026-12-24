@@ -196,7 +196,7 @@ export class Room {
     const { id: room, round, fight, members, fighters } = this;
     const { outcome, duration, phase, clock, changesUntil } = fight;
     const { warden, arena, slams, circles, lastBreak } = fight;
-    const { health, fullHealth: full, cracks, heading, reelsUntil, attacks, strikes } = warden;
+    const { health, fullHealth: full, cracks, heading, eyesOn, reelsUntil, attacks, strikes } = warden;
     return packRoomUpdate({
       room,
       time: this.clock(now),
@@ -206,7 +206,11 @@ export class Room {
       phase,
       clock,
       ...(phase > 0 && { changesUntil }),
-      warden: { health, fullHealth: full, cracks, heading, ...(reelsUntil && { reelsUntil }) },
+      warden: {
+        ...{ health, fullHealth: full, cracks, heading },
+        ...(eyesOn !== undefined && { eyesOn }),
+        ...(reelsUntil && { reelsUntil }),
+      },
       attacks,
       strikes,
       holes: arena.holes,

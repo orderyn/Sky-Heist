@@ -1,13 +1,14 @@
 import {
   CircleGeometry,
   Color,
-  CylinderGeometry,
   EqualStencilFunc,
   GreaterDepth,
   Group,
   InstancedMesh,
   Matrix4,
+  Mesh,
   MeshBasicMaterial,
+  MeshLambertMaterial,
   PlaneGeometry,
   Quaternion,
   Shape,
@@ -30,18 +31,26 @@ import {
 import { roleIn } from '../sim/roles';
 import { isRed, type Strike } from '../sim/warden';
 import { radians, STEP, tuning } from '../tuning';
-import { ROLE_COLORS } from './hero';
+import { ROLE_COLORS } from './figures';
 import type { Picture } from './scene';
-import { add, copies, flat, WARDEN } from './shapes';
+import { copies, flat, WARDEN } from './shapes';
+import {
+  CORNER,
+  decorShapes,
+  earthShape,
+  grassPaint,
+  grassShape,
+  middleShape,
+  TILE_THICKNESS,
+  tileShape,
+} from './tiles';
 
-const GRASS = [0x7cc46b, 0x74bc63, 0x86cc75];
+const GRASS = [0x78c262, 0x6fb95c, 0x84cb6c];
 /** Bare ground next to the Warden. */
-const WORN = 0xa9ad92;
-const EARTH = [0x8d7561, 0x7b6655];
-/** The grass is thin, so that the brown earth under it shows in every gap in the ground. */
-const TILE_THICKNESS = 0.16;
-/** From the middle of a tile to its corners. */
-const CORNER = tuning.tile.width / Math.sqrt(3);
+const WORN = 0xb3ae98;
+const EARTH = [0xa08268, 0x8f735e];
+/** Every so many tiles have flowers, pebbles or old stones on them. */
+const DECOR_EVERY = 1.7;
 
 /** The red of tiles that are about to be hit, and of those that will also fall. The darker one fills them up until the hit. */
 const RED = { hit: [0xff9a8a, 0xff6e5c], falls: [0xff5f50, 0xcf2215] } as const;
@@ -71,6 +80,10 @@ interface Look {
   color: Color;
   /** The lump of earth under it, as seen from the tile. */
   earth: Matrix4;
+  /** Which way round it lies. All six look the same but for the grass on it. */
+  turn: Matrix4;
+  /** What lies on it: which of the shapes, and which copy of that. */
+  decor: { kind: number; copy: number } | undefined;
   /** How it tumbles when it falls. */
   spin: Vector3;
   /** The indexes of the tiles around it, in the order of `NEIGHBOURS`. There is none past the edge. */
@@ -89,6 +102,9 @@ export class Ground {
   private readonly looks: Look[];
   private readonly tops: InstancedMesh;
   private readonly earth: InstancedMesh;
+  /** The grass shares its places and colors with the tops. */
+  private readonly decor: InstancedMesh[];
+  private readonly wind = { value: 0 };
   /** Grow over the red tiles, and cover them at the moment of the hit. */
   private readonly fills: InstancedMesh;
   /** Lines around the red tiles, and the same lines where the Warden hides them. */
@@ -102,7 +118,11 @@ export class Ground {
 
   constructor() {
     const random = scatter(5);
-    const { tiles } = createArena();
+    // The tiles with grass come first, and the bare ones last.
+    const isBare = (tile: Tile) => ringOf(tile) === tuning.island.firstRing;
+    const tiles = [...createArena().tiles].sort((a, b) => Number(isBare(a)) - Number(isBare(b)));
+    const decor = decorShapes();
+    const used = decor.map(() => 0);
     this.sunk = tiles.map(() => 0);
     const nameOf = ({ q, r }: Cell) => `${q},${r}`;
     const indexes = new Map(tiles.map((tile, index) => [nameOf(tile), index]));
@@ -111,9 +131,13 @@ export class Ground {
       const ring = ringOf(tile);
       const grass = GRASS[(((tile.q - tile.r) % 3) + 3) % 3]!;
       const depth = 2.2 + (tuning.island.lastRing - ring) * 0.9 + random() * 1.4;
+      const wanted = Math.floor(random() * decor.length * DECOR_EVERY);
+      const kind = isBare(tile) ? 2 : wanted;
       return {
         tile,
-        color: new Color(ring === tuning.island.firstRing ? WORN : grass),
+        turn: new Matrix4().makeRotationY(radians(60 * Math.floor(random() * 6))),
+        decor: kind < decor.length ? { kind, copy: used[kind]!++ } : undefined,
+        color: new Color(isBare(tile) ? WORN : grass).multiplyScalar(0.96 + 0.08 * random()),
         earth: new Matrix4()
           .makeScale(1, depth, 1)
           .setPosition(0, -TILE_THICKNESS - depth / 2, 0),
@@ -123,18 +147,16 @@ export class Ground {
     });
 
     const inPlace = { at: new Vector3(), scale: new Vector3(1, 1, 1) };
-    const tops = new CylinderGeometry(CORNER * 0.965, CORNER * 0.95, TILE_THICKNESS, 6);
-    this.tops = copies(
-      tops.translate(0, -TILE_THICKNESS / 2, 0),
-      flat(0xffffff),
-      tiles.map(() => ({ ...inPlace, color: 0xffffff })),
-    );
-    this.tops.receiveShadow = true;
-    this.earth = copies(
-      new CylinderGeometry(CORNER * 0.93, CORNER * 0.55, 1, 6),
-      flat(0xffffff),
-      tiles.map(() => ({ ...inPlace, color: EARTH[random() > 0.5 ? 0 : 1]! })),
-    );
+    const painted = new MeshLambertMaterial({ vertexColors: true });
+    this.tops = copies(tileShape(), painted, tiles.map(() => ({ ...inPlace, color: 0xffffff })));
+    this.earth = copies(earthShape(), painted, tiles.map(() => ({ ...inPlace, color: EARTH[random() > 0.5 ? 0 : 1]! })));
+    const grass = copies(grassShape(), grassPaint(this.wind), tiles.filter((tile) => !isBare(tile)).map(() => inPlace));
+    grass.instanceMatrix = this.tops.instanceMatrix;
+    grass.instanceColor = this.tops.instanceColor;
+    this.decor = decor.map((shape, kind) => copies(shape, painted, Array.from({ length: used[kind]! }, () => inPlace)));
+    for (const mesh of [this.tops, grass, ...this.decor]) mesh.receiveShadow = true;
+    for (const mesh of [this.tops, this.earth, grass, ...this.decor]) mesh.frustumCulled = false;
+    this.group.add(grass, ...this.decor);
 
     this.fills = copies(
       new CircleGeometry(CORNER * 0.965, 6, Math.PI / 6).rotateX(-Math.PI / 2),
@@ -169,13 +191,13 @@ export class Ground {
     }
     this.group.add(this.tops, this.earth, this.fills, this.rims, this.hiddenRims, this.arrows);
 
-    // The stone floor under the Warden and the island's deep middle, which nobody falls into.
-    const [floor, core] = [new CylinderGeometry(3.1, 3.1, TILE_THICKNESS, 12), new CylinderGeometry(3, 1.2, 10, 9)];
-    add(this.group, floor, flat(WORN), 0, -0.02 - TILE_THICKNESS / 2, 0);
-    add(this.group, core, flat(EARTH[1]!), 0, -5 - TILE_THICKNESS, 0);
+    const middle = new Mesh(middleShape(WORN, EARTH[1]!), painted);
+    middle.receiveShadow = true;
+    this.group.add(middle);
   }
 
   draw({ strikes, arena, me: { time } }: Picture, elapsed: number): void {
+    this.wind.value += elapsed;
     const { holes, losses } = arena;
     const red = strikes.filter(({ startsAt, landsAt }) => {
       return time >= startsAt && (time - landsAt) * STEP < TURN_BACK;
@@ -187,7 +209,7 @@ export class Ground {
 
     let filled = 0;
     const place = new Matrix4();
-    for (const [index, { tile, earth }] of this.looks.entries()) {
+    for (const [index, { tile, earth, turn, decor }] of this.looks.entries()) {
       const falls: Fall[] = [
         ...holes.filter((hole) => isInHole(tile, hole) && time < hole.growsAt),
         ...losses.filter(({ island }) => island === tile.island).map(({ fallsAt }) => ({ fallsAt, growsAt: Infinity })),
@@ -195,13 +217,15 @@ export class Ground {
       const onTile = red.filter((strike) => isRed(tile, strike, arena));
       const isGrabbed = onTile.some(({ kind, landsAt }) => kind === 'grasp' && time < landsAt);
       this.place(place, index, falls, isGrabbed, time, elapsed);
-      this.tops.setMatrixAt(index, place);
-      this.earth.setMatrixAt(index, new Matrix4().multiplyMatrices(place, earth));
+      const turned = new Matrix4().multiplyMatrices(place, turn);
+      this.tops.setMatrixAt(index, turned);
+      this.earth.setMatrixAt(index, new Matrix4().multiplyMatrices(turned, earth));
+      if (decor) this.decor[decor.kind]!.setMatrixAt(decor.copy, turned);
 
       const { color, fill, portion } = this.color(index, onTile, falls, time);
       this.tops.setColorAt(index, color);
       if (portion <= 0 || this.sunk[index]! > 0) continue;
-      this.fills.setMatrixAt(filled, new Matrix4().makeScale(portion, 1, portion).setPosition(tile.x, 0.015, tile.z));
+      this.fills.setMatrixAt(filled, new Matrix4().makeScale(portion, 1, portion).setPosition(tile.x, 0.03, tile.z));
       this.fills.setColorAt(filled, fill);
       filled += 1;
     }
@@ -213,6 +237,7 @@ export class Ground {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.needsUpdate = true;
     }
+    for (const mesh of this.decor) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Works out where a tile is. `falls` is every time it falls or has fallen, and one that is `isGrabbed` has a hand under it. */
@@ -287,7 +312,7 @@ export class Ground {
           const angle = radians(60 * side);
           const out = tuning.tile.width / 2 - RIM_WIDTH / 2;
           matrix.makeRotationY(Math.PI / 2 - angle);
-          matrix.setPosition(tile.x + Math.cos(angle) * out, 0.03, tile.z + Math.sin(angle) * out);
+          matrix.setPosition(tile.x + Math.cos(angle) * out, 0.045, tile.z + Math.sin(angle) * out);
           this.rims.setMatrixAt(count, matrix);
           this.rims.setColorAt(count, color);
           count += 1;
@@ -310,7 +335,7 @@ export class Ground {
       const along = ((beat - 0.5) * ARROW_WAY) / distance;
       const matrix = new Matrix4().makeRotationY(-Math.atan2(dz, dx));
       const size = Math.min(1, 2.2 * Math.sin(beat * Math.PI));
-      matrix.scale(new Vector3(size, 1, size)).setPosition(tile.x + dx * along, 0.05, tile.z + dz * along);
+      matrix.scale(new Vector3(size, 1, size)).setPosition(tile.x + dx * along, 0.06, tile.z + dz * along);
       this.arrows.setMatrixAt(count, matrix);
       count += 1;
     }

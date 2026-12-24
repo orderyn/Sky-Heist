@@ -22,10 +22,11 @@ import { GLOW } from './cracks';
 import { Chips, Circles, GOLD, Preview, Revivals, Shocks, Warnings, Wave } from './effects';
 import { Giant } from './giant';
 import { Ground } from './ground';
-import { Hero } from './hero';
+import { createHeroes } from './hero';
+import { Moods } from './mood';
 import { Shield } from './shield';
 import { Shots } from './shots';
-import { createSky, HAZE } from './sky';
+import { Sky, SUN } from './sky';
 import { Skyfall } from './skyfall';
 import { Stones, WARD } from './stones';
 
@@ -64,6 +65,10 @@ export interface Picture {
   reelsUntil: number;
   /** How many cracks the Warden has. */
   cracks: number;
+  /** The seat of the player that the Warden is watching. */
+  eyesOn: number | undefined;
+  /** Which phase the fight is in, from 0. */
+  phase: number;
   circles: Circle[];
   /** Whether the Warden is down for good. */
   beaten: boolean;
@@ -89,6 +94,10 @@ export interface Spot {
 export class SceneView {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
+  private readonly moods = new Moods();
+  private readonly sky = new Sky(this.moods.now);
+  private readonly sun = new DirectionalLight();
+  private readonly air = new HemisphereLight();
   private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.1, 400);
   private readonly follow = new FollowCamera(this.camera);
   private readonly ground = new Ground();
@@ -97,7 +106,7 @@ export class SceneView {
   private readonly stones = new Stones();
   private readonly skyfall = new Skyfall();
   /** In the order of the seats. */
-  private readonly heroes = ROLES.map((role) => new Hero(role));
+  private readonly heroes = createHeroes();
   private readonly warnings = new Warnings();
   /** One for each player, since all of them can parry at once. */
   private readonly bursts = ROLES.map(() => new Wave(GOLD, 3.4, 0.32, 0.5));
@@ -118,8 +127,12 @@ export class SceneView {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
 
-    const sun = new DirectionalLight(0xfff3dd, 2.7);
-    sun.position.set(16, 24, 13);
+    const { sun, air } = this;
+    const mood = this.moods.now;
+    sun.color = mood.sun;
+    air.color = mood.fromAbove;
+    air.groundColor = mood.fromBelow;
+    sun.position.copy(SUN);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0006;
@@ -129,11 +142,12 @@ export class SceneView {
     camera.right = camera.top = 17;
     camera.far = 70;
 
-    this.scene.fog = new Fog(HAZE, 34, 130);
+    this.scene.fog = new Fog(0, 34, 130);
+    this.scene.fog.color = mood.haze;
     this.scene.add(
       sun,
-      new HemisphereLight(0xe6f4ff, 0x8f7f6b, 1.55),
-      createSky(),
+      air,
+      this.sky.group,
       this.ground.group,
       this.giant.group,
       this.shield.group,
@@ -397,8 +411,12 @@ export class SceneView {
     this.follow.follow(me.at, look, elapsed);
     this.makeRoom(menuWidth, elapsed);
 
+    const mood = this.moods.update(picture.phase, picture.beaten, elapsed);
+    this.sun.intensity = mood.bright;
+    this.air.intensity = mood.soft;
+    this.sky.draw(mood, elapsed);
     this.ground.draw(picture, elapsed);
-    this.giant.pose(picture, sight, elapsed);
+    this.giant.pose(picture, sight, mood.aura, elapsed);
     this.shield.draw(picture, elapsed);
     this.stones.draw(picture, sight, elapsed);
     this.skyfall.draw(picture);

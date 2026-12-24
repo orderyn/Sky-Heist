@@ -1,4 +1,6 @@
 import {
+  type Bone,
+  BoxGeometry,
   CylinderGeometry,
   DodecahedronGeometry,
   Group,
@@ -16,8 +18,10 @@ import { type Cell, gridToWorld, PILLARS, type Stone, stoneRadius } from '../sim
 import { radians, STEP } from '../tuning';
 import { gapTo } from './camera';
 import { Cracks } from './cracks';
+import { stretchBetween } from './limbs';
 import type { Picture } from './scene';
-import { add, FadingStone, leaveNote, NOTHING, stretchBetween } from './shapes';
+import { Rig, Sculpture } from './sculpt';
+import { add, FadingStone, leaveNote, NOTHING, ROCK } from './shapes';
 
 /** The color of everything that protects the Warden. */
 export const WARD = 0xe3ecff;
@@ -102,11 +106,32 @@ class Pillar {
     const widthAt = (up: number) => radius * mix(1, 0.84, up / HEIGHT);
     const drum = (from: number, to: number, wider = 0) =>
       new CylinderGeometry(widthAt(to) + wider, widthAt(from) + wider, to - from, 6).translate(0, (from + to) / 2, 0);
-    add(column, drum(-ROOTS, HEIGHT), stone.light);
-    add(column, mergeGeometries([drum(0, 0.3, 0.12), drum(HEIGHT - 0.35, HEIGHT, 0.1)]), stone.dark);
-    const tip = new OctahedronGeometry(0.34).scale(1, 1.4, 1).translate(0, TIP, 0);
+    const shape = new Sculpture().add(drum(-ROOTS, HEIGHT), ROCK.light, { shade: 0.3 });
+    // A foot with a step, a collar and a cap that has seen better days.
+    shape.add(drum(-0.1, 0.22, 0.24), ROCK.dark, { rough: 0.03 });
+    shape.add(drum(0.2, 0.42, 0.12), ROCK.medium);
+    shape.add(drum(HEIGHT - 0.52, HEIGHT - 0.34, 0.08), ROCK.dark);
+    shape.add(drum(HEIGHT - 0.24, HEIGHT + 0.04, 0.2), ROCK.medium, { rough: 0.04, moss: ROCK.moss });
+    for (let i = 0; i < 6; i++) {
+      const angle = radians(60 * i);
+      const out = widthAt(HEIGHT) + 0.02;
+      const tall = i % 3 === 0 ? 0.5 : 0.3;
+      shape.add(new BoxGeometry(0.26, tall, 0.34), ROCK.medium, {
+        at: [Math.sin(angle) * out, HEIGHT + tall / 2 - 0.06, Math.cos(angle) * out],
+        turn: [0, 60 * i + 90, 0],
+        rough: 0.05,
+        moss: ROCK.moss,
+      });
+    }
+    add(column, shape.build(), stone.material);
+    const tip = new OctahedronGeometry(0.34).scale(1, 1.4, 1).translate(0, TIP + 0.15, 0);
     const bands = [0.55, HEIGHT - 0.6].map((up) => drum(up, up + 0.1, 0.03).toNonIndexed());
-    add(column, mergeGeometries([tip, ...bands]), light).castShadow = false;
+    // A sign on each side, above where the cracks begin.
+    const signs = [0, 1, 2].map((i) => {
+      const out = widthAt(3) * Math.cos(radians(30)) + 0.01;
+      return new BoxGeometry(0.1, 0.42, 0.05).toNonIndexed().translate(0, 2.95, out).rotateY(radians(120 * i + 30));
+    });
+    add(column, mergeGeometries([tip, ...bands, ...signs]), light).castShadow = false;
 
     // The flat sides lie farther in than the corners between them.
     const side = Math.cos(radians(30));
@@ -123,14 +148,18 @@ class Pillar {
     group.add(this.beam);
 
     const random = scatter(seed);
-    const lumps = Array.from({ length: 6 }, (_, i) => {
-      const angle = (i / 6) * Math.PI * 2;
-      const size = 0.28 + random() * 0.24;
-      return new DodecahedronGeometry(size, 0)
-        .rotateY(random() * 3)
-        .translate(Math.cos(angle) * 0.6, size * 0.4, Math.sin(angle) * 0.6);
-    });
-    this.rubble = add(group, mergeGeometries(lumps), stone.medium);
+    const lumps = new Sculpture();
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      const size = 0.22 + random() * 0.28;
+      const lump = i % 2 ? new DodecahedronGeometry(size, 0) : new BoxGeometry(size * 1.5, size, size * 1.2);
+      lumps.add(lump, i % 3 ? ROCK.medium : ROCK.light, {
+        at: [Math.cos(angle) * 0.62, size * 0.4, Math.sin(angle) * 0.62],
+        turn: [random() * 40, random() * 180, random() * 40],
+        rough: 0.05,
+      });
+    }
+    this.rubble = add(group, lumps.build(), stone.material);
     this.rubble.scale.setScalar(0);
   }
 
@@ -171,26 +200,34 @@ class Hand {
   readonly group = new Group();
   id: number | undefined;
   readonly stone = new FadingStone(NOTHING);
-  private readonly fingers: { base: Group; tip: Group }[];
+  private readonly fingers: { base: Bone; tip: Bone }[];
   private readonly cracks: Cracks;
 
   constructor() {
     const { group, stone } = this;
-    add(group, new CylinderGeometry(0.56, 0.78, 2.4, 7), stone.medium, 0, PALM - 1.2, 0);
-    add(group, new DodecahedronGeometry(0.76, 0), stone.light, 0, PALM, 0).scale.y = 0.36;
+    const rig = new Rig();
+    const arm = rig.bone(group);
+    rig.add(arm, new CylinderGeometry(0.56, 0.78, 2.4, 7), ROCK.medium, { at: [0, PALM - 1.2, 0], shade: 0.35 });
+    rig.add(arm, new DodecahedronGeometry(0.76, 0), ROCK.light, { at: [0, PALM, 0], scale: [1, 0.36, 1] });
+    for (let i = 0; i < 9; i++) {
+      const angle = radians(40 * i);
+      rig.add(arm, new DodecahedronGeometry(i % 2 ? 0.24 : 0.32, 0), ROCK.dark, {
+        at: [Math.cos(angle) * 0.95, 0.04, Math.sin(angle) * 0.95],
+        turn: [i * 31, i * 57, 0],
+      });
+    }
     this.fingers = FINGERS.map((degrees) => {
       const angle = radians(degrees);
-      const base = new Group();
-      base.position.set(Math.cos(angle) * 0.56, PALM, Math.sin(angle) * 0.56);
+      const base = rig.bone(group, Math.cos(angle) * 0.56, PALM, Math.sin(angle) * 0.56);
       base.rotation.y = -angle;
-      add(base, new CylinderGeometry(0.17, 0.23, 0.95, 6), stone.light, 0, 0.42, 0);
-      const tip = new Group();
-      tip.position.y = 0.86;
-      add(tip, new CylinderGeometry(0.11, 0.18, 0.8, 6), stone.light, 0, 0.36, 0);
-      base.add(tip);
-      group.add(base);
+      rig.add(base, new CylinderGeometry(0.17, 0.24, 0.95, 6), ROCK.light, { at: [0, 0.42, 0], shade: 0.3 });
+      rig.add(base, new DodecahedronGeometry(0.22, 0), ROCK.medium, { at: [0, 0.86, 0] });
+      const tip = rig.bone(base, 0, 0.86, 0);
+      rig.add(tip, new CylinderGeometry(0.1, 0.18, 0.8, 6), ROCK.light, { at: [0, 0.36, 0] });
+      rig.add(tip, new BoxGeometry(0.12, 0.22, 0.17), ROCK.dark, { at: [0.08, 0.68, 0] });
       return { base, tip };
     });
+    group.add(rig.build(stone.material));
     this.cracks = cracksAround(HAND_CRACKS, (up) => mix(0.78, 0.56, (up - PALM + 2.4) / 2.4) * 1.02);
     group.add(this.cracks.mesh);
     group.visible = false;
