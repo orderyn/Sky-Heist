@@ -257,8 +257,7 @@ export const tuning = {
 
   /**
    * How strong each boss is: `power` multiplies all the damage that it does, and
-   * its swipes and rocks come `pace` times as often. Each one is harder than the
-   * one before.
+   * its swipes and rocks come `pace` times as often.
    *
    * Each phase lasts until the boss is down to `until` of its health. It goes
    * round and round, with the same big attacks every time: `at` is how many
@@ -337,8 +336,8 @@ export const tuning = {
       ],
     },
     storm: {
-      health: 100_000,
-      power: 1.85,
+      health: 50_000,
+      power: 1.3875,
       pace: 1.3,
       phases: [
         {

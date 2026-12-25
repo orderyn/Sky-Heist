@@ -2,7 +2,7 @@
 
 Boss fights in a small open world in the sky, for four players online, on computers, phones and tablets. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
 
-The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. A win takes about two minutes against the first boss and up to five against the last. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. A win takes two to four minutes, depending on the boss. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
@@ -46,13 +46,13 @@ A player at zero health is down. A teammate who stays inside the ring around the
 
 ## The three bosses
 
-Follow a road from the village to a bridge, or pick a boss in the menu to start right in front of it. Whoever presses F near a boss calls the whole team to that fight, wherever they are, and the others press F to go along. Each boss has more health than the one before, hits harder and attacks faster.
+Follow a road from the village to a bridge, or pick a boss in the menu to start right in front of it. Whoever presses F near a boss calls the whole team to that fight, wherever they are, and the others press F to go along. The Ember King is the hardest of the three for now. The Storm Herald attacks fastest, but it has less health and hits a little less hard than the Ember King.
 
 | Boss | Health | Damage | What it is about |
 | --- | --- | --- | --- |
 | The Warden, level 1 | 42,000 | As in the table below | The one to start with. The tank parries its Slam, and the island splits in three at the end |
 | The Ember King, level 2 | 70,000 | 45% more | Fire that only a Bulwark stops, burning rocks that need one player under each, and ground that burns. The edge of the island falls at the end |
-| The Storm Herald, level 3 | 100,000 | 85% more | Waves to jump over and a wind that blows everyone toward the edge, next to a Slam and a Grasp. The island splits in three at the end |
+| The Storm Herald, level 3 | 50,000 | 39% more | Waves to jump over and a wind that blows everyone toward the edge, next to a Slam and a Grasp. The island splits in three at the end |
 
 Their phases and the order of their big attacks are in `src/tuning.ts` under `bosses`.
 
