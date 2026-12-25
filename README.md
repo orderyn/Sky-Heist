@@ -2,7 +2,7 @@
 
 Boss fights in a small open world in the sky, for four players online, on computers, phones and tablets. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
 
-The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. A win takes two to four minutes, depending on the boss. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. Small monsters live in camps along the first road. A win takes two to four minutes, depending on the boss. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
@@ -43,6 +43,24 @@ Hits, parries and blocks fill a gold meter. When it is full, a player can use on
 Their numbers are in `src/tuning.ts` under `specials`.
 
 A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time.
+
+## Small monsters
+
+Eight camps lie along the road to the Warden, with four to seven monsters in each. Smoke and a tent on the small map show where they are, and the road and the village are safe. For now there is nothing to win there but practice and a filled meter.
+
+| Monster | Health | What it does | What it is good for |
+| --- | --- | --- | --- |
+| Mossling | 120 | Runs up and swipes for 8 damage, with a gold ring | Learning to parry |
+| Slinger | 100 | Throws rocks from afar for 9 damage, also with a gold ring | A parried rock flies back and does 70 damage to it |
+
+- A monster goes after anyone within 12 metres, and gives up when they are 25 metres from its camp.
+- Hits on one player are at least 0.9 seconds apart, however many monsters there are.
+- All skills work out there, the special ones too. While monsters are around, F is a special skill and not a challenge.
+- Health comes back after five seconds without a hit. Whoever goes down gets up in the village a moment later and loses nothing.
+- A camp fills up again 90 seconds after its last loss, once nobody is within 30 metres.
+- The tank does 2.5 times, the sub-DPS twice and the healer three times their usual damage to small monsters, so that every role can hunt alone.
+
+The numbers are in `src/tuning.ts` under `hunt`.
 
 ## The three bosses
 

@@ -7,7 +7,7 @@ import { SPECIALS } from '../sim/specials';
 import { SKILL_KEYS, SKILL_NAMES, SPECIAL_KEYS, SPELL_NAMES } from './words';
 
 /** What there is to learn, in this order. */
-const LESSONS = ['move', 'travel', 'special', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'] as const;
+const LESSONS = ['move', 'hunt', 'travel', 'special', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'] as const;
 type Lesson = (typeof LESSONS)[number];
 
 /** What to press, which is a mouse button or a key, and what it is good for. */
@@ -29,10 +29,10 @@ const PAUSE = 1.2;
 const ENOUGH_RUNNING = 0.8;
 
 const TO_ATTACK: Record<Role, string> = {
-  tank: 'Get close to the boss and hold to attack',
-  dps: 'Get close to the boss and hold to attack',
-  subDps: 'Aim at the boss and hold to shoot',
-  healer: 'Aim at the boss and hold. Every hit also heals',
+  tank: 'Get close to your target and hold to attack',
+  dps: 'Get close to your target and hold to attack',
+  subDps: 'Aim at your target and hold to shoot',
+  healer: 'Aim at your target and hold. Every hit also heals',
 };
 const TO_USE_SKILL: Record<Role, string> = {
   tank: 'raise a shield for everyone behind you',
@@ -41,13 +41,13 @@ const TO_USE_SKILL: Record<Role, string> = {
   healer: 'heal everyone in a circle',
 };
 const TO_USE_SECOND: Record<Role, string> = {
-  tank: 'hit the boss from afar, and keep it on you',
+  tank: 'hit your target from afar, and keep it on you',
   dps: 'attack faster for a few seconds',
   subDps: 'your target takes more damage from everyone',
   healer: 'protect the whole team from the next hits',
 };
 
-type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena' | 'strikes'> & Partial<Pick<Session, 'roams' | 'near'>>;
+type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena' | 'strikes'> & Partial<Pick<Session, 'roams' | 'near' | 'hunting'>>;
 
 /** Teaches a new player the keys, one at a time and only until they have used each of them. */
 export class Hints {
@@ -94,6 +94,7 @@ export class Hints {
     if (Math.hypot(x, z) > tuning.run.speed / 2) this.running += elapsed;
     if (this.running > ENOUGH_RUNNING) this.learn('move');
     if (situation.near) this.learn('travel');
+    if (situation.hunting) this.learn('hunt');
 
     this.pause = Math.max(0, this.pause - elapsed);
     if (!isCalm || this.pause > 0) return undefined;
@@ -113,18 +114,20 @@ export class Hints {
   }
 }
 
-function isUseful(lesson: Lesson, { me, fighting, room, arena, strikes, roams }: Situation): boolean {
+function isUseful(lesson: Lesson, { me, fighting: isInFight, room, arena, strikes, roams, hunting }: Situation): boolean {
+  const fighting = isInFight || hunting;
   switch (lesson) {
+    case 'hunt':
     case 'travel':
-      return Boolean(roams);
+      return Boolean(roams) && !hunting;
     case 'special':
-      return fighting && me.state.charge >= 1;
+      return Boolean(fighting) && me.state.charge >= 1;
     case 'attack':
-      return fighting;
+      return Boolean(fighting);
     case 'skill':
-      return fighting && me.state.skillCooldown === 0;
+      return Boolean(fighting) && me.state.skillCooldown === 0;
     case 'second':
-      return fighting && me.state.secondCooldown === 0;
+      return Boolean(fighting) && me.state.secondCooldown === 0;
     // There is nothing to jump over while the ground is whole and no wave comes.
     case 'jump':
       return arena.holes.length + arena.losses.length > 0 || strikes.some(({ kind }) => kind === 'quake');
@@ -137,6 +140,8 @@ function isUseful(lesson: Lesson, { me, fighting, room, arena, strikes, roams }:
 
 function hintFor(lesson: Lesson, role: Role): Hint {
   switch (lesson) {
+    case 'hunt':
+      return { keys: [], buttons: [], text: 'Smoke marks a camp of small monsters. Go and fight them' };
     case 'travel':
       return { keys: ['1', '2', '3'], buttons: [], text: 'On the map are the bosses. Follow a road to one' };
     case 'special': {

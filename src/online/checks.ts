@@ -57,20 +57,52 @@ export const shape =
     return Object.fromEntries(entries.map(([key, check]) => [key, check(given[key])])) as T;
   };
 
+/** How a value is sent, and how it is read again. */
+export interface Codec<T> {
+  pack(value: T): unknown;
+  read: Check<T>;
+}
+
+/** One of a few words, sent as its number in this list. */
+export const coded = <T extends string>(...options: T[]): Codec<T> => ({
+  pack: (value) => options.indexOf(value),
+  read: (value) => options[whole(0, options.length - 1)(value)]!,
+});
+
+/** Yes or no, sent as 1 or 0. */
+export const bit: Codec<boolean> = { pack: Number, read: (value) => whole(0, 1)(value) === 1 };
+
+export const rounded = (check: Check<number>, digits: number): Codec<number> => ({
+  pack: (value) => Number(value.toFixed(digits)),
+  read: check,
+});
+
+export const maybe = <T>(codec: Codec<T>): Codec<T | undefined> => ({
+  pack: (value) => (value === undefined ? null : codec.pack(value)),
+  read: optional(codec.read),
+});
+
+export const many = <T>(codec: Codec<T>, longest: number): Codec<T[]> => ({
+  pack: (values) => Array.from(values, (value) => codec.pack(value)),
+  read: list(codec.read, longest),
+});
+
 /**
  * A fixed set of fields that is sent as a plain list of values, in this order.
  * Without the names of the fields, it is about half as long.
  */
-export const row = <T extends object>(fields: { [Key in keyof T]-?: Check<T[Key]> }) => {
-  const entries = Object.entries(fields as Record<string, Check<unknown>>);
-  const read: Check<T> = (value) => {
-    if (!Array.isArray(value) || value.length !== entries.length) throw new TypeError();
-    return Object.fromEntries(entries.map(([key, check], i) => [key, check(value[i])])) as T;
+export const row = <T extends object>(fields: { [Key in keyof T]-?: Check<T[Key]> | Codec<T[Key]> }): Codec<T> => {
+  const entries = Object.entries(fields as Record<string, Check<unknown> | Codec<unknown>>).map(
+    ([key, field]) => [key, typeof field === 'function' ? { read: field, pack: (value: unknown) => value } : field] as const,
+  );
+  return {
+    // An empty place in a list would not get through.
+    pack: (item) => entries.map(([key, codec]) => codec.pack((item as Record<string, unknown>)[key]) ?? null),
+    read: (value) => {
+      if (!Array.isArray(value) || value.length !== entries.length) throw new TypeError();
+      return Object.fromEntries(entries.map(([key, { read }], i) => [key, read(value[i])])) as T;
+    },
   };
-  // An empty place in a list would not get through.
-  const pack = (item: { [Key in keyof T]?: unknown }): unknown[] =>
-    entries.map(([key]) => (item as Record<string, unknown>)[key] ?? null);
-  return { pack, read };
 };
 
 /** Gives nothing for a value that does not pass. */

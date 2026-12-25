@@ -53,6 +53,12 @@ export class Spectacle {
     this.group.add(this.dust.points, this.glow.points);
   }
 
+  /** From now on, all places count from here. */
+  countFrom(origin: Vector3): void {
+    this.glow.origin.copy(origin);
+    this.dust.origin.copy(origin);
+  }
+
   simplify(isSimple: boolean): void {
     this.glow.portion = this.dust.portion = isSimple ? 0.5 : 1;
   }
@@ -275,6 +281,25 @@ export class Spectacle {
     }
   }
 
+  /** The fire of a camp, and the smoke over it, which shows from far away. */
+  campfire({ x, y, z }: Place, name: string, isClose: boolean, elapsed: number): void {
+    const smoke = this.count(`smoke ${name}`, 3.2, elapsed);
+    this.dust.add({ at: new Vector3(x, y + 1.6, z), count: smoke, color: 0x8f8a86, spread: 0.3, push: new Vector3(0.5, 2.6, 0.3), scatter: 0.35, size: [0.8, 4.6], life: [5, 8], alpha: 0.4 });
+    if (!isClose) return;
+    const flames = this.count(`fire ${name}`, 46, elapsed);
+    this.glow.add({ at: new Vector3(x, y + 0.35, z), count: flames, color: FIRE, spread: 0.34, push: upward(2.1), scatter: 0.35, size: [0.72, 0.1], life: [0.35, 0.8], alpha: 0.8 });
+    const sparks = this.count(`sparks ${name}`, 5, elapsed);
+    this.glow.add({ at: new Vector3(x, y + 0.9, z), count: sparks, color: EMBER, spread: 0.3, push: upward(3), scatter: 0.9, size: [0.1, 0.03], life: [0.7, 1.6] });
+  }
+
+  /** A small monster bursts into leaves and light. */
+  pop({ x, y, z }: Place, color: ColorRepresentation): void {
+    const at = new Vector3(x, y, z);
+    this.flash(at, 0xfff2c0, 3, 0.2);
+    this.glow.add({ at, count: 22, color, spread: 0.4, push: upward(2.4), scatter: 3.4, size: [0.36, 0.05], life: [0.4, 0.9], drag: 1.6 });
+    this.ring(at.clone().setY(y - 0.35), 8, 0.4, 3, [0.4, 1.4]);
+  }
+
   /** Dust along a wave that has got this far. */
   tremble(far: number, elapsed: number): void {
     for (let i = this.count('wave', 26 * far, elapsed); i > 0; i--) {
@@ -315,12 +340,13 @@ export class Spectacle {
   }
 
   /** Green light rises out of the healers' circles. */
-  mend(circles: Circle[], elapsed: number): void {
+  mend(circles: Circle[], height: (at: Point) => number, elapsed: number): void {
     const count = this.count('mend', 34 * circles.length, elapsed);
     for (let i = 0; i < count; i++) {
       const { x, z } = circles[i % circles.length]!;
       const [angle, out] = [Math.random() * Math.PI * 2, tuning.mend.radius * Math.sqrt(Math.random())];
-      const at = new Vector3(x + Math.cos(angle) * out, 0.1, z + Math.sin(angle) * out);
+      const spot = { x: x + Math.cos(angle) * out, z: z + Math.sin(angle) * out };
+      const at = new Vector3(spot.x, height(spot) + 0.1, spot.z);
       this.glow.add({ at, count: 1, color: HEALING, push: upward(1.3), scatter: 0.25, size: [0.24, 0.05], life: [0.7, 1.4] });
     }
   }

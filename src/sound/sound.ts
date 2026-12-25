@@ -2,14 +2,17 @@ import type { Place } from '../math';
 import type { Session, SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
 import type { Point } from '../sim/arena';
+import { apart } from '../sim/arena';
 import { WARDEN } from '../sim/combat';
+import { monsterIn } from '../sim/hunt';
+import { toArena } from '../sim/world';
 import type { Way } from '../sim/paths';
 import { roleIn } from '../sim/roles';
 import type { StrikeKind } from '../sim/warden';
-import { STEP, tuning } from '../tuning';
+import { STEP, steps, tuning } from '../tuning';
 import type { Look } from '../view/camera';
 import { callFor } from '../view/calls';
-import { isWorthARing } from '../view/effects';
+import { comingAt } from '../view/effects';
 import type { Move } from '../view/moves';
 import { cue, type EffectName, playEffect } from './effects';
 import { Music } from './music';
@@ -86,7 +89,10 @@ export class Sound {
   private ear = { x: 0, z: 0, turn: 0 };
   /** When the sounds end that are playing now. */
   private playing: number[] = [];
-  private readonly cued = new Set<number>();
+  private readonly cued = new Set<string>();
+  /** The rocks of the Slingers that have left their hands. */
+  private readonly thrown = new Set<number>();
+  private wasEngaged = false;
   /** By their kinds and the steps on which they land. */
   private readonly announced = new Set<string>();
   private urgent = '';
@@ -180,7 +186,12 @@ export class Sound {
       case 'avoided':
         return this.play('dodge', own);
       case 'rockReturned':
-        return this.play('returned', { at: { x: 0, z: 0 } });
+        return this.play('returned', { at: placeOfBeast(event.by, session) ?? { x: 0, z: 0 }, gain: event.by === undefined ? 1 : 0.6 });
+      case 'slain':
+        this.play('beastDown', { at: event.at });
+        return event.isLast ? this.play('cleared', { later: 0.25, gain: 0.9 }) : undefined;
+      case 'woke':
+        return this.play('revived', { gain: isMine ? 0.7 : 0.4 });
       case 'landed': {
         const effect = LANDINGS[event.kind];
         return effect && this.play(effect, { at: event.at, gain: LOUD[event.kind] ?? 1.2 });
@@ -235,11 +246,13 @@ export class Sound {
       music.play(pieceFor(session), session.boss);
       music.update();
     }
-    const isFull = session.fighting && session.player.charge >= 1;
+    const isFull = (session.fighting || session.hunting) && session.player.charge >= 1;
     if (isFull && !this.wasFull) this.play('charged');
     this.wasFull = isFull;
-    if (!playing || !session.fighting) return;
-    this.warnOfHits(session);
+    if (!playing) return;
+    this.hearBeasts(session);
+    if (session.fighting || session.hunting) this.warnOfHits(session);
+    if (!session.fighting) return;
     this.warnOfStrikes(session);
     this.warnOfPlace(session, way !== undefined, elapsed);
   }
@@ -248,27 +261,44 @@ export class Sound {
     { at, seat }: Figure,
     target: number | undefined,
     own: { gain: number; at?: Place },
-    { arena, isShielded }: Session,
+    session: Session,
   ): void {
+    const { arena, isShielded } = session;
     const role = roleIn(seat);
     this.play(SWINGS[role], { ...own, gain: own.gain * 0.8 });
     if (target === undefined) return;
+    const heavy = role === 'dps' ? 0.9 : role === 'tank' ? 0.7 : 0.25;
+    const beast = placeOfBeast(monsterIn(target), session);
+    if (beast) return this.play('hitBeast', { ...own, gain: own.gain * 0.7, strength: heavy, later: 0.05 + FLIGHT[role] * apart(at, beast) });
     const stone = arena.stones.find(({ id }) => id === target);
     const isWard = target === WARDEN && isShielded;
     const later = 0.05 + FLIGHT[role] * Math.max(0, Math.hypot(at.x, at.z) - tuning.warden.radius);
-    const heavy = role === 'dps' ? 0.9 : role === 'tank' ? 0.7 : 0.25;
     this.play(isWard ? 'hitShield' : 'hitStone', { ...own, gain: own.gain * (stone ? 0.8 : 0.7), strength: heavy, later });
   }
 
   /** The rising sound that ends when it is time to parry. */
-  private warnOfHits({ attacks, me, arena }: Session): void {
-    for (const attack of attacks) {
-      const { id, target, result, landsAt } = attack;
-      const left = (landsAt - me.time) * STEP - tuning.parry.cue;
-      if (target !== me.seat || result || left > CUE || left < 0 || this.cued.has(id)) continue;
-      if (!isWorthARing(attack, me.at, arena)) continue;
-      this.cued.add(id);
+  private warnOfHits(session: Session): void {
+    for (const { attack: { id, by, landsAt }, reaches } of comingAt(session)) {
+      const left = (landsAt - session.me.time) * STEP - tuning.parry.cue;
+      const name = `${by} ${id}`;
+      // Nobody has to parry the claws of a monster that they have run away from.
+      if ((by !== undefined && !reaches) || left > CUE || left < 0 || this.cued.has(name)) continue;
+      this.cued.add(name);
       cue(new Synth(this.context!, this.effects!), left);
+    }
+  }
+
+  /** The small monsters: one that wakes up, and rocks that fly. */
+  private hearBeasts(session: Session): void {
+    const { engaged, beastAttacks, me } = session;
+    if (engaged && !this.wasEngaged) this.play('beastWake', { gain: 0.8 });
+    this.wasEngaged = engaged;
+    for (const { id, by, kind, startsAt } of beastAttacks) {
+      const leavesAt = startsAt + steps(tuning.hunt.slinger.windUp);
+      if (kind !== 'sling' || me.time < leavesAt || this.thrown.has(id)) continue;
+      this.thrown.add(id);
+      const at = placeOfBeast(by, session);
+      if (at && me.time - leavesAt < steps(0.3)) this.play('sling', { at });
     }
   }
 
@@ -297,6 +327,12 @@ export class Sound {
     if (title && title !== this.urgent && this.alarmIn === 0) this.play('notice');
     this.urgent = title;
   }
+}
+
+/** Where a small monster is, counted from the same boss as the players. */
+function placeOfBeast(id: number | undefined, { beasts, boss }: Session): Point | undefined {
+  const beast = beasts.find((one) => one.id === id);
+  return beast && toArena(boss, beast);
 }
 
 /** The music that fits what is going on. */

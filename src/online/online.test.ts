@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { distanceBetween } from '../math';
 import { createArena, tilesApart, worldToGrid } from '../sim/arena';
+import { BOSSES } from '../sim/bosses';
 import { WARDEN } from '../sim/combat';
 import { withoutSpecials } from '../sim/duel';
 import { fullHealth, type Role, ROLES, TEAM_SIZE } from '../sim/roles';
@@ -885,14 +886,15 @@ describe('trouble', () => {
       state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       reports: [],
     };
-    expect(readPlayerUpdate(good)).toBeDefined();
-    const bad: unknown[] = [
-      undefined,
-      null,
-      7,
-      'hello',
-      [],
-      {},
+    // Messages go without the names of their fields.
+    const packed = ({ pick, bossPick, reports, ...rest }: Record<string, any>) => {
+      const list = Array.isArray(reports) ? reports.map(({ number, report }) => [number, report]) : reports;
+      const { name, room, round, wants, hurry, away, roams, sentAt, time, state } = rest;
+      const picks = [pick && [pick.number, pick.seat], bossPick && [bossPick.number, BOSSES.indexOf(bossPick.boss)]];
+      return [name, ...picks, room, round, wants, ...[hurry, away, roams].map(Number), sentAt, time, state, list, null];
+    };
+    expect(readPlayerUpdate(packed(good))).toBeDefined();
+    const wrong: Record<string, any>[] = [
       { ...good, name: 7 },
       { ...good, name: 'x'.repeat(101) },
       { ...good, pick: undefined },
@@ -916,6 +918,7 @@ describe('trouble', () => {
       { ...good, reports: [{ number: 1, report: { type: 'second', targets: [1, 2] } }] },
       { ...good, reports: Array(1000).fill({ number: 1, report: { type: 'fell' } }) },
     ];
+    const bad: unknown[] = [undefined, null, 7, 'hello', [], {}, good, packed(good).slice(1), ...wrong.map(packed)];
     for (const message of bad) {
       expect(readPlayerUpdate(message), JSON.stringify(message)).toBeUndefined();
       room.receive('stranger', message, network.now);

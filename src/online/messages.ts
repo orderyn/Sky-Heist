@@ -1,20 +1,29 @@
-import { type Cell, type Fire, type Hole, ISLANDS, type Loss, type Stone } from '../sim/arena';
+import { type Cell, type Fire, type Hole, ISLANDS, type Loss, type Point, type Stone } from '../sim/arena';
 import { type Boss, BOSSES, mostPhases } from '../sim/bosses';
 import type { Break, Circle, Outcome, PlayedBy, WeakSpot } from '../sim/fight';
+import type { Monster, WildSpell } from '../sim/hunt';
 import type { PlayerState } from '../sim/player';
+import { MOST_TARGETS } from '../sim/combat';
 import type { Report } from '../sim/report';
 import { TEAM_SIZE } from '../sim/roles';
 import { type Spell, SPELLS } from '../sim/specials';
-import { type Attack, type Strike, STRIKES } from '../sim/warden';
+import { type Attack, ATTACKS, type Strike, STRIKES } from '../sim/warden';
+import { CAMPS, POSTS } from '../sim/world';
 import { tuning } from '../tuning';
 import {
   attempt,
+  bit,
   type Check,
+  type Codec,
+  coded,
   flag,
   list,
+  many,
+  maybe,
   number,
   oneOf,
   optional,
+  rounded,
   row,
   shape,
   text,
@@ -65,7 +74,7 @@ export interface PlayerUpdate {
   hurry: boolean;
   /** In a menu, or out of touch with the room. */
   away: boolean;
-  /** Out in the world, where nobody gets hurt. */
+  /** Out in the world. */
   roams: boolean;
   /** When this was sent, in ms on their own clock. The room sends it back, which tells them the lag. */
   sentAt: number;
@@ -91,6 +100,9 @@ export interface MemberUpdate {
   away: boolean;
   roams: boolean;
   cutOff: boolean;
+  /** How they are out in the world, where a Barrier can also take damage for them. */
+  health: number;
+  guard: number;
   /** The number of the last report that arrived. */
   heard: number;
   /** The `sentAt` of their last message, and how long ago it came, in ms. */
@@ -111,6 +123,33 @@ export interface FighterUpdate {
   /** The step at which they were in this state. */
   time: number;
   state: PlayerState;
+}
+
+/** What a small monster is doing to someone. */
+export interface MonsterBlow extends Pick<Attack, 'id' | 'target' | 'result'> {
+  /** Steps from the time of the update until it lands. */
+  landsIn: number;
+}
+
+/** A small monster that is awake. Its place counts from the village. */
+export interface MonsterUpdate extends Point, Pick<Monster, 'heading' | 'health' | 'cracks'> {
+  /** Its number in the list of all posts, which also says what kind it is. */
+  id: number;
+  /** The seat of the player it is after, unless it is on its way back. */
+  target?: number | undefined;
+  isStunned: boolean;
+  blow?: MonsterBlow | undefined;
+}
+
+/** What goes on in the camps. Every monster that is not in here is at its post, in good health. */
+export interface HuntUpdate {
+  /** Which monsters of each camp are gone, with one bit for each. */
+  gone: number[];
+  monsters: MonsterUpdate[];
+  /** What the players have done there. Places count from the village. */
+  circles: Circle[];
+  spells: WildSpell[];
+  weakSpot?: WeakSpot | undefined;
 }
 
 export interface RoomUpdate {
@@ -158,6 +197,7 @@ export interface RoomUpdate {
   members: MemberUpdate[];
   /** All four, in the order of their seats. */
   fighters: FighterUpdate[];
+  hunt: HuntUpdate;
 }
 
 const count = number(0, Number.MAX_SAFE_INTEGER);
@@ -243,9 +283,7 @@ const readState: Check<PlayerState> = (value) => {
   };
 };
 
-const strikeKind = oneOf(...STRIKES);
-const attackKind = oneOf('swipe', 'rock', ...STRIKES);
-const boss = oneOf(...BOSSES);
+const attackKind = oneOf(...ATTACKS);
 const spellKind = oneOf(...SPELLS);
 const attackResult = oneOf('hurt', 'parried', 'blocked', 'avoided');
 const seat = whole(0, TEAM_SIZE - 1);
@@ -257,20 +295,21 @@ const cell = { q: whole(-20, 20), r: whole(-20, 20) };
 const MOST_STONES = 5;
 
 const readReport: Check<Report> = (value) => {
-  const { type } = shape({ type: oneOf('hit', 'skill', 'second', 'special', 'answer', 'fell') })(value);
+  const { type } = shape({ type: oneOf('hit', 'skill', 'second', 'special', 'answer', 'fell', 'woke') })(value);
   switch (type) {
     case 'fell':
+    case 'woke':
       return { type };
     case 'hit':
       return { type, ...shape({ target: count, behind: flag })(value) };
     case 'skill': {
       const spot = shape({ x: place, z: place });
-      return { type, ...shape({ targets: list(count, MOST_STONES + 1), behind: flag, spot })(value) };
+      return { type, ...shape({ targets: list(count, MOST_TARGETS), behind: flag, spot })(value) };
     }
     case 'second':
       return { type, ...shape({ targets: list(count, 1) })(value) };
     case 'special':
-      return { type, ...shape({ kind: spellKind })(value) };
+      return { type, ...shape({ kind: spellKind, spot: optional(shape({ x: place, z: place })) })(value) };
     case 'answer':
       return {
         type,
@@ -286,77 +325,82 @@ const readReport: Check<Report> = (value) => {
 
 const pingRow = row<Ping>({
   time: count,
-  x: place,
-  z: place,
+  x: rounded(place, 1),
+  z: rounded(place, 1),
   target: optional(count),
   about: optional(seat),
 });
-const packPing = (ping: Ping) => pingRow.pack({ ...ping, x: round(ping.x, 1), z: round(ping.z, 1) });
 
 /** More reports than this never wait at once, because a player who is cut off stops fighting. */
 export const MOST_REPORTS = 20;
 
-const playerUpdate = shape<PlayerUpdate>({
-  name: text(100),
-  pick: shape<RolePick>({ number: count, seat }),
-  bossPick: shape<BossPick>({ number: count, boss }),
+/** The places in a report are exact to the centimetre. */
+const packReport = (report: Report): unknown => {
+  if (!('spot' in report) || !report.spot) return report;
+  return { ...report, spot: { x: round(report.spot.x, 2), z: round(report.spot.z, 2) } };
+};
+
+/* On Claude, no message can be longer than 4 KiB, and whoever runs the room sends both of these. So they have numbers instead of words. */
+
+const bossCode = coded(...BOSSES);
+
+const playerRow = row<PlayerUpdate>({
+  name: { pack: cleanName, read: text(100) },
+  pick: row<RolePick>({ number: count, seat }),
+  bossPick: row<BossPick>({ number: count, boss: bossCode }),
   room: count,
   round: count,
   wants: count,
-  hurry: flag,
-  away: flag,
-  roams: flag,
-  sentAt: count,
+  hurry: bit,
+  away: bit,
+  roams: bit,
+  sentAt: rounded(count, 1),
   time: count,
-  state: readState,
-  reports: list(shape<NumberedReport>({ number: count, report: readReport }), MOST_REPORTS),
-  ping: optional(pingRow.read),
+  state: { pack: packState, read: readState },
+  reports: many(row<NumberedReport>({ number: count, report: { pack: packReport, read: readReport } }), MOST_REPORTS),
+  ping: maybe(pingRow),
 });
 
-const attackRow = row<Omit<Attack, 'at'>>({
+const attackCode = coded(...ATTACKS);
+const strikeCode = coded(...STRIKES);
+const resultCode = coded('hurt', 'parried', 'blocked', 'avoided');
+const spellCode = coded(...SPELLS);
+
+const attackRow = row<Omit<Attack, 'at' | 'by'>>({
   id: count,
-  kind: attackKind,
+  kind: attackCode,
   target: seat,
   startsAt: count,
   landsAt: count,
-  result: optional(attackResult),
+  result: maybe(resultCode),
 });
 const strikeRow = row<Omit<Strike, 'lost'>>({
   id: count,
-  kind: strikeKind,
+  kind: strikeCode,
   ...cell,
   follows: optional(seat),
   startsAt: count,
   landsAt: count,
-  results: list(optional(attackResult), TEAM_SIZE),
-  share: optional(number(0, 1000)),
+  results: many(maybe(resultCode), TEAM_SIZE),
+  share: maybe(rounded(number(0, 1000), 1)),
 });
 const holeRow = row<Hole>({ id: count, ...cell, fallsAt: count, growsAt: count });
 const fireRow = row<Fire>({ id: count, ...cell, startsAt: count, endsAt: count });
 const lossRow = row<Loss>({ ring: optional(whole(0, tuning.island.lastRing)), island: optional(whole(0, ISLANDS.length - 1)), fallsAt: count });
 const stoneRow = row<Stone>({
   id: count,
-  kind: oneOf('pillar', 'hand'),
+  kind: coded('pillar', 'hand'),
   ...cell,
   risesAt: count,
-  health: count,
+  health: rounded(count, 1),
   cracks: number(0, tuning.mostCracks),
   goneAt: optional(count),
   holds: optional(seat),
 });
-const circleRow = row<Circle>({ id: count, x: place, z: place, endsAt: count });
-/** A special skill goes by its number, because a message on Claude cannot be long. */
-const spellRow = row<Omit<Spell, 'kind'> & { kind: number }>({
-  id: count,
-  kind: whole(0, SPELLS.length - 1),
-  seat,
-  startsAt: count,
-  dealt: count,
-});
-const readSpell: Check<Spell> = (value) => {
-  const { kind, ...spell } = spellRow.read(value);
-  return { ...spell, kind: SPELLS[kind]! };
-};
+const circleRow = row<Circle>({ id: count, x: rounded(place, 2), z: rounded(place, 2), endsAt: count });
+const spellFields = { id: count, kind: spellCode, seat, startsAt: count, dealt: rounded(count, 0) };
+const spellRow = row<Spell>(spellFields);
+const health = number(0, 1000);
 const memberRow = row<MemberUpdate>({
   id: text(100),
   name: text(100),
@@ -364,104 +408,100 @@ const memberRow = row<MemberUpdate>({
   picked: count,
   bossPicked: count,
   wants: count,
-  away: flag,
-  roams: flag,
-  cutOff: flag,
+  away: bit,
+  roams: bit,
+  cutOff: bit,
+  health: rounded(health, 1),
+  guard: rounded(health, 1),
   heard: count,
   echo: count,
-  held: count,
-  ping: optional(pingRow.read),
+  held: rounded(count, 1),
+  ping: maybe(pingRow),
 });
 const fighterRow = row<FighterUpdate>({
-  health: number(0, 1000),
-  guard: number(0, 1000),
+  health: rounded(health, 2),
+  guard: rounded(health, 1),
   guardUntil: count,
-  revival: number(0, 1),
-  playedBy: oneOf('person', 'standIn', 'nobody'),
+  revival: rounded(number(0, 1), 3),
+  playedBy: coded('person', 'standIn', 'nobody'),
   time: count,
-  state: readState,
+  state: { pack: packState, read: readState },
 });
 
-const readFighters: Check<FighterUpdate[]> = (value) => {
-  const fighters = list(fighterRow.read, TEAM_SIZE)(value);
-  if (fighters.length !== TEAM_SIZE) throw new TypeError();
-  return fighters;
+const fighters: Codec<FighterUpdate[]> = {
+  ...many(fighterRow, TEAM_SIZE),
+  read: (value) => {
+    const four = list(fighterRow.read, TEAM_SIZE)(value);
+    if (four.length !== TEAM_SIZE) throw new TypeError();
+    return four;
+  },
 };
 
-const roomUpdate = shape<RoomUpdate>({
+/** Tenths of a metre, or of a radian. */
+const tenths = (check: Check<number>): Codec<number> => ({
+  pack: (value) => Math.round(value * 10),
+  read: (value) => check(number(-1e6, 1e6)(value) / 10),
+});
+/** Something that has turned round and round still looks one way. */
+const way = tenths(number(-4, 4));
+/** How long until it lands, or since it did, in steps. That is shorter than when. */
+const blowRow = row<MonsterBlow>({ id: count, target: seat, landsIn: whole(-1000, 1000), result: maybe(resultCode) });
+const monsterRow = row<MonsterUpdate>({
+  id: whole(0, POSTS.length - 1),
+  x: tenths(place),
+  z: tenths(place),
+  heading: { ...way, pack: (value) => way.pack(Math.atan2(Math.sin(value), Math.cos(value))) },
+  health: rounded(health, 0),
+  cracks: number(0, tuning.mostCracks),
+  target: optional(seat),
+  isStunned: bit,
+  blow: maybe(blowRow),
+});
+const huntRow = row<HuntUpdate>({
+  gone: list(whole(0, 2 ** 10 - 1), CAMPS.length),
+  monsters: many(monsterRow, POSTS.length),
+  circles: many(circleRow, 10),
+  spells: many(row<WildSpell>({ ...spellFields, x: rounded(place, 1), z: rounded(place, 1) }), 2 * TEAM_SIZE),
+  weakSpot: maybe(row<WeakSpot>({ target: count, until: count })),
+});
+
+const roomRow = row<RoomUpdate>({
   room: count,
-  time: count,
-  boss,
-  nextBoss: boss,
+  time: rounded(count, 2),
+  boss: bossCode,
+  nextBoss: bossCode,
   round: count,
-  outcome: oneOf('waiting', 'fighting', 'won', 'lost'),
+  outcome: coded('waiting', 'fighting', 'won', 'lost'),
   duration: count,
   phase: whole(0, mostPhases() - 1),
   clock: count,
   changesUntil: optional(count),
-  warden: shape({
-    health: count,
+  warden: row<RoomUpdate['warden']>({
+    health: rounded(count, 1),
     fullHealth: count,
     cracks: number(0, tuning.mostCracks),
-    heading: number(-1e6, 1e6),
+    heading: rounded(number(-1e6, 1e6), 4),
     eyesOn: optional(seat),
     reelsUntil: optional(count),
   }),
-  attacks: list(attackRow.read, 100),
-  strikes: list(strikeRow.read, 20),
-  holes: list(holeRow.read, 50),
-  losses: list(lossRow.read, ISLANDS.length + 1),
-  fires: list(fireRow.read, 50),
-  stones: list(stoneRow.read, MOST_STONES),
-  openings: shape({ won: count, total: count }),
-  circles: list(circleRow.read, 10),
-  lastBreak: optional(shape<Break>({ id: count, seat, target: count, damage: count })),
-  weakSpot: optional(shape<WeakSpot>({ target: count, until: count })),
-  spells: list(readSpell, 2 * TEAM_SIZE),
-  members: list(memberRow.read, TEAM_SIZE),
-  fighters: readFighters,
+  attacks: many(attackRow, 100),
+  strikes: many(strikeRow, 20),
+  holes: many(holeRow, 50),
+  losses: many(lossRow, ISLANDS.length + 1),
+  fires: many(fireRow, 50),
+  stones: many(stoneRow, MOST_STONES),
+  openings: row<RoomUpdate['openings']>({ won: count, total: count }),
+  circles: many(circleRow, 10),
+  lastBreak: maybe(row<Break>({ id: count, seat, target: count, damage: rounded(count, 1) })),
+  weakSpot: maybe(row<WeakSpot>({ target: count, until: count })),
+  spells: many(spellRow, 2 * TEAM_SIZE),
+  members: many(memberRow, TEAM_SIZE),
+  fighters,
+  hunt: huntRow,
 });
 
-export const packPlayerUpdate = (update: PlayerUpdate): object => ({
-  ...update,
-  name: cleanName(update.name),
-  sentAt: round(update.sentAt, 1),
-  state: packState(update.state),
-  reports: [...update.reports],
-  ...(update.ping && { ping: packPing(update.ping) }),
-});
-
-export const packRoomUpdate = (update: RoomUpdate): object => ({
-  ...update,
-  time: round(update.time, 2),
-  warden: { ...update.warden, heading: round(update.warden.heading, 4) },
-  attacks: update.attacks.map(attackRow.pack),
-  strikes: update.strikes.map((strike) =>
-    strikeRow.pack({ ...strike, results: strike.results.map((result) => result ?? null) }),
-  ),
-  holes: update.holes.map(holeRow.pack),
-  losses: update.losses.map(lossRow.pack),
-  fires: update.fires.map(fireRow.pack),
-  stones: update.stones.map((stone) => stoneRow.pack({ ...stone, health: round(stone.health, 1) })),
-  circles: update.circles.map((circle) =>
-    circleRow.pack({ ...circle, x: round(circle.x, 2), z: round(circle.z, 2) }),
-  ),
-  spells: update.spells.map((spell) =>
-    spellRow.pack({ ...spell, kind: SPELLS.indexOf(spell.kind), dealt: round(spell.dealt, 0) }),
-  ),
-  members: update.members.map(({ ping, held, ...member }) =>
-    memberRow.pack({ ...member, held: round(held, 1), ping: ping && packPing(ping) }),
-  ),
-  fighters: update.fighters.map((fighter) =>
-    fighterRow.pack({
-      ...fighter,
-      health: round(fighter.health, 2),
-      guard: round(fighter.guard, 1),
-      revival: round(fighter.revival, 3),
-      state: packState(fighter.state),
-    }),
-  ),
-});
+export const packPlayerUpdate = (update: PlayerUpdate) => playerRow.pack(update) as object;
+export const packRoomUpdate = (update: RoomUpdate) => roomRow.pack(update) as object;
 
 const LONGEST_NAME = 16;
 
@@ -472,8 +512,8 @@ export function cleanName(name: string): string {
 }
 
 /** These give nothing for a message that makes no sense. */
-export const readPlayerUpdate = (message: unknown) => attempt(playerUpdate, message);
-export const readRoomUpdate = (message: unknown) => attempt(roomUpdate, message);
+export const readPlayerUpdate = (message: unknown) => attempt(playerRow.read, message);
+export const readRoomUpdate = (message: unknown) => attempt(roomRow.read, message);
 
 /** Says when it is time for the next of a steady stream of updates. */
 export class Pace {

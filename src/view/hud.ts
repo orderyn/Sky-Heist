@@ -7,12 +7,12 @@ import type { Boss } from '../sim/bosses';
 import { WARDEN } from '../sim/combat';
 import { middleOf } from '../sim/fight';
 import { fullHealth, roleIn } from '../sim/roles';
-import { hits, type StrikeKind } from '../sim/warden';
+import type { StrikeKind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import { device } from '../input/device';
 import { callFor } from './calls';
 import { fillList, find, part, setBar, setIcon, setText } from './dom';
-import { isWorthARing } from './effects';
+import { comingAt } from './effects';
 import { Hints } from './hints';
 import { SmallMap } from './map';
 import { Pad } from './pad';
@@ -22,7 +22,7 @@ import type { Spot } from './scene';
 import { SPECIALS } from '../sim/specials';
 import { apart } from '../sim/arena';
 import { BOSSES } from '../sim/bosses';
-import { LAKE, LANDMARKS, SITES, toArena } from '../sim/world';
+import { CAMPS, LAKE, LANDMARKS, SITES, toArena } from '../sim/world';
 import {
   BOSS_TEXTS,
   mention,
@@ -47,6 +47,9 @@ const ABOVE = { pillar: 4.9, hand: 2.95 };
 const calloutEnds = () => (innerHeight < 500 ? 104 : 136);
 /** The sign of a boss floats this high above its ground, in metres. */
 const OVER_BOSS = 13;
+/** The health of a small monster shows this far above its head, and from this far away, in metres. */
+const ABOVE_HEAD = 0.45;
+const BEASTS_WITHIN = 24;
 /** Places with a name that shows when somebody comes there. */
 const REGIONS = [
   { ...LANDMARKS.village, name: 'The Village' },
@@ -99,6 +102,7 @@ export class Hud {
     const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn, weakSpot, boss } = session;
     this.meet(boss);
     this.hud.classList.toggle('roams', session.roams);
+    this.hud.classList.toggle('hunts', session.hunting);
     this.drawJourney(session, tagSpot);
     const { health, fullHealth: full } = room?.warden ?? { health: 1, fullHealth: 1 };
     setBar(find('warden-health'), health, full);
@@ -159,6 +163,7 @@ export class Hud {
 
     this.glows = [];
     this.drawStones(session, tagSpot);
+    this.drawBeasts(session, tagSpot);
     const about = team.filter(({ state }) => state.respawnLeft === 0);
     fillList(find('tags'), about, (tag, figure) => {
       tag.dataset.seat = String(figure.seat);
@@ -167,7 +172,8 @@ export class Hud {
       if (figure.state.heldLeft > 0) tag.hidden = true;
       else putAbove(tag, tagSpot(figure.at));
     });
-    this.pointToHelp(about, tagSpot);
+    // Out in the world, whoever goes down gets up by themselves.
+    this.pointToHelp(session.roams ? [] : about, tagSpot);
     this.drawPings(session, tagSpot);
     this.teachParry(session, tagSpot);
     const steady = steadyNote(session);
@@ -189,7 +195,8 @@ export class Hud {
     const { roams, place, boss: home, room } = session;
     // There is no Enter key on a touchscreen, so waiting shows a button there.
     const waits = device.byTouch && session.waitingFor.length > 0;
-    const offer = roams || waits ? offerFor(session) : undefined;
+    // While monsters are around, F is a special skill.
+    const offer = (roams && !session.hunting) || waits ? offerFor(session) : undefined;
     find('journey').hidden = !offer;
     if (offer) {
       setText(find('journey-title'), offer.title);
@@ -221,14 +228,23 @@ export class Hud {
   }
 
   /** Call for everything that happened. `mine` is for what this player did, or what happened to them. */
-  react(event: SessionEvent, mine: boolean, { arena, seat, player }: Session, tagSpot: TagSpot): void {
+  react(event: SessionEvent, mine: boolean, session: Session, tagSpot: TagSpot): void {
+    const { arena, seat, player } = session;
     if (event.type === 'broke') {
       const stone = arena.stones.find(({ id }) => id === event.target);
       const at = stone ? middleOf(stone) : { x: 0, z: 0 };
       this.showBlow(event.damage, tagSpot({ ...at, y: 0 }, stone ? 0.6 * ABOVE[stone.kind] : CHEST));
     }
     if (event.type === 'spell') this.showSpell(SPELL_NAMES[event.kind], event.seat);
-    if (event.type === 'struck') this.showBlow(event.dealt, tagSpot({ x: 0, y: 0, z: 0 }, CHEST + 1));
+    if (event.type === 'struck') {
+      const spell = session.spells.find((one) => one.seat === event.seat && one.kind === event.kind);
+      const at = spell && 'x' in spell ? { x: spell.x, y: session.me.at.y, z: spell.z } : { x: 0, y: 0, z: 0 };
+      this.showBlow(event.dealt, tagSpot(at, CHEST + 1));
+    }
+    if (event.type === 'slain' && event.isLast) {
+      const empty = CAMPS.filter(({ id }) => session.leftIn(id) === 0).length;
+      this.say(`Camp cleared\n${empty} of ${CAMPS.length} empty now`, 'good', 3000);
+    }
     if (event.type === 'shared' && (event.seats.includes(seat) || event.seats.length === 0)) {
       this.say(aboutShare(event.kind, event.seats.length, Math.round(event.share)), '', 2600);
       if (event.seats.length === 0 && player.health > 0) this.flashRed();
@@ -269,6 +285,20 @@ export class Hud {
     });
   }
 
+  /** The health of the small monsters that are after somebody, or hurt. */
+  private drawBeasts({ beasts, roams, place, boss }: Session, tagSpot: TagSpot): void {
+    const shown = beasts.filter((one) => {
+      return roams && (one.isAwake || one.health < one.fullHealth) && apart(one, place) < BEASTS_WITHIN;
+    });
+    fillList(find('beasts'), shown, (sign, beast) => {
+      const { kind, y, health, fullHealth: most, cracks } = beast;
+      setBar(part(sign, 'bar'), health, most);
+      drawCracks(part(sign, 'cracks'), cracks);
+      part(sign, 'cracks').toggleAttribute('hidden', cracks === 0);
+      putAbove(sign, tagSpot({ ...toArena(boss, beast), y }, tuning.hunt[kind].height + ABOVE_HEAD));
+    });
+  }
+
   private flashRed(): void {
     find('hurt').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: 'ease-out' });
   }
@@ -303,17 +333,17 @@ export class Hud {
   }
 
   /** Shows a new player which button to press when the gold rings meet. */
-  private teachParry({ me, attacks, arena, fighting }: Session, tagSpot: TagSpot): void {
+  private teachParry(session: Session, tagSpot: TagSpot): void {
+    const { me, fighting, hunting } = session;
     const sign = find('parry-sign');
     const { cue } = tuning.parry;
     // Everyone but the tank should leave a Slam's tiles instead.
     const isForTank = roleIn(me.seat) === 'tank';
-    const lefts = attacks
-      .filter(({ target, result, kind }) => target === me.seat && !result && (kind !== 'slam' || isForTank))
-      .filter((attack) => isWorthARing(attack, me.at, arena) && hits(attack, me.at, arena))
-      .map(({ landsAt }) => (landsAt - me.time) * STEP - cue);
+    const lefts = comingAt(session)
+      .filter(({ attack: { kind }, reaches }) => reaches && (kind !== 'slam' || isForTank))
+      .map(({ attack: { landsAt } }) => (landsAt - me.time) * STEP - cue);
     const left = Math.min(...lefts.filter((one) => one > -0.12));
-    const isShown = fighting && this.hints.teachesParry && me.health > 0 && left < tuning.warden.warning - cue;
+    const isShown = (fighting || hunting) && this.hints.teachesParry && me.health > 0 && left < tuning.warden.warning - cue;
     const spot = isShown ? tagSpot(me.at, 2.6) : undefined;
     sign.hidden = !spot?.inView;
     if (!spot?.inView) return;
@@ -464,7 +494,7 @@ function offerFor({ room, boss, callers, waitingFor, near, nextBoss }: Session):
 }
 
 /** Something that the player has to know for as long as it lasts. */
-function steadyNote({ standing, room, player, me, team, fighting, waitingFor, roams }: Session): string {
+function steadyNote({ standing, room, player, me, team, fighting, waitingFor, roams, downLeft }: Session): string {
   if (standing === 'lost') return 'Connection lost. Trying again…';
   // After the last island has fallen, there is nowhere to come back to.
   const comesBack = player.respawnLeft > 0 && room?.outcome !== 'lost';
@@ -474,6 +504,7 @@ function steadyNote({ standing, room, player, me, team, fighting, waitingFor, ro
       ? `Getting back up: ${Math.round(me.revival * 100)}%`
       : 'You are down\nA teammate can get you back up';
   }
+  if (downLeft > 0) return `You are down\nBack in the village in ${Math.ceil(downLeft)} s`;
   const helped = fighting && team.find(({ health, at }) => health === 0 && isBeside(at, me.at));
   if (helped) return `Getting ${mention(helped)} back up`;
   // Out in the world, the sign at the top says so.

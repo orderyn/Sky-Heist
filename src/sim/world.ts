@@ -198,6 +198,65 @@ export function groundAt(x: number, z: number): number | undefined {
   return undefined;
 }
 
+/* The camps of the small monsters */
+
+export type MonsterKind = 'mossling' | 'slinger';
+
+/** Half as wide as the clearing around a camp's fire, in metres. */
+export const CLEARING = 7;
+
+/**
+ * Where the camps are, all of them well off the road to the Warden, and how
+ * many of each kind live there. They come in the order in which somebody from
+ * the village gets to them.
+ */
+const PLACES: { x: number; z: number; mosslings: number; slingers: number }[] = [
+  { x: -54, z: -25, mosslings: 4, slingers: 0 },
+  { x: -58, z: 26, mosslings: 3, slingers: 1 },
+  { x: -70, z: -46, mosslings: 3, slingers: 2 },
+  { x: -80, z: -18, mosslings: 4, slingers: 1 },
+  { x: -82, z: 33, mosslings: 4, slingers: 2 },
+  { x: -94, z: -48, mosslings: 3, slingers: 3 },
+  { x: -106, z: -25, mosslings: 5, slingers: 2 },
+  { x: -105, z: 25, mosslings: 4, slingers: 3 },
+];
+
+/** Where one monster sits while nobody is near. Its number is its place in the list of all of them. */
+export interface Post extends Point {
+  id: number;
+  camp: number;
+  /** Its place in the camp. */
+  place: number;
+  kind: MonsterKind;
+  /** Where it looks: at the fire. */
+  heading: number;
+}
+
+export interface Camp extends Point {
+  id: number;
+  posts: Post[];
+}
+
+export const CAMPS: readonly Camp[] = (() => {
+  let next = 0;
+  return PLACES.map(({ x, z, mosslings, slingers }, id): Camp => {
+    const count = mosslings + slingers;
+    const posts = Array.from({ length: count }, (_, place): Post => {
+      // The Slingers sit between the others, a little farther out.
+      const isSlinger = place % 2 === 1 ? (place + 1) / 2 <= slingers : false;
+      const angle = (place / count) * TAU + id * 1.7;
+      const far = isSlinger ? 4.4 : 3;
+      const at = { x: x + Math.cos(angle) * far, z: z + Math.sin(angle) * far };
+      return { id: next++, camp: id, place, kind: isSlinger ? 'slinger' : 'mossling', heading: angle - Math.PI, ...at };
+    });
+    return { id, x, z, posts };
+  });
+})();
+export const POSTS: readonly Post[] = CAMPS.flatMap(({ posts }) => posts);
+
+/** Whether a monster can stand in a place. */
+export const isDry = (place: Point) => inland(place.x, place.z) > 2 && gapToWater(place) > 0.8;
+
 /* What stands on it */
 
 export type ThingKind = 'leaf' | 'pine' | 'rock' | 'house' | 'mill' | 'tower' | 'wall' | 'column' | 'well' | 'fence' | 'lamp';
@@ -308,7 +367,8 @@ function furnish(): Thing[] {
     count += 1;
     add({ kind: 'rock', ...at, radius, height: radius * 1.3, turn: random() * TAU });
   }
-  return things;
+  // The monsters have cut down whatever grew in their camps.
+  return things.filter((thing) => CAMPS.every((camp) => apart(camp, thing) > CLEARING + thing.radius));
 }
 
 export const THINGS: readonly Thing[] = furnish();

@@ -10,7 +10,8 @@ export type Report =
   | { type: 'hit'; target: number; behind: boolean }
   | { type: 'skill'; targets: number[]; behind: boolean; spot: Point }
   | { type: 'second'; targets: number[] }
-  | { type: 'special'; kind: SpellKind }
+  /** Out in the world, it goes off at `spot`. */
+  | { type: 'special'; kind: SpellKind; spot?: Point | undefined }
   | {
       type: 'answer';
       attack: number;
@@ -19,7 +20,9 @@ export type Report =
       /** Where a Shockmark landed or the hand came up, as this player saw it. It counts if that followed them. */
       at?: Cell;
     }
-  | { type: 'fell' };
+  | { type: 'fell' }
+  /** They were down out in the world, and got up in the village. */
+  | { type: 'woke' };
 
 /** Picks out what the fight has to know. The rest matters only to the player it happened to. */
 export function reportOf(event: PlayerEvent): Report | undefined {
@@ -42,7 +45,8 @@ export function reportOf(event: PlayerEvent): Report | undefined {
       return follows && at ? { ...answer, at: { q: at.q, r: at.r } } : answer;
     }
     case 'fell':
-      return { type: 'fell' };
+    case 'woke':
+      return { type: event.type };
   }
 }
 

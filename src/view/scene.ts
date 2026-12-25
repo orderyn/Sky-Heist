@@ -20,10 +20,14 @@ import type { SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
 import { type Arena, isPartOf, type Loss, type Point, stoneRadius, type Tile } from '../sim/arena';
 import { WARDEN } from '../sim/combat';
-import { groundAt, SITES, thingsNear, toWorld, wayOutOf } from '../sim/world';
+import type { BeastFigure } from '../online/beasts';
+import { monsterIn, type WildSpell } from '../sim/hunt';
+import { groundAt, POSTS, SITES, thingsNear, toArena, toWorld, wayOutOf } from '../sim/world';
 import { createArena } from '../sim/arena';
 import { BOSSES } from '../sim/bosses';
 import { Land } from './land';
+import { Camps } from './camps';
+import { MONSTER_COLORS, Monsters } from './monsters';
 import { Things } from './things';
 import { type Circle, middleOf, mostHurt } from '../sim/fight';
 import type { Way } from '../sim/paths';
@@ -35,7 +39,7 @@ import { radians, STEP, tuning } from '../tuning';
 import { FollowCamera, type Look, type Room } from './camera';
 import { STONES } from './colossus';
 import { GLOW } from './cracks';
-import { Chips, Circles, GOLD, Preview, Revivals, Ripples, Shocks, Warnings, Wave } from './effects';
+import { Chips, Circles, comingAt, GOLD, type Lay, ON_GROUND, Preview, Revivals, Ripples, Shocks, Warnings, Wave } from './effects';
 import { FallingRock } from './falling';
 import { breathes, Giant } from './giant';
 import { Ground } from './ground';
@@ -109,8 +113,13 @@ export interface Picture {
   place: Point;
   /** Whether time stands still for the boss. */
   isStopped: boolean;
-  /** The special skills that are under way. */
-  spells: Spell[];
+  /** The special skills that are under way. Those out in the world have a place of their own. */
+  spells: (Spell | WildSpell)[];
+  /** The small monsters, whose places count from the village, and what they do to people. */
+  beasts: BeastFigure[];
+  beastAttacks: Attack[];
+  /** How many monsters are left in a camp. */
+  leftIn(camp: number): number;
 }
 
 /** How this player looks at it. */
@@ -141,6 +150,8 @@ const REALM = 62;
 const TOO_FAR = 260;
 /** And from this far away, nothing to see of what grows on it. */
 const PLANTS = 110;
+/** A special skill farther away than this leaves the sky and the view alone, in metres. */
+const SPELL_REACH = 80;
 /** Shadows fall this far around the player, and around the middle of a fight. */
 const SHADOWS = 24;
 
@@ -165,6 +176,8 @@ export class SceneView {
   private readonly world = new Group();
   private readonly land = new Land();
   private readonly things = new Things();
+  private readonly camps = new Camps();
+  private readonly monsters = new Monsters();
   /** The boss of this fight, or of the next one. */
   private boss: Boss = 'warden';
   private readonly lairs = new Map(BOSSES.map((boss): [Boss, Lair] => [boss, createLair(boss)]));
@@ -255,7 +268,7 @@ export class SceneView {
       this.overlay.mesh,
     );
 
-    this.world.add(this.sky.group, this.land.group, this.things.group);
+    this.world.add(this.sky.group, this.land.group, this.things.group, this.camps.group, this.monsters.group);
     this.place();
 
     addEventListener('resize', () => this.fitWindow());
@@ -267,7 +280,7 @@ export class SceneView {
 
   /** Draws less of what is only there for the look, for phones and slow computers. */
   simplify(isSimple: boolean): void {
-    for (const part of [this.sky, this.land, this.things, this.spectacle, ...[...this.lairs.values()].map(({ ground }) => ground)]) part.simplify(isSimple);
+    for (const part of [this.sky, this.land, this.things, this.monsters, this.spectacle, ...[...this.lairs.values()].map(({ ground }) => ground)]) part.simplify(isSimple);
     const { shadow } = this.sun;
     shadow.mapSize.setScalar(isSimple ? 1024 : 2048);
     shadow.normalBias = isSimple ? 0.07 : 0.04;
@@ -319,7 +332,22 @@ export class SceneView {
         chips.burst(giant.chest(me.at), STONE, 26, new Vector3(0, 4, 0), 0.26);
         follow.shake(0.35);
         break;
+      case 'slain': {
+        const { x, y, z } = event.at;
+        const middle = new Vector3(x, y + tuning.hunt[event.kind].height / 2, z);
+        spectacle.pop(middle, MONSTER_COLORS[event.kind]);
+        chips.burst(middle, MONSTER_COLORS[event.kind], 16, new Vector3(0, 3, 0), 0.15);
+        break;
+      }
       case 'struck':
+        if (picture.roams) {
+          const spell = picture.spells.find(({ seat, kind }) => seat === event.seat && kind === event.kind);
+          if (!spell || !('x' in spell)) break;
+          const spot = toWorld(this.boss, spell);
+          const isNear = (one: Point) => Math.hypot(one.x - spot.x, one.z - spot.z) < tuning.hunt.special.radius;
+          for (const beast of picture.beasts.filter(isNear)) this.monsters.showHurt(beast.id);
+          break;
+        }
         giant.showHurt();
         chips.burst(giant.chest(me.at), STONE, 5, new Vector3(0, 3, 0), 0.24);
         break;
@@ -364,6 +392,7 @@ export class SceneView {
         break;
       case 'skill':
         if (roleIn(figure.seat) === 'subDps') this.showVolley(figure, event.targets);
+        if (roleIn(figure.seat) === 'dps') this.showWildBreaker(figure, event.targets, shake);
         break;
       case 'second':
         this.showSecond(figure, event.targets);
@@ -382,8 +411,8 @@ export class SceneView {
       }
       case 'blocked':
         for (const one of this.heroes) one.showBlock();
-        chips.burst(body, SHIELD, 14, new Vector3(-x / 4, 1.5, -z / 4), 0.1);
-        spectacle.strike(body.addScaledVector(new Vector3(-x, 0, -z).normalize(), 1.2), SHIELD, new Vector3(0, 2, 0), 1);
+        chips.burst(body, SHIELD, 14, this.towardSource(event.attack, figure).multiplyScalar(2.5).setY(1.5), 0.1);
+        spectacle.strike(body.addScaledVector(this.towardSource(event.attack, figure), 1.2), SHIELD, new Vector3(0, 2, 0), 1);
         shake(0.1);
         break;
       case 'revived':
@@ -391,7 +420,7 @@ export class SceneView {
         spectacle.revive(figure.at);
         break;
       case 'parried':
-        spectacle.parry(new Vector3(-x, 0, -z).setLength(0.7).add(body));
+        spectacle.parry(this.towardSource(event.attack, figure).multiplyScalar(0.7).add(body));
         this.bursts[figure.seat]!.start({ x, y: y + 0.9, z });
         chips.burst(body, SPARK, 16, new Vector3(0, 1.5, 0), 0.09);
         shake(0.14);
@@ -400,9 +429,20 @@ export class SceneView {
         hero.showHurt();
         spectacle.hurt(body);
         shake(0.32);
-        if (event.attack.kind === 'rock') chips.burst(body, STONE, 14, new Vector3(0, 1, 0));
+        if (event.attack.kind === 'rock' || event.attack.kind === 'sling') chips.burst(body, STONE, 14, new Vector3(0, 1, 0));
+        break;
+      case 'woke':
+        spectacle.revive(figure.at);
         break;
       case 'rockReturned': {
+        const thrower = event.by === undefined ? undefined : this.monsters.middleOf(event.by);
+        if (thrower) {
+          const struck = this.toScene(thrower.at);
+          this.monsters.showHurt(event.by!);
+          chips.burst(struck, STONE, 14, new Vector3(0, 2, 0), 0.14);
+          spectacle.strike(struck, GOLD, new Vector3(0, 2, 0), 1.4);
+          break;
+        }
         this.showStruck(WARDEN);
         const chest = giant.chest(figure.at);
         chips.burst(chest, STONE, 18, new Vector3(chest.x, 1, chest.z), 0.2);
@@ -479,8 +519,39 @@ export class SceneView {
     this.follow.shake(0.7);
   }
 
+  /** From a place in the world to one in the scene. */
+  private toScene(at: Vector3): Vector3 {
+    const { x, z } = SITES[this.boss];
+    return new Vector3(at.x - x, at.y, at.z - z);
+  }
+
+  /** The way from somebody to where an attack on them comes from, 1 m long. */
+  private towardSource({ by }: Attack, { at }: Figure): Vector3 {
+    const attacker = by === undefined ? undefined : this.monsters.middleOf(by);
+    const { x, z } = attacker ? this.toScene(attacker.at) : { x: 0, z: 0 };
+    return new Vector3(x - at.x, 0, z - at.z).normalize();
+  }
+
+  /** A Breaker on a small monster. In a fight, the room tells of each of them. */
+  private showWildBreaker({ at }: Figure, [target]: number[], shake: (strength: number) => void): void {
+    const id = monsterIn(target);
+    if (target === undefined || id === undefined) return;
+    const cracks = this.picture!.beasts.find((one) => one.id === id)?.cracks ?? 0;
+    const struck = this.placeOn(target, at);
+    const out = new Vector3(at.x - struck.x, 0, at.z - struck.z).normalize();
+    this.showStruck(target);
+    this.spectacle.breaker(struck, out.clone().multiplyScalar(4).setY(3), Math.min(2, cracks));
+    this.chips.burst(struck, GLOW, 10 + cracks * 4, out.multiplyScalar(5).setY(3), 0.13);
+    shake(0.18);
+  }
+
   /** The place on a target that something strikes which comes from `from`. */
   private placeOn(target: number, from: Point, height = 1.5): Vector3 {
+    const beast = this.monsters.middleOf(monsterIn(target) ?? -1);
+    if (beast) {
+      const middle = this.toScene(beast.at);
+      return middle.add(new Vector3(from.x - middle.x, 0, from.z - middle.z).setLength(beast.radius * 0.8));
+    }
     const stone = this.picture!.arena.stones.find(({ id }) => id === target);
     const middle = stone ? middleOf(stone) : { x: 0, z: 0 };
     const radius = stone ? stoneRadius(stone.kind) : tuning.warden.radius - 0.3;
@@ -490,14 +561,16 @@ export class SceneView {
 
   /** The same for an arrow or an orb, which goes for the Warden's chest, or for the shield in front of it. */
   private markOn(target: number, from: Point): Vector3 {
-    if (target !== WARDEN) return this.placeOn(target, from, 1.7).add(jitter(0.3));
+    if (target !== WARDEN) return this.placeOn(target, from, 1.7).add(jitter(monsterIn(target) === undefined ? 0.3 : 0.12));
     const { isShielded } = this.picture!;
     return (isShielded ? this.shield.side(from) : this.giant.chest(from)).add(jitter(0.9));
   }
 
   /** Lights up whatever has been struck for a moment. */
   private showStruck(target: number): void {
-    if (target !== WARDEN) this.stones.showHurt(target);
+    const id = monsterIn(target);
+    if (id !== undefined) this.monsters.showHurt(id);
+    else if (target !== WARDEN) this.stones.showHurt(target);
     else if (this.picture!.isShielded) this.shield.showHit();
     else this.giant.showHurt();
   }
@@ -515,7 +588,8 @@ export class SceneView {
       this.spectacle.strike(struck, spark, back, role === 'dps' ? 0.9 : 0.45);
     };
     if (role === 'tank' || role === 'dps') {
-      if (target !== undefined) land(this.placeOn(target, at), STONE, 6);
+      const id = monsterIn(target);
+      if (target !== undefined) land(this.placeOn(target, at), id === undefined ? STONE : MONSTER_COLORS[POSTS[id]!.kind], 6);
       return;
     }
 
@@ -545,7 +619,8 @@ export class SceneView {
     const { chips, shots } = this;
     const from = this.heroes[seat]!.muzzle();
     for (const target of targets) {
-      for (let i = 0; i < tuning.volley.cracks; i++) {
+      // One arrow is enough for a small monster.
+      for (let i = 0; i < (monsterIn(target) === undefined ? tuning.volley.cracks : 1); i++) {
         const struck = this.markOn(target, at);
         const onArrive = () => {
           this.showStruck(target);
@@ -609,7 +684,7 @@ export class SceneView {
   draw(picture: Picture, { look, menuWidth, spot, way, moves, byTouch }: View, elapsed: number): void {
     this.picture = picture;
     this.meet(picture);
-    const { me, team, attacks, circles, arena, changesUntil, strikes } = picture;
+    const { me, team, circles, arena, changesUntil, strikes, roams } = picture;
     const { sight } = this.follow;
     // The whole island rumbles while the ground changes.
     if (me.time < changesUntil) this.follow.shake(0.05);
@@ -629,11 +704,14 @@ export class SceneView {
       hero.group.visible = figure !== undefined;
       if (figure) hero.pose(figure, figure === me ? undefined : sight, elapsed);
     }
-    const mine = me.health > 0 ? attacks.filter(({ target }) => target === me.seat) : [];
-    this.warnings.draw(mine, me, arena, byTouch);
-    this.circles.draw(circles, me.time);
-    this.preview.draw(spot);
-    this.revivals.draw([me, ...team]);
+    this.lay(this.warnings.group, me.at);
+    this.warnings.group.position.y = Math.max(roams ? me.at.y : 0, me.at.y) + 0.05;
+    this.warnings.draw(me.health > 0 ? comingAt(picture) : [], me, byTouch);
+    this.circles.draw(circles, me.time, this.lay);
+    this.preview.draw(spot, this.lay);
+    // Out in the world, whoever goes down gets up by themselves.
+    this.revivals.draw(roams ? [] : [me, ...team]);
+    this.drawHunt(picture, elapsed);
     this.guide.draw(me.at, way, elapsed);
     this.pings.draw(picture.pings, [me, ...team], arena, me.time);
     this.shots.update(elapsed, this.lightUp);
@@ -647,12 +725,58 @@ export class SceneView {
   }
 
   /** The special skills also take over the sky, the camera and the edge of the picture. */
-  private drawSpecials({ roams, spells, me, team }: Picture, elapsed: number): void {
+  private drawSpecials({ spells: all, me, team }: Picture, elapsed: number): void {
+    const origins = new Map(all.map((spell) => {
+      if (!('x' in spell)) return [spell, new Vector3()];
+      return [spell, new Vector3(spell.x, this.heightAt(spell), spell.z)];
+    }));
+    const spells = all.filter((spell) => Math.hypot(origins.get(spell)!.x - me.at.x, origins.get(spell)!.z - me.at.z) < SPELL_REACH);
     const { camera, follow, moods, overlay, specials } = this;
-    const effect = specials.draw(roams ? [] : spells, [me, ...team], me.time, camera, elapsed);
+    const effect = specials.draw(spells, (index) => origins.get(spells[index]!)!, [me, ...team], me.time, camera, elapsed);
     moods.cover(effect.sky, effect.tint);
     follow.widen(effect.grand, elapsed);
     overlay.draw(camera, effect.edge, effect.edgeColor, effect.lines, elapsed);
+  }
+
+  /** How high the ground is at a place in the scene. During a fight, all of it is level. */
+  private readonly heightAt = (at: Point): number => {
+    if (!this.picture!.roams) return 0;
+    const { x, z } = toWorld(this.boss, at);
+    return groundAt(x, z) ?? 0;
+  };
+
+  /** Puts something flat on the ground, also on the side of a hill. */
+  private readonly lay: Lay = (thing, { x, z }) => {
+    const REACH = 1.2;
+    const slope = (dx: number, dz: number) => (this.heightAt({ x: x + dx, z: z + dz }) - this.heightAt({ x: x - dx, z: z - dz })) / (2 * REACH);
+    const up = new Vector3(-slope(REACH, 0), 1, -slope(0, REACH)).normalize();
+    thing.position.set(x, this.heightAt({ x, z }) + ON_GROUND, z);
+    // Nothing leans over the edge of the land.
+    if (up.y > 0.85) thing.quaternion.setFromUnitVectors(UP, up);
+    else thing.quaternion.identity();
+  };
+
+  /** The camps, the small monsters in them, and the rocks that some of them throw. */
+  private drawHunt(picture: Picture, elapsed: number): void {
+    const { beasts, me, team, place, roams } = picture;
+    const { camps, monsters, spectacle } = this;
+    const isSeen = roams || place.x < 0;
+    camps.group.visible = monsters.group.visible = isSeen;
+    if (!isSeen) return;
+    const figureOf = (seat: number | undefined) => [me, ...team].find((one) => one.seat === seat);
+    const toScene = (at: Point) => toArena(this.boss, at);
+    camps.draw(place, (camp) => picture.leftIn(camp) > 0, toScene, spectacle, elapsed);
+    const rocks = monsters.draw({
+      beasts,
+      place,
+      timeOf: (seat) => figureOf(seat)?.time ?? me.time,
+      chest: (seat) => {
+        const figure = figureOf(seat);
+        const { x, z } = SITES[this.boss];
+        return figure && new Vector3(figure.at.x + x, figure.at.y + 1, figure.at.z + z);
+      },
+    }, elapsed);
+    for (const rock of rocks) spectacle.trail(this.toScene(rock), elapsed);
   }
 
   /** The sky, the light, and everything on the land. */
@@ -774,7 +898,7 @@ export class SceneView {
     for (const far of this.ripples.draw(strikes, me.time, this.moods.now.aura)) spectacle.tremble(far, elapsed);
     const burning = arena.fires.length === 0 ? [] : arena.tiles.filter((tile) => arena.isBurning(tile) && arena.standing(tile.q, tile.r));
     if (burning.length > 0) spectacle.flames(burning, elapsed);
-    spectacle.mend(circles, elapsed);
+    spectacle.mend(circles, this.heightAt, elapsed);
     spectacle.drift(me.at, boss, phase, beaten, elapsed);
     const scale = (this.renderer.domElement.height / 2) * camera.projectionMatrix.elements[5]!;
     spectacle.update(scale, elapsed);
@@ -806,6 +930,8 @@ export class SceneView {
     this.camera.aspect = innerWidth / innerHeight;
   }
 }
+
+const UP = new Vector3(0, 1, 0);
 
 /** What glows on the bosses while nobody fights them. */
 const AURAS: Record<Boss, Color> = { warden: new Color(0x58e0ff), ember: new Color(0xff8a2a), storm: new Color(0x66ffe0) };

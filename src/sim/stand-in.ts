@@ -1,7 +1,7 @@
 import { radians, steps, tuning } from '../tuning';
 import { apart, gridToWorld, nearest, type Point, startingPlace, type Tile, tilesApart } from './arena';
 import { stepBeside } from './beside';
-import { breakerDamage, canParry, secondTargets, shelters, targetsAhead } from './combat';
+import { arenaField, breakerDamage, canParry, secondTargets, shelters, targetsAhead } from './combat';
 import { type Fight, type Fighter, middleOf, mostHurt } from './fight';
 import { chooseGoal, type Goal, goalsOf, isTimeToFinish, isWorthHitting } from './goals';
 import { findWay, reachFrom, type Way } from './paths';
@@ -448,7 +448,7 @@ export class StandIn {
     const { fight, player } = this;
     const { position, role } = player;
     if (player.secondCooldown > 0 || fight.duration < GET_GOING) return {};
-    const [first] = secondTargets(role, position, aim, fight.arena, fight.isShielded) ?? [];
+    const [first] = secondTargets(role, position, aim, arenaField(fight.arena, fight.isShielded)) ?? [];
     const target = goalsOf(fight).find(({ id }) => id === first);
     switch (role) {
       case 'tank':

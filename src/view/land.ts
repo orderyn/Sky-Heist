@@ -21,8 +21,10 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp01, mix } from '../math';
 import { scatter } from '../random';
-import type { Point } from '../sim/arena';
+import { apart, type Point } from '../sim/arena';
 import {
+  CAMPS,
+  CLEARING,
   coastAt,
   gapToRoad,
   gapToWater,
@@ -45,6 +47,9 @@ const MARKS_SIZE = 512;
 const ROAD_FAR = 10;
 const WATER_FAR = 12;
 
+/** Camps are trodden down like a road, which also keeps the grass out of them. */
+const gapToCamp = (at: Point) => Math.max(0, Math.min(...CAMPS.map((camp) => apart(camp, at))) - (CLEARING - 2.8));
+
 /** What the graphics card has to know of the land: how high it is, and where the roads and the water are. */
 function landMaps() {
   const width = 2 * NET_HALF + 1;
@@ -57,7 +62,7 @@ function landMaps() {
     for (let i = 0; i < MARKS_SIZE; i++) {
       const at = { x: ((i + 0.5) / MARKS_SIZE - 0.5) * 2 * MARKS_REACH, z: ((j + 0.5) / MARKS_SIZE - 0.5) * 2 * MARKS_REACH };
       const isLand = inland(at.x, at.z) > -4;
-      const road = isLand ? clamp01(gapToRoad(at) / ROAD_FAR) : 1;
+      const road = isLand ? clamp01(Math.min(gapToRoad(at), gapToCamp(at)) / ROAD_FAR) : 1;
       const water = isLand ? clamp01(gapToWater(at) / WATER_FAR / 2 + 0.5) : 1;
       const wood = rolling(at.x, at.z, 34, 7);
       const spots = 0.6 * rolling(at.x, at.z, 11, 21) + 0.4 * rolling(at.x, at.z, 4.5, 22);

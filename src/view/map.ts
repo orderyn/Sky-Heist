@@ -8,7 +8,7 @@ import { isRed, waveAt } from '../sim/warden';
 import { SITES, toArena } from '../sim/world';
 import { BOSSES } from '../sim/bosses';
 import { tuning } from '../tuning';
-import { BOSS_COLORS, drawWorld } from './world-map';
+import { BOSS_COLORS, drawCamps, drawWorld } from './world-map';
 
 /** The island from its middle to the edge of the map, in metres. */
 const REACH = 19.8;
@@ -89,7 +89,11 @@ export class SmallMap {
       const [x, z] = roams ? [at.x - middle.x, at.z - middle.z] : [at.x, at.z];
       return [(size / 2 - x * sin + z * cos) / ratio, (size / 2 - x * cos - z * sin) / ratio];
     };
-    if (roams) this.drawBosses(session, place, size / ratio);
+    if (roams) {
+      const picture = { beasts: session.beasts, place: session.place, leftIn: (camp: number) => session.leftIn(camp) };
+      drawCamps(context, picture, FAR_REACH, size / ratio, (at) => place(toArena(session.boss, at)));
+      this.drawBosses(session, place, size / ratio);
+    }
     this.drawPeople(session, place);
     this.drawPings(session, place);
   }

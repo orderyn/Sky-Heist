@@ -171,6 +171,11 @@ function answer(): void {
   else if (session.near) session.challenge(session.near);
 }
 
+/** The same with F, which is for a special skill while monsters are around. */
+function answerByKey(): void {
+  if (now.session.roams && !now.session.hunting) answer();
+}
+
 function openMenu(screen: ScreenName): void {
   if (!playing) return;
   playing = false;
@@ -201,7 +206,7 @@ addEventListener('keydown', ({ code, repeat }) => {
   // With the mouse captured, the browser handles Esc itself.
   if (code === 'Escape') pause();
   if (code === 'Enter' && playing && now.session.waitingFor.length > 0) now.session.hurry = true;
-  if (code === 'KeyF' && playing && !repeat && now.session.roams) answer();
+  if (code === 'KeyF' && playing && !repeat) answerByKey();
   if (code === 'KeyQ' && playing && !repeat) now.session.pointOut(controls.read());
 });
 onTap(find('open-menu'), pause);

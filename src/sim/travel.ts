@@ -2,14 +2,37 @@ import { STEP, steps, tuning } from '../tuning';
 import type { Point } from './arena';
 import type { Boss } from './bosses';
 import { BOSSES } from './bosses';
-import { makeWay, type PlayerEvent } from './combat';
-import { type Actions, countDown, createPlayer, jumpSpeed, type Player, type PlayerState, steer } from './player';
-import { groundAt, SITES, thingsNear, wayOutOf } from './world';
+import { chargeFrom, lowerParry, makeWay, type PlayerEvent, raiseParry, settleBlows, strike, withHelp } from './combat';
+import { blowReaches, type Monster, wildField } from './hunt';
+import { type Actions, countDown, createPlayer, isFree, jumpSpeed, type Player, type PlayerState, standStill, steer } from './player';
+import { type Report, reportOf } from './report';
+import { fullHealth, ROLES } from './roles';
+import type { Attack } from './warden';
+import { groundAt, SITES, thingsNear, toWorld, villagePlace, wayOutOf } from './world';
 
 /** Where a traveler goes back to after a fall, in the world's coordinates. */
 export interface Trail {
   safe: Point;
+  /** Steps until somebody who is down gets up in the village. */
+  downLeft?: number;
 }
+
+/** A small monster as a player sees it. */
+export type Beast = Pick<Monster, 'id' | 'kind' | 'x' | 'z' | 'heading'>;
+
+/** The small monsters around a player. Their places count from the same boss as the player's. */
+export interface Wilds {
+  /** The step on the shared clock. */
+  time: number;
+  /** Those that are close enough to matter. */
+  beasts: Beast[];
+  /** The attacks on this player. */
+  attacks: Attack[];
+  /** Some are after this player, so they move as they do in a fight. */
+  engaged: boolean;
+}
+
+const QUIET: Wilds = { time: 0, beasts: [], attacks: [], engaged: false };
 
 /** Nobody goes back to a place that is closer than this to an edge, in metres. */
 const CLEAR = 2.4;
@@ -17,16 +40,24 @@ const SIDES = [[CLEAR, 0], [-CLEAR, 0], [0, CLEAR], [0, -CLEAR]] as const;
 
 /**
  * Advances somebody by one step while no fight is on. They run through the
- * whole world, faster than in a fight, and nothing hurts them. Like in a fight,
- * their place counts from the boss that the team has to do with.
+ * whole world, faster than in a fight unless something is after them, and only
+ * the small monsters hurt them. Like in a fight, their place counts from the
+ * boss that the team has to do with.
  */
-export function stepTraveler(player: Player, actions: Actions, trail: Trail, teammates: PlayerState[], home: Boss): PlayerEvent[] {
+export function stepTraveler(
+  player: Player,
+  asked: Actions,
+  trail: Trail,
+  teammates: PlayerState[],
+  home: Boss,
+  wilds: Wilds = QUIET,
+): PlayerEvent[] {
   const origin = SITES[home];
   const { position, velocity } = player;
   const { jump, travel, fall } = tuning;
   const ground = (x: number, z: number) => groundAt(x + origin.x, z + origin.z);
 
-  for (const left of ['skillCooldown', 'secondCooldown', 'attackCooldown', 'dashCooldown', 'jumpPressLeft'] as const) {
+  for (const left of ['skillCooldown', 'secondCooldown', 'dashCooldown', 'jumpPressLeft', 'castLeft'] as const) {
     player[left] = countDown(player[left]);
   }
   if (player.respawnLeft > 0) {
@@ -36,13 +67,27 @@ export function stepTraveler(player: Player, actions: Actions, trail: Trail, tea
     return [];
   }
 
-  const events: PlayerEvent[] = [];
-  if (actions.attack && player.attackCooldown === 0) {
-    player.attackCooldown = steps(tuning.roles[player.role].interval);
-    events.push({ type: 'attacked', behind: false });
+  if (player.health > 0) trail.downLeft = steps(tuning.hunt.downFor);
+  else if ((trail.downLeft = countDown(trail.downLeft ?? 0)) === 0) {
+    const seat = ROLES.indexOf(player.role);
+    trail.safe = villagePlace(seat);
+    comeBack(player, { x: trail.safe.x - origin.x, z: trail.safe.z - origin.z }, home);
+    player.health = fullHealth(seat);
+    return [{ type: 'woke' }];
   }
+
+  const field = wildField(wilds.beasts);
+  const able = isFree(player) && player.stuckLeft === 0;
+  const actions = able ? withHelp(player, asked, field) : standStill(player.castLeft > 0 ? player.facing : asked.aim);
+  player.stuckLeft = countDown(player.stuckLeft);
+  player.sinceHurt += 1;
+  const events: PlayerEvent[] = [
+    ...raiseParry(player, { ...actions, helped: asked.helped ?? false }),
+    ...strike(player, actions, { field, teammates, holes: [], fighting: true }),
+  ];
   if (actions.jump) player.jumpPressLeft = steps(jump.earlyPress) + 1;
-  steer(player, actions, travel.speed);
+  steer(player, actions, wilds.engaged ? tuning.run.speed : travel.speed);
+  if (player.castLeft > 0) Object.assign(velocity, { x: 0, y: 0, z: 0 });
   const dashing = player.dashLeft > 0;
   if (dashing) player.dashLeft -= 1;
 
@@ -59,6 +104,7 @@ export function stepTraveler(player: Player, actions: Actions, trail: Trail, tea
 
   pushOut(position, velocity, origin);
   if (position.y >= 0) makeWay(position, teammates);
+  stepAside(position, wilds.beasts);
 
   const height = ground(position.x, position.z);
   if (player.grounded) {
@@ -89,8 +135,41 @@ export function stepTraveler(player: Player, actions: Actions, trail: Trail, tea
     player.respawnLeft = steps(travel.backAfter);
     events.push({ type: 'fell' });
   }
-  player.sinceHurt += 1;
-  return events;
+
+  const landing = wilds.attacks.filter(({ result, landsAt }) => !result && landsAt === wilds.time);
+  const attacker = ({ by }: Attack) => wilds.beasts.find(({ id }) => id === by);
+  events.push(
+    ...settleBlows(player, landing, {
+      ...{ teammates, power: 1 },
+      isHit(attack) {
+        const beast = attacker(attack);
+        return beast !== undefined && blowReaches(beast.kind, beast, position);
+      },
+      from: (attack) => attacker(attack) ?? position,
+    }),
+  );
+  if (player.health === 0) player.bulwarkLeft = player.frenzyLeft = player.castLeft = 0;
+  player.charge = Math.min(1, player.charge + chargeFrom(events, player.role));
+  return [...events, ...lowerParry(player, asked.helped)];
+}
+
+/** What the room has to know about something that a traveler did. Places in it count from the village. */
+export function wildReport(event: PlayerEvent, home: Boss): Report | undefined {
+  const report = reportOf(event);
+  if (!report || !('spot' in report) || !report.spot) return report;
+  return { ...report, spot: toWorld(home, report.spot) };
+}
+
+/** Monsters are solid, but light enough that nobody gets stuck between them. */
+function stepAside(position: { x: number; z: number }, beasts: Beast[]): void {
+  for (const { kind, x, z } of beasts) {
+    const [dx, dz] = [position.x - x, position.z - z];
+    const distance = Math.hypot(dx, dz);
+    const overlap = tuning.hunt[kind].radius + tuning.body.radius - distance;
+    if (overlap <= 0 || distance === 0) continue;
+    position.x += (dx / distance) * overlap * 0.4;
+    position.z += (dz / distance) * overlap * 0.4;
+  }
 }
 
 /** Puts a traveler down in a place, with everything else as it was. */

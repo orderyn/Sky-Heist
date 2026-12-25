@@ -715,18 +715,23 @@ export class SpecialEffects {
     this.group.add(...this.shows.map(({ group }) => group), ...this.auras.map(({ group }) => group));
   }
 
-  /** Call for every frame. `time` is the step that everyone sees. */
-  draw(spells: Pick<Spell, 'id' | 'kind' | 'seat' | 'startsAt'>[], figures: Figure[], time: number, camera: Camera, elapsed: number): Effect {
+  /**
+   * Call for every frame. `time` is the step that everyone sees. A spell goes
+   * off around its own place, which `origin` gives.
+   */
+  draw(spells: Pick<Spell, 'id' | 'kind' | 'seat' | 'startsAt'>[], origin: (index: number) => Vector3, figures: Figure[], time: number, camera: Camera, elapsed: number): Effect {
     spellTime.value += elapsed;
     const effect: Effect = { sky: undefined, tint: 0, edge: 0, edgeColor: new Color(0), lines: 0, grand: 0 };
     const eye = camera.position;
-    const away = new Vector3(-eye.x, 0, -eye.z);
+    const [middle] = spells.map((_, index) => origin(index));
+    this.overlay.origin.copy(middle ?? new Vector3());
+    const away = new Vector3(this.overlay.origin.x - eye.x, 0, this.overlay.origin.z - eye.z);
     if (away.length() > 2) this.away.lerp(away.normalize(), 1 - Math.exp(-6 * elapsed)).normalize();
 
     const seen = new Map<number, number>();
     const ages = new Map<number, number>();
     for (const show of this.shows) show.group.visible = false;
-    for (const { id, kind, seat, startsAt } of spells) {
+    for (const [index, { id, kind, seat, startsAt }] of spells.entries()) {
       const t = (time - startsAt) * STEP;
       // Somebody who comes in the middle of it does not see what has already happened.
       const before = this.seen.get(id) ?? (t < 0.5 ? -1 : t);
@@ -735,14 +740,21 @@ export class SpecialEffects {
       const show = this.shows.find((one) => one.kind === kind)!;
       show.group.visible = t >= 0 && t <= tuning.specials[kind].lasts;
       if (!show.group.visible) continue;
+      // All that belongs to it counts from its middle.
+      const from = origin(index);
+      show.group.position.copy(from);
+      this.spectacle.countFrom(from);
+      this.overlay.origin.copy(from);
+      const around = figures.map((figure): Figure => ({ ...figure, at: new Vector3(figure.at.x, figure.at.y, figure.at.z).sub(from) }));
       show.draw({
-        ...{ t, elapsed, figures, eye, effect },
+        ...{ t, elapsed, figures: around, eye: eye.clone().sub(from), effect },
         ...{ spectacle: this.spectacle, overlay: this.overlay, shake: this.shake },
-        caster: figures.find((one) => one.seat === seat),
+        caster: around.find((one) => one.seat === seat),
         away: this.away.clone(),
         passes: (moment) => before < moment && t >= moment,
       });
     }
+    this.spectacle.countFrom(new Vector3());
     this.seen = seen;
     for (const [seat, aura] of this.auras.entries()) aura.draw(ages.get(seat), figures.find((one) => one.seat === seat), this.spectacle, elapsed);
     return effect;

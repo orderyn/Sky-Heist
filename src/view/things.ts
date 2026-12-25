@@ -39,7 +39,7 @@ const UP = new Vector3(0, 1, 0);
 const SQUARE = 48;
 
 /** Without what only sculptures with bones need. */
-function plain(shape: Sculpture): BufferGeometry {
+export function plain(shape: Sculpture): BufferGeometry {
   const built = shape.build();
   for (const name of ['extra', 'skinIndex', 'skinWeight']) built.deleteAttribute(name);
   return built;

@@ -171,6 +171,33 @@ export const EFFECTS = {
     synth.tone({ from: 190, to: 70, time: 0.1 + 0.08 * strength, gain: 0.569 + 0.2 * strength });
     synth.noise({ from: 1500, to: 500, time: 0.07 + 0.05 * strength, gain: 0.462, narrow: 0.8 });
   },
+  /** Something soft that is full of twigs. */
+  hitBeast(synth, strength) {
+    synth.tone({ from: 250, to: 90, time: 0.09 + 0.07 * strength, gain: 0.5 + 0.2 * strength, type: 'triangle' });
+    synth.noise({ from: 2600, to: 700, time: 0.06 + 0.04 * strength, gain: 0.4, narrow: 0.9 });
+  },
+  /** A small monster is gone. */
+  beastDown(synth) {
+    synth.tone({ from: 620, to: 130, time: 0.24, gain: 0.26, type: 'triangle' });
+    synth.noise({ from: 1800, to: 300, time: 0.3, gain: 0.4, narrow: 0.7 });
+    notes(synth.moved({ later: 0.05 }), [784, 1175], 0.05, 0.3, 0.09);
+  },
+  /** A monster has noticed the player. */
+  beastWake(synth) {
+    for (const [i, from] of [330, 415].entries()) {
+      synth.tone({ from, to: from * 0.62, time: 0.13, attack: 0.02, gain: 0.13, type: 'sawtooth', delay: 0.13 * i });
+      synth.noise({ from: 900, to: 500, time: 0.12, gain: 0.2, narrow: 2, delay: 0.13 * i });
+    }
+  },
+  /** A rock leaves the hand of a Slinger. */
+  sling(synth) {
+    synth.noise({ from: 700, to: 2400, time: 0.2, attack: 0.05, gain: 0.36, narrow: 1.4 });
+  },
+  /** Nobody is left in a camp. */
+  cleared(synth) {
+    notes(synth, [523, 659, 784, 1047], 0.09, 0.6, 0.14, 'triangle');
+    ring(synth.moved({ later: 0.27 }), 1047, 0.9, 0.07);
+  },
   hitShield(synth) {
     ring(synth, 1250 + 200 * Math.random(), 0.22, 0.24);
     synth.noise({ from: 5200, time: 0.05, gain: 0.206 });

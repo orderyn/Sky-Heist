@@ -19,7 +19,9 @@ import { roleIn, ROLES, TEAM_SIZE } from './roles';
 /** The Warden's big attacks, which hit the ground and everyone who stands there. */
 export const STRIKES = ['slam', 'mark', 'pillars', 'grasp', 'skyfall', 'breath', 'meteor', 'quake', 'gale'] as const;
 export type StrikeKind = (typeof STRIKES)[number];
-export type AttackKind = 'swipe' | 'rock' | StrikeKind;
+/** The ordinary ones of a boss, and what small monsters do: a Mossling claws, and a Slinger slings rocks. */
+export const ATTACKS = ['swipe', 'rock', 'claw', 'sling', ...STRIKES] as const;
+export type AttackKind = (typeof ATTACKS)[number];
 /** `hurt` is also for a player whom the hand has caught, and `blocked` for a hit that a Bulwark took. */
 export type AttackResult = 'hurt' | 'parried' | 'blocked' | 'avoided';
 
@@ -34,7 +36,9 @@ export interface Attack {
   /** The tile in the middle of the red ones, for an attack that hits the ground. */
   at?: Cell;
   /** How it ended. The target's own computer decides that, on the step the attack lands. */
-  result?: AttackResult;
+  result?: AttackResult | undefined;
+  /** The number of the small monster it comes from. */
+  by?: number;
 }
 
 /**
@@ -197,10 +201,10 @@ export function isRed(tile: Cell, strike: Cell & { kind: StrikeKind }, arena: Ar
   }
 }
 
-/** Whether an attack reaches its target if they are at `position` when it lands. A rock and a hand find them anywhere. */
+/** Whether an attack reaches its target if they are at `position` when it lands. A rock and a hand find them anywhere. What small monsters do depends on where they are, which the hunt knows. */
 export function hits({ kind, at }: Attack, position: Point, arena: Arena): boolean {
   if (kind === 'swipe') return swipeReaches(position);
-  if (kind === 'rock' || kind === 'grasp' || !at) return true;
+  if (kind === 'rock' || kind === 'grasp' || kind === 'claw' || kind === 'sling' || !at) return true;
   return isRed(worldToGrid(position.x, position.z), { kind, q: at.q, r: at.r }, arena);
 }
 

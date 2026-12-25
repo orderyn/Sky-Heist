@@ -16,6 +16,8 @@ export class Overlay {
   private sinceImpact = Infinity;
   private seed = 0;
   private readonly at = new Vector3();
+  /** The place of a special skill, from which the others count. */
+  readonly origin = new Vector3();
   private readonly uniforms = {
     flash: { value: 0 },
     flashColor: { value: new Color() },
@@ -73,7 +75,7 @@ export class Overlay {
   /** Two frames that look drawn in ink, with lines that point to `at`. */
   impact(at: Vector3, ink: ColorRepresentation, frames = 2): void {
     if (lessMotion.matches || this.sinceImpact < REST) return;
-    this.at.copy(at);
+    this.at.copy(at).add(this.origin);
     this.uniforms.ink.value.set(ink);
     this.impactLeft = frames * FRAME;
     this.sinceImpact = 0;
@@ -94,7 +96,7 @@ export class Overlay {
     uniforms.wide.value = camera.aspect;
     this.seed += elapsed;
     uniforms.seed.value = Math.floor(this.seed / 0.06) % 50;
-    const seen = (this.impactLeft > 0 ? this.at : new Vector3(0, 5, 0)).clone().project(camera);
+    const seen = (this.impactLeft > 0 ? this.at : new Vector3(0, 5, 0).add(this.origin)).clone().project(camera);
     if (seen.z < 1) uniforms.middle.value.set(clamp01((seen.x + 1) / 2), clamp01((seen.y + 1) / 2));
     else uniforms.middle.value.set(0.5, 0.5);
     this.mesh.visible = uniforms.flash.value > 0 || this.impactLeft > 0 || edge > 0.01 || uniforms.lines.value > 0.01;

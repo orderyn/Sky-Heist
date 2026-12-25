@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { distanceBetween } from '../math';
 import { scatter } from '../random';
 import { apart, type Point } from '../sim/arena';
+import { MOST_TARGETS } from '../sim/combat';
 import { middleOf } from '../sim/fight';
 import { createPlayer, standStill } from '../sim/player';
 import { steps, tuning } from '../tuning';
@@ -395,23 +396,41 @@ it('has space for the busiest moment there can be, with the longest names', () =
     spells: Array(4).fill({ id: 99, kind: 'crimsonDomain', seat: 3, startsAt: time, dealt: 1234.5 }),
     members: Array(4).fill({
       ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, bossPicked: 99, wants: 99 },
-      ...{ away: false, roams: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
+      ...{ away: false, roams: false, cutOff: false, health: 199.9, guard: 39.9, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
       ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
     }),
     fighters: Array(4).fill({ health: 199.99, guard: 39.9, guardUntil: time, revival: 0.123, playedBy: 'standIn', time, state }),
+    // As many small monsters as can be awake, while some of the team hunt and the others fight.
+    hunt: {
+      gone: Array(8).fill(127),
+      monsters: Array.from({ length: tuning.hunt.mostAwake }, (_, i) => ({
+        ...{ id: 24 + i, x: -123.4, z: -123.4, heading: -3.1, health: 120, cracks: 5, target: 3, isStunned: false },
+        blow: { id: 9999, target: 3, landsIn: -66, result: 'avoided' },
+      })),
+      circles: [{ id: 9999, x: -123.45, z: -123.45, endsAt: time }],
+      spells: [],
+      weakSpot: { target: 1_000_043, until: time },
+    },
   };
   const spot = { x: -1.2345678901234567, z: -1.2345678901234567 };
   const player: PlayerUpdate = {
     ...{ name, pick: { number: 99, seat: 3 }, bossPick: { number: 99, boss: 'warden' as const } },
     ...{ room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false, roams: false },
     ...{ sentAt: 12_345_678.9, time, state },
-    reports: Array(4).fill({ number: 9999, report: { type: 'skill', targets: [9999, 9999, 9999], behind: false, spot } }),
+    // A skill that hits a whole camp and all that has been told of it, and a few hits after it.
+    reports: [
+      { number: 9999, report: { type: 'skill', targets: Array(MOST_TARGETS).fill(1_000_043), behind: false, spot } },
+      ...Array(3).fill({ number: 9999, report: { type: 'hit', target: 1_000_043, behind: false } }),
+    ],
     ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
   };
   const [packedRoom, packedPlayer] = [packRoomUpdate(update), packPlayerUpdate(player)];
   expect(readRoomUpdate(packedRoom)).toMatchObject({ stones: update.stones, strikes: update.strikes });
   expect(readRoomUpdate(packedRoom)!.members[0]!.ping).toEqual(update.members[0]!.ping);
-  expect(readPlayerUpdate(packedPlayer)).toMatchObject({ reports: player.reports, ping: player.ping });
+  const heard = readPlayerUpdate(packedPlayer)!;
+  expect(heard.ping).toEqual(player.ping);
+  expect(heard.reports.slice(1)).toEqual(player.reports.slice(1));
+  expect(heard.reports[0]).toMatchObject({ report: { targets: Array(MOST_TARGETS).fill(1_000_043), spot: { x: -1.23, z: -1.23 } } });
   expect(bytesIn({ ticket: START, player: packedPlayer, room: packedRoom })).toBeLessThan(MOST_BYTES);
 });
 

@@ -43,6 +43,8 @@ export class Particles {
   private readonly time = { value: 0 };
   private readonly scale = { value: 1 };
   private next = 0;
+  /** From where all places count. */
+  readonly origin = new Vector3();
   /** How much of everything to show, for a simpler picture. */
   portion = 1;
 
@@ -114,8 +116,9 @@ export class Particles {
     this.points.renderOrder = glow ? 7 : 6;
   }
 
-  add({ at, count, color, spread = 0, push, scatter = 0, size, life, gravity = 0, drag = 0, alpha = 1 }: Puff): void {
+  add({ at: from, count, color, spread = 0, push, scatter = 0, size, life, gravity = 0, drag = 0, alpha = 1 }: Puff): void {
     const { array } = this.rows;
+    const at = from.clone().add(this.origin);
     // A single one is a flash, which is always there.
     if (count > 1) count = Math.ceil(count * this.portion);
     const paint = new Color(color);

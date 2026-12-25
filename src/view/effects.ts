@@ -11,15 +11,18 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
+  type Object3D,
   Quaternion,
   TetrahedronGeometry,
   Vector3,
 } from 'three';
 import { clamp01, mix, type Place, slowDown, turnBetween } from '../math';
+import type { Session } from '../online/session';
 import type { Figure } from '../online/teammate';
 import { type Arena, gridToWorld, type Point, stoneRadius } from '../sim/arena';
 import { canParry, parryWindowOf } from '../sim/combat';
 import type { Circle } from '../sim/fight';
+import { blowReaches } from '../sim/hunt';
 import { roleIn } from '../sim/roles';
 import { type Attack, hits, type Strike, type StrikeKind, waveAt } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
@@ -70,6 +73,28 @@ const FAR = 3.1;
 export const isWorthARing = (attack: Attack, at: Place, arena: Arena) =>
   canParry(attack.kind) && (attack.kind !== 'slam' || hits(attack, at, arena));
 
+/** An attack that this player can parry, whether it would reach them where they are, and how long it warns, in seconds. */
+export interface Coming {
+  attack: Attack;
+  reaches: boolean;
+  warning: number;
+}
+
+type Hunted = Pick<Session, 'me' | 'roams' | 'attacks' | 'beastAttacks' | 'beasts' | 'arena' | 'place'>;
+
+/** Everything that is about to hit this player and could be parried, the first one first. */
+export function comingAt({ me, roams, attacks, beastAttacks, beasts, arena, place }: Hunted): Coming[] {
+  const mine = (roams ? beastAttacks : attacks).filter(({ target, result }) => target === me.seat && !result);
+  const coming = mine.flatMap((attack): Coming[] => {
+    const { warning } = tuning.warden;
+    if (attack.by === undefined) return isWorthARing(attack, me.at, arena) ? [{ attack, reaches: hits(attack, me.at, arena), warning }] : [];
+    const beast = beasts.find(({ id }) => id === attack.by);
+    const reaches = beast !== undefined && blowReaches(beast.kind, beast, place);
+    return [{ attack, reaches, warning: beast ? tuning.hunt[beast.kind].warning : warning }];
+  });
+  return coming.sort((a, b) => a.attack.landsAt - b.attack.landsAt);
+}
+
 /** The gold rings that warn of a hit. Press parry when the closing ring meets the small one. */
 export class Warnings {
   readonly group = new Group();
@@ -85,26 +110,20 @@ export class Warnings {
     for (const { line, edge } of this.closing) this.group.add(edge.mesh, line.mesh);
   }
 
-  /** `attacks` are the ones on this player. */
-  draw(attacks: Attack[], { at, time, seat }: Figure, arena: Arena, helped: boolean): void {
-    const { warning } = tuning.warden;
+  /** The group's place and turn put it on the ground. */
+  draw(all: Coming[], { time, seat }: Figure, helped: boolean): void {
     const { cue } = tuning.parry;
     const parryWindow = parryWindowOf(roleIn(seat), helped);
-    const coming = attacks
-      .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
-      .filter((attack) => isWorthARing(attack, at, arena))
-      .sort((a, b) => a.landsAt - b.landsAt);
-
-    this.group.position.set(at.x, Math.max(0, at.y) + 0.05, at.z);
+    const coming = all.filter(({ attack, warning }) => attack.landsAt - time <= steps(warning));
     let strongest = 0;
     this.closing.forEach(({ line, edge }, index) => {
-      const attack = coming[index];
-      line.mesh.visible = edge.mesh.visible = attack !== undefined;
-      if (!attack) return;
+      line.mesh.visible = edge.mesh.visible = index < coming.length;
+      if (index >= coming.length) return;
+      const { attack, reaches, warning } = coming[index]!;
       const left = attack.landsAt - time;
       const portion = clamp01((left - steps(cue)) / steps(warning - cue));
       // A swipe that can no longer reach the player leaves only a faint ring.
-      const opacity = hits(attack, at, arena) ? 1 : 0.2;
+      const opacity = reaches ? 1 : 0.2;
       strongest = Math.max(strongest, opacity);
       const radius = mix(FEET, FAR, portion);
       line.draw(radius, 0.2, opacity);
@@ -340,15 +359,18 @@ export class Ripples {
 }
 
 const HEALING = 0x7dffa8;
+/** Puts something flat on the ground, which is not level everywhere. */
+export type Lay = (thing: Object3D, at: Point) => void;
 /** Lies just above the tiles, and above the circles that were drawn before it. */
-const ON_GROUND = 0.045;
+export const ON_GROUND = 0.045;
 
 /** The healers' circles on the ground. */
 export class Circles {
   readonly group = new Group();
   private readonly shown: { edge: Band; wave: Band; ground: Mesh<CircleGeometry, MeshBasicMaterial> }[] = [];
 
-  draw(circles: Circle[], time: number): void {
+  /** `lay` puts something on the ground there. */
+  draw(circles: Circle[], time: number, lay: Lay): void {
     while (this.shown.length < circles.length) this.shown.push(this.add());
     const { radius, duration } = tuning.mend;
     this.shown.forEach(({ edge, wave, ground }, index) => {
@@ -358,9 +380,7 @@ export class Circles {
       const left = (circle.endsAt - time) * STEP;
       const grown = 1 - (1 - clamp01((duration - left) / 0.25)) ** 3;
       const strength = clamp01(left / 0.6);
-      for (const { position } of [edge.mesh, wave.mesh, ground]) {
-        position.set(circle.x, ON_GROUND, circle.z);
-      }
+      for (const part of [edge.mesh, wave.mesh, ground]) lay(part, circle);
       ground.scale.setScalar(Math.max(0.01, grown));
       ground.material.opacity = 0.32 * strength;
       edge.draw(radius * grown, 0.16, 0.95 * strength);
@@ -385,10 +405,10 @@ export class Circles {
 export class Preview {
   readonly band = new Band(0xd8ffe6, 3);
 
-  draw(spot: Point | undefined): void {
+  draw(spot: Point | undefined, lay: Lay): void {
     this.band.mesh.visible = spot !== undefined;
     if (!spot) return;
-    this.band.mesh.position.set(spot.x, ON_GROUND, spot.z);
+    lay(this.band.mesh, spot);
     this.band.draw(tuning.mend.radius, 0.09, 0.6);
   }
 }

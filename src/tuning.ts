@@ -23,7 +23,7 @@ export const tuning = {
 
   run: { speed: 7, groundAcceleration: 70, airAcceleration: 40 },
 
-  /** Out in the world, between fights. Nobody gets hurt there, and a step up or down of this much is no obstacle. */
+  /** Out in the world, between fights. A step up or down of this much is no obstacle there. */
   travel: { speed: 11.5, stepUp: 0.45, stepDown: 0.6, backAfter: 0.8 },
 
   jump: {
@@ -147,6 +147,68 @@ export const tuning = {
     healerTime: 1.5,
     /** The share of their health that they come back with. */
     health: 0.5,
+  },
+
+  /**
+   * The small monsters in their camps along the road to the Warden, and what is
+   * different for the players out there.
+   */
+  hunt: {
+    /** A monster goes after anyone who comes this close, and gives up when they are farther than `leash` from its camp. */
+    notice: 12,
+    leash: 25,
+    /** No more than this many are awake at once, for the whole team. */
+    mostAwake: 20,
+    /** Whoever is gone from a camp comes back this long after the last loss, but not while anybody is within `clear` metres. */
+    refill: { after: 90, clear: 30 },
+    /** Hits on one player are at least this far apart, however many monsters there are. */
+    spacing: 0.9,
+    /** Each role does this many times its usual damage to them, so that all four are equally quick on their own. */
+    might: { tank: 2.5, dps: 1, subDps: 2, healer: 3 },
+    /** They are small, so the aim can be this far past the edge of one. */
+    lockOn: 18,
+    /** Out there, each arrow of a Volley also does the damage of this many ordinary ones. */
+    volley: 2,
+    /** A Bulwark draws the monsters within this many metres to the tank. */
+    taunt: 12,
+    /** A Barrier, and the healer's orbs, get to teammates this close. */
+    near: 25,
+    /** A special skill goes off at a camp this close, and does its damage this far around. */
+    special: { reach: 28, radius: 14 },
+    /** Once nothing has hurt them for a while, players get back this share of their health per second. */
+    rest: { after: 5, share: 0.12 },
+    /** Whoever is down gets up in the village after this time. */
+    downFor: 2.5,
+    /** Jumps at people and claws at them. A parry leaves it dazed for a moment. */
+    mossling: {
+      health: 120,
+      radius: 0.55,
+      height: 1.1,
+      speed: 6,
+      damage: 8,
+      /** It starts a swipe this close to its target, from middle to middle, and hits them if they are still this close. */
+      starts: 2.1,
+      reach: 2.9,
+      warning: 0.8,
+      interval: 2.6,
+      dazed: 1.4,
+    },
+    /** Throws rocks from afar. A parried one flies back in `returnTime` and does it `returnDamage`. */
+    slinger: {
+      health: 100,
+      radius: 0.5,
+      height: 1.3,
+      speed: 4.5,
+      damage: 9,
+      starts: 13,
+      reach: Infinity,
+      warning: 1.1,
+      windUp: 0.5,
+      interval: 3.4,
+      dazed: 0,
+      returnTime: 0.4,
+      returnDamage: 70,
+    },
   },
 
   parry: {

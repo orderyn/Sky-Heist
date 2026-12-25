@@ -286,6 +286,32 @@ dl:not(.with-warden) > .warden {
   display: none;
 }
 
+/* The small monsters have small ones. */
+#beasts > div {
+  --fill: #ff6a4a;
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+}
+
+#beasts .bar {
+  width: 58px;
+  height: 7px;
+  outline: 1px solid rgb(8 14 20 / 0.6);
+}
+
+#beasts .cracks {
+  gap: 2px;
+}
+
+#beasts .cracks i {
+  width: 10px;
+  height: 5px;
+}
+
 /* What the big attacks ask of this player. */
 #call {
   display: grid;
@@ -700,8 +726,9 @@ dl:not(.with-warden) > .warden {
   text-shadow: 0 0 10px rgb(10 20 30 / 0.7), 0 2px 3px rgb(10 20 30 / 0.7);
 }
 
-/* Out in the world, there is no fight to show anything of. */
-#hud.roams :is(#warden, #aim, #specials, .action:not(:has(#dash)), .meter, #team .slot) {
+/* Out in the world, there is no fight to show anything of until monsters are close. */
+#hud.roams :is(#warden, #team .meter, #team .slot),
+#hud.roams:not(.hunts) :is(#aim, #specials, .action:not(:has(#dash))) {
   display: none;
 }
 
@@ -1296,18 +1323,18 @@ html:not(.touch) :is(.by-touch, #touch, #tools, #turn-phone) {
   }
 }
 
-/* Out in the world, there is nobody to hit. */
-.roams #pad > :not([data-button='dash'], [data-button='jump']) {
+/* Out in the world, there is nobody to hit until monsters are close. */
+.roams:not(.hunts) #pad > :not([data-button='dash'], [data-button='jump']) {
   display: none;
 }
 
-.roams #pad [data-button='jump'] {
+.roams:not(.hunts) #pad [data-button='jump'] {
   --size: 76;
   --x: 4;
   --y: 4;
 }
 
-.roams #pad [data-button='dash'] {
+.roams:not(.hunts) #pad [data-button='dash'] {
   --size: 62;
   --x: 92;
   --y: 10;
@@ -1468,6 +1495,16 @@ html:not(.touch) :is(.by-touch, #touch, #tools, #turn-phone) {
   #pings span,
   #stones > div {
     font-size: calc(12 * var(--u));
+  }
+
+  #beasts .bar {
+    width: calc(38 * var(--u));
+    height: calc(5 * var(--u));
+  }
+
+  #beasts .cracks i {
+    width: calc(6 * var(--u));
+    height: calc(4 * var(--u));
   }
 
   #landmarks strong {

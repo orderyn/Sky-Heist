@@ -1,12 +1,14 @@
 import { startingPlace } from '../sim/arena';
 import type { Boss } from '../sim/bosses';
 import { Fight, type Fighter } from '../sim/fight';
+import { Hunt, type Hunter } from '../sim/hunt';
 import { createPlayer } from '../sim/player';
 import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
 import { StandIn } from '../sim/stand-in';
 import { createWarden } from '../sim/warden';
-import { isInArena, SITES, toArena, toWorld } from '../sim/world';
+import { isInArena, SITES, toArena, toWorld, villagePlace } from '../sim/world';
 import { steps, tuning } from '../tuning';
+import { awakeIn, huntUpdateOf } from './beasts';
 import {
   type BossPick,
   cleanName,
@@ -34,8 +36,11 @@ interface Member {
   hurry: boolean;
   /** In a menu, or out of touch. */
   away: boolean;
-  /** Out in the world while no fight is on. */
+  /** Out in the world, and how they are there. */
   roams: boolean;
+  life: Hunter;
+  /** Up and about there, and not on the way back from a fall. */
+  isAbout: boolean;
   /** Their computer has gone quiet. */
   cutOff: boolean;
   /** The number of the last report that arrived. */
@@ -68,8 +73,15 @@ const atStart = (seat: number) => ({
   guardUntil: 0,
 });
 
+/** Somebody in good health out in the world. */
+const freshLife = (seat: number): Hunter => ({
+  ...{ seat, position: villagePlace(seat), health: fullHealth(seat), guard: 0, guardUntil: 0 },
+  ...{ isPrey: false, busyAt: -Infinity },
+});
+
 /**
- * Up to four players and the fight they share. It runs on the server, or on
+ * Up to four players and the fight they share. It also runs the small monsters
+ * out in the world, whether or not a fight is on. It runs on the server, or on
  * the computer of one of the players. Round after round, a new fight starts as
  * soon as everybody has asked for it, or somebody who has will not wait. There
  * are always four in a fight, because stand-ins play the roles that nobody has
@@ -92,6 +104,7 @@ export class Room {
   private fight!: Fight;
   private standIns: (StandIn | undefined)[] = [];
   private readonly members: Member[] = [];
+  private readonly hunt = new Hunt(0);
 
   constructor(
     /** When the shared clock was at step 0, in ms on this computer's clock. */
@@ -114,8 +127,14 @@ export class Room {
     for (const member of update.members) {
       const gone = update.fighters[member.seat]!.playedBy === 'standIn';
       const playedAt = gone ? -Infinity : now;
-      room.members.push({ ...member, hurry: false, roams: false, cameAt: now, seenAt: now, playedAt });
+      const { health, guard } = member;
+      const life = { ...freshLife(member.seat), health, guard, guardUntil: update.time + steps(tuning.barrier.duration) };
+      room.members.push({ ...member, hurry: false, roams: false, life, isAbout: false, cameAt: now, seenAt: now, playedAt });
     }
+    const { gone, circles: healing, spells: cast, weakSpot: laidBare } = update.hunt;
+    room.hunt.time = Math.floor(update.time);
+    room.hunt.resume(gone, awakeIn(update.hunt, update.time));
+    Object.assign(room.hunt, { circles: healing, spells: cast, weakSpot: laidBare });
     room.fight = room.nextFight(Math.floor(update.time));
     room.nextBoss = update.nextBoss;
     const { fight } = room;
@@ -155,6 +174,8 @@ export class Room {
     // Someone who has not heard from this room yet does not know its clock and its rounds.
     if (update.room !== this.id) return;
     member.hurry = update.hurry;
+    // Whoever has just come out into the world is in good health.
+    if (!update.roams || !member.roams) member.life = { ...freshLife(member.seat), position: member.life.position };
     member.roams = update.roams;
     member.ping = update.ping;
     this.givePick(member, update.pick);
@@ -172,8 +193,10 @@ export class Room {
       const { state, time } = update;
       const position = { ...state.position, ...toArena(this.boss, state.position) };
       Object.assign(fighter, state, { position, time: Math.min(time, this.clock(now)) });
-      if (!fighting && member.roams) this.refresh(member.seat);
     }
+    const { x, z } = update.state.position;
+    member.life.position = { x, z };
+    member.isAbout = !update.away && update.state.respawnLeft === 0;
     this.hear(member, update);
   }
 
@@ -259,15 +282,17 @@ export class Room {
       ...(lastBreak && { lastBreak }),
       ...(weakSpot && { weakSpot }),
       spells,
-      members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, ...member }) => {
+      members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, life, isAbout, ...member }) => {
         const isShown = ping && isFresh(ping, this.clock(now));
-        return { ...member, held: now - cameAt, ...(isShown && { ping }) };
+        const { health, guard } = life;
+        return { ...member, health, guard, held: now - cameAt, ...(isShown && { ping }) };
       }),
       fighters: fighters.map((fighter) => {
         const { health, guard, guardUntil, revival, playedBy, time } = fighter;
         const position = { ...fighter.position, ...toWorld(warden.boss, fighter.position) };
         return { health, guard, guardUntil, revival, playedBy, time, state: { ...fighter, position } };
       }),
+      hunt: huntUpdateOf(this.hunt, Number(this.clock(now).toFixed(2))),
     });
   }
 
@@ -276,12 +301,22 @@ export class Room {
   }
 
   /** Whether someone takes part in the round that is on or was the last, or is ready for the next. */
-  private isIn({ wants }: Member): boolean {
+  private isIn({ wants }: Pick<Member, 'wants'>): boolean {
     return wants >= Math.max(1, this.round);
   }
 
+  /** Everyone who is out in the world. */
+  private get hunters(): Hunter[] {
+    const fighting = this.fight.outcome === 'fighting';
+    return this.members.flatMap(({ roams, isAbout, cutOff, life, ...member }) => {
+      if (!roams || (fighting && this.isIn(member))) return [];
+      life.isPrey = isAbout && !cutOff && life.health > 0;
+      return [life];
+    });
+  }
+
   private step(): void {
-    const { fight, fighters } = this;
+    const { fight, fighters, hunters } = this;
     // Before a fight there are only people on the island.
     const scripted = fighters.filter(
       ({ playedBy }) => playedBy === 'standIn' && fight.outcome !== 'waiting' && !fight.paused,
@@ -289,6 +324,9 @@ export class Room {
     for (const { seat } of scripted) (this.standIns[seat] ??= new StandIn(fight, seat)).step();
     fight.step();
     for (const fighter of scripted) fighter.time = fight.time;
+    this.hunt.step(fight.time, hunters);
+    if (fight.outcome === 'fighting') return;
+    for (const { seat, health, guard } of hunters) Object.assign(fighters[seat]!, { health, guard });
   }
 
   /** Decides who plays one of the four right now. */
@@ -310,16 +348,19 @@ export class Room {
       this.leave(quietest.id);
     }
     const isFree = (seat: number) => members.every((other) => other.seat !== seat);
+    const given = isFree(pick.seat) ? pick.seat : ROLES.findIndex((_, seat) => isFree(seat));
     const member: Member = {
       id,
       name: '',
-      seat: isFree(pick.seat) ? pick.seat : ROLES.findIndex((_, seat) => isFree(seat)),
+      seat: given,
       picked: pick.number,
       bossPicked: bossPick.number,
       wants: 0,
       hurry: false,
       away: true,
       roams: false,
+      life: freshLife(given),
+      isAbout: false,
       cutOff: false,
       heard: 0,
       echo: 0,
@@ -346,6 +387,7 @@ export class Room {
     if (fighting && (this.isIn(member) || (holder && this.isIn(holder)))) return;
     if (holder) holder.seat = member.seat;
     member.seat = seat;
+    for (const one of holder ? [holder, member] : [member]) one.life = { ...freshLife(one.seat), position: one.life.position };
     if (member.wants > this.round) this.refresh(seat);
   }
 
@@ -376,12 +418,14 @@ export class Room {
     Object.assign(this.fighters[seat]!, { health: fullHealth(seat), guard: 0, revival: 0 });
   }
 
-  private hear(member: Member, { round, reports }: PlayerUpdate): void {
-    const fighting = round === this.round && this.isIn(member);
+  private hear(member: Member, { round, roams, reports }: PlayerUpdate): void {
+    const fighting = !roams && round === this.round && this.isIn(member);
+    const { hunters } = this;
     for (const { number, report } of reports) {
       if (number <= member.heard) continue;
       member.heard = number;
       if (fighting) this.fight.settle(this.fighters[member.seat]!, report);
+      else if (hunters.includes(member.life)) this.hunt.settle(member.life, report, hunters);
     }
   }
 

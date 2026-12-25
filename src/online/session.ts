@@ -1,6 +1,8 @@
 import { clamp01, mixAngle, type Place } from '../math';
 import { createArena, type Point, startingPlace, type Stone } from '../sim/arena';
 import {
+  arenaField,
+  type Field,
   helpedAim,
   paceOf,
   type PlayerEvent,
@@ -8,11 +10,10 @@ import {
   skillTargets,
   spotOf,
   stepPlayer,
-  targetsAhead,
-  WARDEN,
 } from '../sim/combat';
 import type { Boss } from '../sim/bosses';
-import { comeBack, stepTraveler, type Trail } from '../sim/travel';
+import { wildField, type WildSpell } from '../sim/hunt';
+import { comeBack, stepTraveler, type Trail, wildReport } from '../sim/travel';
 import { bossNear, gatePlace, isInArena, SITES, toArena, toWorld, villagePlace } from '../sim/world';
 import { type Circle, middleOf } from '../sim/fight';
 import {
@@ -34,7 +35,6 @@ import {
   follow,
   hasArrived,
   waveLeaves,
-  isBehind,
   isOpening,
   isReeling,
   nextBigAttack,
@@ -42,6 +42,7 @@ import {
   type StrikeKind,
 } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
+import { type BeastFigure, Beasts, type Loss as BeastLoss } from './beasts';
 import type { Line } from './line';
 import {
   type BossPick,
@@ -62,7 +63,10 @@ import { alongTheWay, type Figure, Teammate } from './teammate';
 /** Something for the screen to show. `seat` is the player it is about. */
 export type SessionEvent =
   | (PlayerEvent & { seat: number })
-  | { type: 'rockReturned'; seat: number }
+  /** A parried rock is back at whoever threw it, which is the boss or the monster `by` this number. */
+  | { type: 'rockReturned'; seat: number; by?: number | undefined }
+  /** A small monster has been beaten. Its place counts from the same boss as the player's. */
+  | ({ type: 'slain' } & BeastLoss)
   /** What a Breaker did to its target. */
   | { type: 'broke'; seat: number; target: number; damage: number }
   /** Somebody casts a special skill, and it hurts the boss, by this much so far. */
@@ -117,6 +121,11 @@ const SILENCE = 2000;
 const OLD_NEWS = steps(1);
 /** After a stall longer than this many steps, the time in between is skipped. */
 const LONG_STALL = steps(0.25);
+/** Monsters farther away than this do not matter to a player, in metres. */
+const AROUND = 45;
+/** Whoever comes this close to one, in metres, gets their weapon ready, and keeps it so for this long after, in seconds. */
+const HUNT_WITHIN = 22;
+const HUNT_LASTS = 2.5;
 /** An attack that lag hides for longer than this does nothing, because nobody could be ready for it. */
 const LEAST_WARNING = steps(tuning.warden.warning / 2);
 
@@ -171,11 +180,14 @@ export class Session {
   private pick: RolePick = { number: 0, seat: FIRST_SEAT };
   private bossPick: BossPick = { number: 0, boss: 'warden' };
   round = 0;
-  /** Whether this player is out in the world, where nobody gets hurt. */
+  /** Whether this player is out in the world. */
   roams = false;
   /** Whoever the places here count from, and where this player goes back to after a fall in the world. */
   private home: Boss = 'warden';
   private readonly trail: Trail = { safe: villagePlace(0) };
+  /** The small monsters out there, and the last step on which some were around this player. */
+  private wild = new Beasts();
+  private huntedAt = -Infinity;
   /** A stand-in plays for this player, who can only watch until they enter the fight again. */
   watching = false;
   /** The last step this player took on the shared clock, and where they were before it. */
@@ -249,18 +261,65 @@ export class Session {
 
   /** What takes more damage from everyone right now, because the sub-DPS has found a weak spot. */
   get weakSpot(): number | undefined {
+    if (this.roams) {
+      const { weakSpot } = this.wild;
+      return weakSpot && this.me.time <= weakSpot.until ? weakSpot.target : undefined;
+    }
     const { weakSpot, outcome } = this.room ?? {};
     return weakSpot && outcome === 'fighting' && this.me.time <= weakSpot.until ? weakSpot.target : undefined;
   }
 
   /** The healer's circles on the ground. */
   get circles(): Circle[] {
+    if (this.roams) return this.wild.circles.map((circle) => ({ ...circle, ...toArena(this.home, circle) }));
     return this.room?.circles ?? [];
   }
 
-  /** The special skills that are under way. */
-  get spells(): Spell[] {
+  /** The special skills that are under way. Those out in the world are not at the boss, but in a place of their own. */
+  get spells(): (Spell | WildSpell)[] {
+    if (this.roams) return this.wild.spells.map((spell) => ({ ...spell, ...toArena(this.home, spell) }));
     return this.room?.spells ?? [];
+  }
+
+  /** The small monsters, wherever they are drawn. Their places count from the village. */
+  get beasts(): BeastFigure[] {
+    return this.wild.figures;
+  }
+
+  /** How many monsters are left in a camp. */
+  leftIn(camp: number): number {
+    return this.wild.leftIn(camp);
+  }
+
+  /** What small monsters do to the players right now. */
+  get beastAttacks(): Attack[] {
+    return this.roams ? this.wild.attacks : [];
+  }
+
+  /** Seconds until somebody who went down out there gets up in the village. */
+  get downLeft(): number {
+    return this.roams && this.player.health === 0 ? (this.trail.downLeft ?? 0) * STEP : 0;
+  }
+
+  /** Whether some of them are after this player. */
+  get engaged(): boolean {
+    return this.roams && this.wild.figures.some(({ target }) => target === this.seat);
+  }
+
+  /** Whether small monsters are around, or were a moment ago, so that the player has a use for their weapon. */
+  get hunting(): boolean {
+    return this.roams && this.time - this.huntedAt < steps(HUNT_LASTS);
+  }
+
+  /** What this player can hit. */
+  private get field(): Field {
+    return this.roams ? wildField(this.around()) : arenaField(this.arena, this.isShielded, this.heading);
+  }
+
+  /** The monsters that are close to this player, with places that count from the same boss as theirs. */
+  private around(): BeastFigure[] {
+    const place = toWorld(this.home, this.player.position);
+    return this.wild.near(place, AROUND).map((one) => ({ ...one, ...toArena(this.home, one) }));
   }
 
   /** Whether time stands still for the boss. */
@@ -354,17 +413,17 @@ export class Session {
 
   /** Where a circle would go right now, if this player is a healer who can use one. */
   circleSpot(actions: Actions): Point | undefined {
-    const { player, fighting } = this;
+    const { player, fighting, hunting } = this;
     const isReady = player.role === 'healer' && player.skillCooldown === 0 && isFree(player);
-    if (!fighting || !isReady) return undefined;
-    return spotOf(player.position, actions, this.standingTeammates(), this.arena.holes);
+    if (!(fighting || hunting) || !isReady) return undefined;
+    return spotOf(player.position, actions, this.standingTeammates(), this.roams ? [] : this.arena.holes);
   }
 
   /** Where the target is that this player aims at, or nearly does. */
   targetAhead({ aim }: Actions): Point | undefined {
-    const { player, fighting, arena, isShielded } = this;
-    if (!fighting || !isFree(player)) return undefined;
-    return helpedAim(player.position, aim, player.role, arena, isShielded);
+    const { player, fighting, hunting, field } = this;
+    if (!(fighting || hunting) || !isFree(player)) return undefined;
+    return helpedAim(player.position, aim, player.role, field);
   }
 
   /** Points something out to the team: whatever the player aims at. */
@@ -427,6 +486,8 @@ export class Session {
     this.wants = Math.max(this.wants, this.round);
     // Out in the world, they come in for the stand-in too.
     const comesIn = this.watching || (this.roams && isNew);
+    // What they did out there does not count in here.
+    if (this.roams) this.reports = [];
     this.roams = false;
     if (comesIn) this.takeOver();
     else if (isNew) this.goToStart();
@@ -442,6 +503,7 @@ export class Session {
     const { player } = this;
     const canWalk = !place && this.round > 0 && this.wants === this.round && inPlay(player) && this.room?.outcome === 'won';
     this.roams = true;
+    this.reports = [];
     this.forgetAttacks();
     if (!canWalk) return this.travelTo(place ?? (this.round > 0 && this.wants > 0 ? this.home : 'village'));
     this.trail.safe = gatePlace(this.home, this.seat);
@@ -538,16 +600,20 @@ export class Session {
 
     this.reports = this.reports.filter(({ number }) => number > mine.heard);
     // What the room has not heard of yet still counts here.
-    const lost = this.reports.reduce((sum, { report }) => sum + costOf(report, this.power), 0);
     const { health, guard, playedBy } = update.fighters[this.seat]!;
-    const ready = this.wants > this.round || this.roams;
-    Object.assign(this.player, ready ? { health: fullHealth(this.seat), guard: 0 } : { health, guard });
-    if (!ready) lose(this.player, lost);
+    const ready = this.wants > this.round;
+    if (this.roams) Object.assign(this.player, { health: mine.health, guard: mine.guard });
+    else Object.assign(this.player, ready ? { health: fullHealth(this.seat), guard: 0 } : { health, guard });
+    for (const { report } of this.reports) {
+      if (report.type === 'woke') this.heal();
+      else if (this.roams || !ready) lose(this.player, costOf(report, this.power));
+    }
 
     this.turning.add(update.time, update.warden.heading, clock);
     this.reelsUntil = Math.max(this.reelsUntil, update.warden.reelsUntil ?? -Infinity);
     this.hearOfStrikes(update, clock);
     this.hearOfAttacks(update.attacks, clock);
+    this.hearOfBeasts(update, clock);
     this.hearOfTeam(update, clock);
     this.hearOfPings(update, clock);
 
@@ -557,12 +623,18 @@ export class Session {
   }
 
   /** Finds out what has happened since the last update. */
-  private compare(before: RoomUpdate, { time, outcome, phase, lastBreak, fighters, spells }: RoomUpdate): void {
-    for (const { id, kind, seat, dealt } of spells) {
-      const known = before.spells.find((spell) => spell.id === id);
+  private compare(before: RoomUpdate, { time, outcome, phase, lastBreak, fighters, spells, hunt }: RoomUpdate): void {
+    const [now, then] = this.roams ? [hunt.spells, before.hunt.spells] : [spells, before.spells];
+    for (const { id, kind, seat, dealt } of now) {
+      const known = then.find((spell) => spell.id === id);
       if (!known) this.events.push({ type: 'spell', seat, kind });
       if (dealt > (known?.dealt ?? 0)) this.events.push({ type: 'struck', seat, kind, dealt });
     }
+    // Out in the world, this computer is the first to know about its own player.
+    const down = [...fighters.entries()].filter(
+      ([seat, { health }]) => health === 0 && before.fighters[seat]!.health > 0 && !(this.roams && seat === this.seat),
+    );
+    for (const [seat] of down) this.events.push({ type: 'down', seat });
     if (before.outcome !== 'fighting') return;
     if (phase !== before.phase) {
       this.reelsUntil = -Infinity;
@@ -575,7 +647,6 @@ export class Session {
     }
     for (const [seat, { health }] of fighters.entries()) {
       const had = before.fighters[seat]!.health;
-      if (had > 0 && health === 0) this.events.push({ type: 'down', seat });
       if (had === 0 && health > 0) this.events.push({ type: 'revived', seat });
     }
   }
@@ -587,6 +658,7 @@ export class Session {
     this.round = 0;
     this.forgetAttacks();
     this.figures.clear();
+    this.wild = new Beasts();
     this.ping = undefined;
     this.watching = false;
     this.clock = new SharedClock();
@@ -606,6 +678,8 @@ export class Session {
     this.events.push({ type: 'began' });
     if (!comes) return;
     this.watching = false;
+    // Everyone begins a fight with an empty meter, wherever they come from.
+    this.player.charge = 0;
     if (isInArena(this.player.position) && inPlay(this.player)) this.player.position.y = Math.max(0, this.player.position.y);
     else this.goToStart();
   }
@@ -668,6 +742,21 @@ export class Session {
     });
   }
 
+  private hearOfBeasts({ hunt, time }: RoomUpdate, clock: number): void {
+    const losses = this.wild.hear(hunt, time, clock);
+    if (!this.roams) return;
+    for (const loss of losses) this.events.push({ type: 'slain', ...loss, at: { ...loss.at, ...toArena(this.home, loss.at) } });
+    for (const attack of this.wild.fresh) {
+      if (this.isAtMe(attack) && attack.landsAt - clock < LEAST_WARNING) this.avoid(attack);
+    }
+    for (const attack of this.wild.attacks) if (this.away && this.isAtMe(attack)) this.avoid(attack);
+  }
+
+  /** The same as `isOnMe`, for small monsters. */
+  private isAtMe({ target, result }: Attack): boolean {
+    return this.roams && target === this.seat && !result;
+  }
+
   private hearOfTeam({ members, fighters, outcome }: RoomUpdate, clock: number): void {
     for (const [seat, fighter] of fighters.entries()) {
       // Before a fight, only those who are ready for it are on the island.
@@ -704,6 +793,7 @@ export class Session {
     if (this.watching) this.time = present;
     this.arena.time = this.time;
     const teammates = this.standingTeammates();
+    const beasts = this.roams ? this.around() : [];
 
     while (this.time < present) {
       this.time += 1;
@@ -715,7 +805,18 @@ export class Session {
 
       const actions = act?.() ?? standStill(player.facing);
       if (this.roams) {
-        for (const event of stepTraveler(player, actions, this.trail, teammates, this.home)) this.note(event);
+        const mine = this.wild.attacks.filter((attack) => this.isAtMe(attack));
+        for (const attack of mine) if (attack.landsAt < time) this.avoid(attack);
+        const wilds = { time, beasts, attacks: mine, engaged: this.engaged };
+        // A key that answers an offer does not also cast something.
+        const asked = this.hunting ? actions : { ...actions, special: undefined };
+        const wasUp = player.health > 0;
+        for (const event of stepTraveler(player, asked, this.trail, teammates, this.home, wilds)) this.note(event);
+        if (wasUp && player.health === 0) this.events.push({ type: 'down', seat: this.seat });
+        const place = toWorld(this.home, player.position);
+        // In front of a boss, the keys are for the challenge until a monster comes.
+        const isBusy = this.engaged || (!bossNear(place) && this.wild.near(place, HUNT_WITHIN).length > 0);
+        if (isBusy) this.huntedAt = time;
         continue;
       }
       const around = { time, arena, heading, attacks, teammates, fighting, power, shielded, freed };
@@ -744,7 +845,7 @@ export class Session {
 
   private note(event: PlayerEvent): void {
     this.events.push({ ...event, seat: this.seat });
-    const report = reportOf(event);
+    const report = this.roams ? wildReport(event, this.home) : reportOf(event);
     if (report) this.report(report);
     if (event.type !== 'parried' && event.type !== 'blocked' && event.type !== 'hurt') return;
     const { attack } = event;
@@ -789,6 +890,7 @@ export class Session {
   private look(clock: number): void {
     const turn = this.turning.at(clock);
     if (turn) this.heading = mixAngle(turn.from, turn.to, turn.portion);
+    this.wild.show(clock);
 
     for (const [seat, teammate] of this.figures) {
       const { attacked, usedSkill, usedSecond } = teammate.show(clock);
@@ -802,7 +904,7 @@ export class Session {
 
     this.showStrikes();
     this.showGround();
-    for (const attack of this.attacks) this.showEnd(attack);
+    for (const attack of this.roams ? this.wild.attacks : this.attacks) this.showEnd(attack);
     const reeling = isReeling(this, this.me.time);
     if (reeling && !this.wasReeling) this.events.push({ type: 'reeling' });
     this.wasReeling = reeling;
@@ -818,23 +920,24 @@ export class Session {
 
   /** Works out what a teammate's attack hits from where they are drawn. */
   private showAttack({ seat, state: { position, facing } }: Figure): void {
-    const { arena, isShielded } = this;
+    const { field } = this;
     const role = roleIn(seat);
-    const ahead = targetsAhead(position, facing, tuning.roles[role].reach, arena, isShielded);
-    const target = this.room?.outcome === 'fighting' ? ahead[0] : undefined;
-    const behind = role === 'dps' && target === WARDEN && isBehind(position, this.heading);
+    const ahead = field.ahead(position, facing, tuning.roles[role].reach);
+    const target = this.roams || this.room?.outcome === 'fighting' ? ahead[0] : undefined;
+    const behind = role === 'dps' && target !== undefined && field.isBehind(position, target);
     this.events.push({ type: 'attacked', seat, ...(target !== undefined && { target }), behind });
   }
 
   private showSkill({ seat, state: { position, facing } }: Figure): void {
+    const { field } = this;
     const role = roleIn(seat);
-    const targets = skillTargets(role, position, facing, this.arena, this.isShielded) ?? [];
-    const behind = role === 'dps' && targets[0] === WARDEN && isBehind(position, this.heading);
+    const targets = skillTargets(role, position, facing, field) ?? [];
+    const behind = role === 'dps' && targets[0] !== undefined && field.isBehind(position, targets[0]);
     this.events.push({ type: 'skill', seat, targets, behind, spot: position });
   }
 
   private showSecond({ seat, state: { position, facing } }: Figure): void {
-    const targets = secondTargets(roleIn(seat), position, facing, this.arena, this.isShielded) ?? [];
+    const targets = secondTargets(roleIn(seat), position, facing, this.field) ?? [];
     this.events.push({ type: 'second', seat, targets });
   }
 
@@ -902,7 +1005,7 @@ export class Session {
 
   /** Shows how an attack ended at the moment its target is drawn at that point. */
   private showEnd(attack: ShownAttack): void {
-    const { target: seat, kind, result, landsAt } = attack;
+    const { target: seat, kind, result, landsAt, by } = attack;
     const figure = [this.me, ...this.team].find((one) => one.seat === seat);
     if (!figure || !result) return;
     if (!attack.ended && hasArrived(attack, figure.at, figure.time)) {
@@ -912,10 +1015,10 @@ export class Session {
       }
       if (result === 'hurt') this.events.push({ type: 'hurt', attack, early: false, seat });
     }
-    const returnsAt = landsAt + steps(tuning.warden.rock.returnTime);
-    if (kind === 'rock' && result === 'parried' && !attack.returned && figure.time >= returnsAt) {
+    const returnsAt = landsAt + steps(kind === 'sling' ? tuning.hunt.slinger.returnTime : tuning.warden.rock.returnTime);
+    if ((kind === 'rock' || kind === 'sling') && result === 'parried' && !attack.returned && figure.time >= returnsAt) {
       attack.returned = true;
-      this.events.push({ type: 'rockReturned', seat });
+      this.events.push({ type: 'rockReturned', seat, by });
     }
   }
 }
