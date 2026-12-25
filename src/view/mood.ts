@@ -1,5 +1,6 @@
 import { Color, type ColorRepresentation } from 'three';
 import type { Boss } from '../sim/bosses';
+import type { SpellSky } from './specials';
 
 /** The colors of the sky and the light, which change with each phase of the fight. */
 export interface Mood {
@@ -42,6 +43,8 @@ const NAMES = [
   'fromBelow',
   'aura',
 ] as const satisfies Name[];
+
+const LEVELS = ['bright', 'soft', 'stars', 'far'] as const;
 
 const mood = (paints: Paints): Mood => {
   const colors = Object.fromEntries(NAMES.map((name) => [name, new Color(paints[name])]));
@@ -120,9 +123,61 @@ const MEADOW = mood({
   bright: 3, soft: 1.55, stars: 0, far: 470,
 });
 
+/** The sky of each special skill. It is dark in most of them, so that the light of the spell stands out. */
+const SPELL_SKIES: Record<SpellSky, Mood> = {
+  worldbreaker: mood({
+    top: 0x1c1626, middle: 0x5a3c3c, horizon: 0xe89a50, haze: 0x8a6250, below: 0x4a3230, glow: 0xffb050,
+    cloudTop: 0xc89068, cloudFoot: 0x33242c, sun: 0xffd09a, fromAbove: 0xd8c4b8, fromBelow: 0x7a5a48, aura: 0,
+    bright: 1.9, soft: 1.15, stars: 0.3,
+  }),
+  stoppedClock: mood({
+    top: 0x04102c, middle: 0x0e3f70, horizon: 0x5fb8e8, haze: 0x3a7298, below: 0x123a5e, glow: 0x9fe4ff,
+    cloudTop: 0x86c0e0, cloudFoot: 0x143252, sun: 0xb8e4ff, fromAbove: 0xa8d4f4, fromBelow: 0x4a6478, aura: 0,
+    bright: 1.5, soft: 1.35, stars: 1,
+  }),
+  crimsonDomain: mood({
+    top: 0x120004, middle: 0x5e0410, horizon: 0xd81c1c, haze: 0x5a0a14, below: 0x2c0208, glow: 0xff3020,
+    cloudTop: 0x8a1018, cloudFoot: 0x1c0206, sun: 0xff9a88, fromAbove: 0xf09a9a, fromBelow: 0x5c2424, aura: 0,
+    bright: 1.5, soft: 1.15, stars: 0,
+  }),
+  skycleave: mood({
+    top: 0x02030a, middle: 0x0c1428, horizon: 0x5a5a78, haze: 0x262c44, below: 0x0c1020, glow: 0xffe0a0,
+    cloudTop: 0x4a5270, cloudFoot: 0x0c1020, sun: 0xc8d0f0, fromAbove: 0x98a8d0, fromBelow: 0x40404e, aura: 0,
+    bright: 1.05, soft: 0.95, stars: 1,
+  }),
+  singularity: mood({
+    top: 0x05010f, middle: 0x240a50, horizon: 0x7a34c0, haze: 0x3a1c62, below: 0x160632, glow: 0xb060ff,
+    cloudTop: 0x6a3ca0, cloudFoot: 0x140628, sun: 0xd0b0ff, fromAbove: 0xb8a0e8, fromBelow: 0x4c3868, aura: 0,
+    bright: 1.25, soft: 1.15, stars: 1,
+  }),
+  explosion: mood({
+    top: 0x0a0418, middle: 0x341640, horizon: 0xa0405a, haze: 0x4c2844, below: 0x1e0c26, glow: 0xff7040,
+    cloudTop: 0x7a4660, cloudFoot: 0x1c0c20, sun: 0xe8b8c0, fromAbove: 0xb8a0c8, fromBelow: 0x583c48, aura: 0,
+    bright: 1.15, soft: 1.05, stars: 0.7,
+  }),
+  inferno: mood({
+    top: 0x2a0c0a, middle: 0xa03a14, horizon: 0xffb050, haze: 0xb0522a, below: 0x5a1c10, glow: 0xffc860,
+    cloudTop: 0xffa860, cloudFoot: 0x4c1a14, sun: 0xffc890, fromAbove: 0xffd0a8, fromBelow: 0xa85a34, aura: 0,
+    bright: 2.3, soft: 1.5, stars: 0,
+  }),
+  zenith: mood({
+    top: 0x7a3a10, middle: 0xe08a20, horizon: 0xffe890, haze: 0xe8b860, below: 0xb87830, glow: 0xfff0a0,
+    cloudTop: 0xfff0c0, cloudFoot: 0xb87838, sun: 0xffe8a8, fromAbove: 0xffeabc, fromBelow: 0xa87c40, aura: 0,
+    bright: 2.5, soft: 1.45, stars: 0,
+  }),
+  lifewind: mood({
+    top: 0x06343c, middle: 0x1c8a78, horizon: 0xc8ffd0, haze: 0x74c8a8, below: 0x2c7a68, glow: 0xe8ffc0,
+    cloudTop: 0xd8ffe8, cloudFoot: 0x2c7468, sun: 0xe8ffd0, fromAbove: 0xc8ffe4, fromBelow: 0x5c8a60, aura: 0,
+    bright: 2.2, soft: 1.5, stars: 0.6,
+  }),
+};
+
 /** The mood of the moment. It moves on slowly. */
 export class Moods {
   readonly now: Mood = mood(SKIES.warden[0]!);
+  /** What it would be without any special skill. */
+  private readonly base: Mood = mood(SKIES.warden[0]!);
+  private tint: { sky: Mood; strength: number } | undefined;
   /** How far the fight was a frame ago. The victory comes after the last phase. */
   private stage = 0;
   private boss: Boss | undefined = 'warden';
@@ -136,9 +191,19 @@ export class Moods {
     this.stage = stage;
     this.boss = boss;
     const to = sky[stage] ?? VICTORY;
-    const { now } = this;
-    for (const name of NAMES) now[name].lerp(to[name], portion);
-    for (const name of ['bright', 'soft', 'stars', 'far'] as const) now[name] += (to[name] - now[name]) * portion;
+    const { base, now, tint } = this;
+    for (const name of NAMES) base[name].lerp(to[name], portion);
+    for (const name of LEVELS) base[name] += (to[name] - base[name]) * portion;
+    for (const name of NAMES) {
+      now[name].copy(base[name]);
+      if (tint && name !== 'aura') now[name].lerp(tint.sky[name], tint.strength);
+    }
+    for (const name of LEVELS) now[name] = base[name] + (tint ? (tint.sky[name] - base[name]) * tint.strength : 0);
     return now;
+  }
+
+  /** Puts the sky of a special skill over that of the fight, from 0 to 1. */
+  cover(sky: SpellSky | undefined, strength: number): void {
+    this.tint = sky && strength > 0 ? { sky: SPELL_SKIES[sky], strength } : undefined;
   }
 }

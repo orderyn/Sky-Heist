@@ -1,8 +1,8 @@
 # Sky Warden
 
-A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
+Boss fights in a small open world in the sky, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
 
-There are three bosses to pick from, each with three phases, its own big attacks and its own look, sound and music. A win takes about four to five minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. A win takes about four to six minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
@@ -29,17 +29,30 @@ A fight always has all four. The computer plays every role that nobody picked, s
 | Sub-DPS | Bow. Every arrow leaves a crack in what it hits, up to five | Volley: three cracks at once in everything ahead | Weak Spot: everyone does 30% more damage to one target for 6 seconds |
 | Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there, or puts out a fire | Barrier: takes the next 40 damage for everyone on the team, for up to 8 seconds |
 
+### Special skills
+
+Hits, parries and blocks fill a gold meter. When it is full, a player can use one of their two special skills, which empties it. Nothing can hurt anyone while they cast one.
+
+| Role | F | G |
+| --- | --- | --- |
+| Tank | Worldbreaker: drops a mountain on the boss, which cracks it and stuns it for three seconds | Stopped Clock: time stands still for the boss for six and a half seconds, and all its attacks are gone |
+| DPS | Crimson Domain: locks the boss in a red dome and cuts it to pieces | Skycleave: splits the whole sky in one cut, and does more damage for each crack |
+| Sub-DPS | Singularity: opens a black hole over the boss | Explosion: one huge blast after a long chant |
+| Healer | Zenith: drops a sun on the boss, and heals the team for 60 | Lifewind: gets everyone back up at full health, and brings back all the ground that can come back |
+
+Their numbers are in `src/tuning.ts` under `specials`.
+
 A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time.
 
 ## The three bosses
 
-Anyone on the team can pick the next boss before a fight, for the whole team. A fight that is on goes on with the boss it began with.
+Follow a road from the village to a bridge, or pick a boss in the menu to start right in front of it. Whoever presses F near a boss calls the whole team to that fight, wherever they are, and the others press F to go along. Each boss has more health than the one before, hits harder and attacks faster.
 
-| Boss | Health | What it is about |
-| --- | --- | --- |
-| The Warden | 40,000 | The one to start with. The tank parries its Slam, and the island splits in three at the end |
-| The Ember King | 44,000 | Fire that only a Bulwark stops, burning rocks that need one player under each, and ground that burns. The edge of the island falls at the end |
-| The Storm Herald | 46,000 | Waves to jump over and a wind that blows everyone toward the edge, next to a Slam and a Grasp. The island splits in three at the end |
+| Boss | Health | Damage | What it is about |
+| --- | --- | --- | --- |
+| The Warden, level 1 | 42,000 | As in the table below | The one to start with. The tank parries its Slam, and the island splits in three at the end |
+| The Ember King, level 2 | 70,000 | 45% more | Fire that only a Bulwark stops, burning rocks that need one player under each, and ground that burns. The edge of the island falls at the end |
+| The Storm Herald, level 3 | 100,000 | 85% more | Waves to jump over and a wind that blows everyone toward the edge, next to a Slam and a Grasp. The island splits in three at the end |
 
 Their phases and the order of their big attacks are in `src/tuning.ts` under `bosses`.
 
@@ -101,6 +114,8 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 | Attack | Hold the left button |
 | Parry | Right button |
 | Skills | E and R |
+| Special skills, with a full meter | F and G |
+| Challenge a boss, or go along with a friend | F, out in the world |
 | Move | W A S D |
 | Dash | Shift |
 | Jump | Space |
@@ -124,10 +139,11 @@ The start menu has a switch that adds 150 ms of lag, to try this out alone.
 
 - `src/tuning.ts` holds every speed, timer, distance and damage number, and the order of the big attacks in each phase. Change the feel of the game here.
 - `src/sim` holds the rules. It runs at 60 steps a second and uses neither Three.js nor the browser, so the server runs the same code.
+- `src/sim/world.ts` is the open world: the shape of the land, the roads, and where every house and tree is.
 - `src/online` holds the room that a team shares, and each player's side of it. `line.ts`, `socket-line.ts` and `page-line.ts` are the ways to reach a room: in the same page, on a server, or on a Claude page.
 - `server` serves the game and runs the rooms.
 - `src/input` turns the mouse and keyboard into actions.
-- `src/view` draws the game and its menus. It reads the game state and never changes it.
+- `src/view` draws the game and its menus. It reads the game state and never changes it. The special skills are in `specials.ts`, made of the parts in `spell-parts.ts`.
 - `src/sound` makes every sound and plays the music. Both are made while the game runs, so there are no sound files.
 
 The game draws fewer pixels by itself when a computer cannot keep up, and goes back when that does not help.

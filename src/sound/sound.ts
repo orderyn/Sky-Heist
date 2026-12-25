@@ -90,6 +90,7 @@ export class Sound {
   /** By their kinds and the steps on which they land. */
   private readonly announced = new Set<string>();
   private urgent = '';
+  private wasFull = false;
   private alarmIn = 0;
 
   /** Browsers only let a page make a sound once somebody has pressed something on it. */
@@ -162,6 +163,12 @@ export class Sound {
       }
       case 'second':
         return this.play(SECONDS[roleIn(event.seat)], { ...own, gain: isMine ? 1 : 0.6 });
+      case 'spell':
+        return this.play(event.kind, { gain: isMine ? 1 : 0.8 });
+      case 'arrived':
+        return isMine ? this.play('barrier', { gain: 0.7 }) : undefined;
+      case 'shielded':
+        return this.play('hitShield');
       case 'broke':
         return this.play('breaker', { gain: isMine ? 1 : 0.8, strength: Math.min(1, event.damage / 750) });
       case 'parried':
@@ -228,6 +235,9 @@ export class Sound {
       music.play(pieceFor(session), session.boss);
       music.update();
     }
+    const isFull = session.fighting && session.player.charge >= 1;
+    if (isFull && !this.wasFull) this.play('charged');
+    this.wasFull = isFull;
     if (!playing || !session.fighting) return;
     this.warnOfHits(session);
     this.warnOfStrikes(session);

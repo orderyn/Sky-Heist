@@ -37,6 +37,7 @@ function join(code: string, name: string): Session {
   const session = new Session(id, new SocketLine(`${address}/room/${code}?player=${id}`));
   session.name = name;
   session.enter();
+  session.challenge();
   sessions.push(session);
   return session;
 }

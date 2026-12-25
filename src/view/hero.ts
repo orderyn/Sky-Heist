@@ -39,6 +39,8 @@ const TUMBLE = 8;
 /** A figure needs this much room to itself in the picture, and this much around the camera. */
 const ROOM = 0.8;
 const ROOM_AT_CAMERA = 2.2;
+/** Whoever begins a special skill floats this high, in metres. */
+const FLOAT = 0.9;
 /** How far to the side the shoulders are, how high, and how long half an arm is. */
 const SHOULDER = { up: 1.03, aside: 0.4 };
 const BONE = 0.31;
@@ -143,7 +145,8 @@ export class Hero {
     const { group, joints, tints } = this;
     const { body } = joints;
     const held = state.heldLeft > 0;
-    this.lift = mix(this.lift, held ? HELD_UP : 0, 1 - Math.exp(-16 * elapsed));
+    const casts = state.castLeft > 0;
+    this.lift = mix(this.lift, held ? HELD_UP : casts ? FLOAT : 0, 1 - Math.exp(-(casts ? 5 : 16) * elapsed));
     this.turned = state.thrown ? (this.turned + TUMBLE * elapsed) % (2 * Math.PI) : 0;
     group.visible = state.respawnLeft === 0;
     group.position.set(at.x, at.y + this.lift, at.z);
@@ -179,7 +182,7 @@ export class Hero {
 
     const doing = doingOf(figure, elapsed);
     this.gear.pose(doing);
-    this.moveArms();
+    this.moveArms(doing.casting);
     this.trails?.draw(doing);
     this.wall?.draw(doing.shielding, elapsed);
     this.bubble.draw(figure.guard, elapsed);
@@ -201,6 +204,7 @@ export class Hero {
       if (health === 0) forward = 0.1 * side;
       else if (state.heldLeft > 0) forward = 0.7 * Math.sin(time * 0.31 + index * 2.6);
       else if (state.dashLeft > 0) forward = side * 0.9;
+      else if (state.castLeft > 0) forward = side === 1 ? 0.3 : -0.12;
       else if (!state.grounded) forward = side === 1 ? 0.75 : -0.45;
       else if (pace > 0) {
         const total = Math.hypot(ahead, aside);
@@ -215,7 +219,7 @@ export class Hero {
   /** Each row of the cape follows the one above it a moment later. */
   private moveCape({ state, time }: Figure, ahead: number, aside: number, elapsed: number): void {
     const { cape } = this.joints;
-    const dash = state.dashLeft > 0 ? 0.35 : 0;
+    const dash = state.dashLeft > 0 ? 0.35 : state.castLeft > 0 ? 0.9 : 0;
     const drop = state.grounded ? 0 : clamp01(-state.velocity.y / 14) * 0.8;
     const wind = 0.05 * Math.sin(time * STEP * 1.7);
     const target = { back: 0.05 + Math.max(-0.12, ahead * 0.034) + dash + drop + wind, aside: aside * 0.02 };
@@ -231,7 +235,7 @@ export class Hero {
   }
 
   /** Puts both hands where the weapon is held, or lets an arm swing. */
-  private moveArms(): void {
+  private moveArms(casting: boolean): void {
     const { body, arms } = this.joints;
     body.updateWorldMatrix(true, true);
     for (const [index, [upper, lower]] of arms.entries()) {
@@ -241,7 +245,9 @@ export class Hero {
       const swing = Math.sin(this.strides * STRIDE) * 0.22 * -side;
       const hand = grip
         ? body.worldToLocal(grip.getWorldPosition(new Vector3()))
-        : new Vector3(0.1 + swing, 0.56 + Math.abs(swing) * 0.4, 0.5 * side);
+        : casting
+          ? new Vector3(0.18, 1.62, 0.44 * side)
+          : new Vector3(0.1 + swing, 0.56 + Math.abs(swing) * 0.4, 0.5 * side);
       bendArm(upper, lower, shoulder, hand, BONE, new Vector3(-0.6, -0.6, 0.8 * side));
     }
   }

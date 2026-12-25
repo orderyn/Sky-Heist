@@ -265,6 +265,10 @@ export class Giant {
   pose(picture: Picture, sight: Line3, aura: Color, elapsed: number): void {
     const { attacks, me, team, heading, beaten, cracks } = picture;
     const { figure, torso, head, jaw } = this.body;
+    const { gray } = this.body.tints;
+    gray.value = mix(gray.value, picture.isStopped ? 0.8 : 0, 1 - Math.exp(-9 * elapsed));
+    // It stays just as it was, until time goes on.
+    if (picture.isStopped) return this.color(sight, elapsed);
     figure.rotation.y = -heading;
     const breath = Math.sin(me.time * STEP * 1.6);
     const reels = isReeling(picture, me.time) && !beaten;

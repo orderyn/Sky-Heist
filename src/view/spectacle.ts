@@ -48,7 +48,7 @@ export class Spectacle {
   private readonly due = new Map<string, number>();
 
   constructor(mood: Mood) {
-    this.glow = new Particles(1400, true, mood.haze);
+    this.glow = new Particles(3600, true, mood.haze);
     this.dust = new Particles(1200, false, mood.haze);
     this.group.add(this.dust.points, this.glow.points);
   }
@@ -184,16 +184,37 @@ export class Spectacle {
   }
 
   /** The Warden gathers light in its chest before it lets go. `portion` runs up to 1. */
-  gather(at: Vector3, color: ColorRepresentation, portion: number, elapsed: number): void {
-    const count = this.count('gather', 30 + 130 * portion, elapsed);
+  gather(at: Vector3, color: ColorRepresentation, portion: number, elapsed: number, wide = 1): void {
+    const count = this.count(`gather ${color}`, 30 + 130 * portion, elapsed);
     for (let i = 0; i < count; i++) {
       const way = new Vector3().randomDirection();
-      const from = at.clone().addScaledVector(way, 3 + 3 * Math.random());
+      const from = at.clone().addScaledVector(way, wide * (3 + 3 * Math.random()));
       const push = way.multiplyScalar(-(from.distanceTo(at) / 0.5));
-      this.glow.add({ at: from, count: 1, color, push, size: [0.14, 0.4], life: [0.42, 0.5] });
+      this.glow.add({ at: from, count: 1, color, push, size: [0.14 * wide, 0.4 * wide], life: [0.42, 0.5] });
     }
-    const lights = this.count('gathered', 24, elapsed);
-    if (lights > 0) this.flash(at, color, 1.2 + 5 * portion ** 2, 0.12);
+    const lights = this.count(`gathered ${color}`, 24, elapsed);
+    if (lights > 0) this.flash(at, color, wide * (1.2 + 5 * portion ** 2), 0.12);
+  }
+
+  /** Sparks from a huge blow, which fly high and rain down. */
+  fountain(at: Vector3, color: ColorRepresentation, count: number, speed: number): void {
+    this.glow.add({ at, count, color, spread: 2, push: upward(speed * 0.4), scatter: speed, size: [0.75, 0.08], life: [0.8, 2.6], gravity: 9, drag: 0.9 });
+    this.flash(at, color, 30, 0.45);
+  }
+
+  /** Embers that rise from burning ground, up to `far` metres from the middle. */
+  embers(far: number, elapsed: number): void {
+    for (let i = this.count('embers', 90, elapsed); i > 0; i--) {
+      const [angle, out] = [Math.random() * Math.PI * 2, far * Math.sqrt(Math.random())];
+      const at = new Vector3(Math.cos(angle) * out, 0.4, Math.sin(angle) * out);
+      this.glow.add({ at, count: 1, color: EMBER, push: upward(5), scatter: 1.4, size: [0.26, 0.04], life: [0.8, 2] });
+    }
+  }
+
+  /** Green light that rises around somebody who is healed. */
+  bless({ x, y, z }: Place, seat: number, elapsed: number): void {
+    const count = this.count(`bless ${seat}`, 60, elapsed);
+    this.glow.add({ at: new Vector3(x, y + 0.4, z), count, color: HEALING, spread: 1.1, push: upward(3.4), scatter: 0.4, size: [0.34, 0.05], life: [0.5, 1.1] });
   }
 
   blast(at: Vector3, color: ColorRepresentation): void {

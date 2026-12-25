@@ -1,3 +1,4 @@
+import { tuning } from '../tuning';
 import type { Synth } from './synth';
 
 /** A chord or a run of notes, each a moment after the one before. */
@@ -28,10 +29,130 @@ function ring(synth: Synth, pitch: number, time: number, gain: number): void {
   }
 }
 
+/** Something huge goes off after `delay` seconds: a crack, a deep blow, and a long rumble. */
+function catastrophe(synth: Synth, delay: number, gain: number, low = 34): void {
+  const then = synth.moved({ later: delay });
+  boom(then, low, 1.5, gain);
+  then.noise({ from: 5200, to: 300, filter: 'lowpass', time: 0.7, gain: gain * 0.7 });
+  then.noise({ from: 260, to: 50, filter: 'lowpass', time: 2.8, attack: 0.1, gain: gain * 0.9 });
+  then.tone({ from: low * 1.9, to: low * 0.8, time: 2.4, gain: gain * 0.5, type: 'triangle' });
+}
+
+/** Power that builds up over `time` seconds, from `low` to `high` hertz. */
+function rise(synth: Synth, low: number, high: number, time: number, gain: number, delay = 0): void {
+  synth.tone({ from: low, to: high, time: 0.25, attack: time, gain, type: 'sawtooth', delay });
+  synth.tone({ from: low * 1.5, to: high * 1.5, time: 0.25, attack: time, gain: gain * 0.5, delay });
+  synth.noise({ from: low * 4, to: high * 6, time: 0.25, attack: time, gain: gain * 0.9, narrow: 1.6, delay });
+}
+
+/** A choir of plain waves. */
+function choir(synth: Synth, pitches: number[], time: number, gain: number, delay = 0): void {
+  for (const from of pitches) {
+    synth.tone({ from, time: time * 0.6, attack: time * 0.3, gain, type: 'triangle', delay });
+    synth.tone({ from: from * 1.006, time: time * 0.6, attack: time * 0.3, gain: gain * 0.7, delay });
+  }
+}
+
+const { crimsonDomain, explosion, lifewind, singularity, skycleave, stoppedClock, worldbreaker, zenith } = tuning.specials;
+
 type Effect = (synth: Synth, strength: number) => void;
 
 /** Every sound there is. `strength` runs from 0 to 1 where it matters. */
 export const EFFECTS = {
+  /** The meter is full. */
+  charged(synth) {
+    notes(synth, [659, 988, 1319], 0.07, 0.6, 0.13);
+    ring(synth, 1760, 0.7, 0.05);
+  },
+  /** The special skills play from their first moment to their last. */
+  worldbreaker(synth) {
+    rise(synth, 40, 130, 3.2, 0.2, 0.4);
+    rubble(synth.moved({ later: 1 }), 26, 2.4, 0.4);
+    choir(synth, [98, 147, 196], 3.4, 0.07, 0.8);
+    synth.noise({ from: 2400, to: 200, time: 0.2, attack: 0.45, gain: 0.4, narrow: 1, delay: worldbreaker.at - 0.6 });
+    catastrophe(synth, worldbreaker.at, 0.95, 30);
+    rubble(synth.moved({ later: worldbreaker.at + 0.2 }), 34, 2.2, 0.5);
+  },
+  stoppedClock(synth) {
+    // The ticks come faster and faster, and then there is only an echo.
+    for (let i = 0; i < 9; i++) {
+      const delay = stoppedClock.from * (1 - (1 - i / 9) ** 1.7);
+      synth.tone({ from: i % 2 ? 1500 : 1900, time: 0.05, gain: 0.24, type: 'square', delay });
+      synth.noise({ from: 4000, time: 0.03, gain: 0.2, delay });
+    }
+    const still = synth.moved({ later: stoppedClock.from });
+    boom(still, 44, 1.2, 0.7);
+    ring(still, 262, 3.4, 0.3);
+    ring(still, 392, 3, 0.16);
+    choir(synth, [131, 196, 311], stoppedClock.to - stoppedClock.from, 0.035, stoppedClock.from);
+    for (let i = 1; i < 6; i++) synth.tone({ from: 90, to: 60, time: 0.3, gain: 0.32, delay: stoppedClock.from + i * 1.05 });
+    const on = synth.moved({ later: stoppedClock.to });
+    ring(on, 523, 1.6, 0.26);
+    on.noise({ from: 6000, to: 900, time: 0.5, gain: 0.35, narrow: 0.8 });
+  },
+  crimsonDomain(synth) {
+    const { from, to, every } = crimsonDomain;
+    rise(synth, 55, 82, 1.5, 0.16, 0.3);
+    choir(synth, [73, 78, 110], to - 0.6, 0.075, 0.6);
+    boom(synth.moved({ later: from }), 40, 0.9, 0.7);
+    for (let at = from; at < to; at += every) {
+      const cut = synth.moved({ later: at, side: Math.random() - 0.5, gain: 0.75 });
+      cut.noise({ from: 1800 + 2200 * Math.random(), to: 6500, time: 0.13, attack: 0.02, gain: 0.3, narrow: 1.5 });
+      ring(cut, 1500 + 900 * Math.random(), 0.2, 0.09);
+    }
+    synth.noise({ from: 900, to: 9000, time: 0.35, attack: 0.06, gain: 0.6, narrow: 1, delay: to - 0.05 });
+    catastrophe(synth, to, 0.85, 38);
+    for (let i = 0; i < 12; i++) synth.tone({ from: 2200 + 2600 * Math.random(), time: 0.25, gain: 0.05, delay: to + 0.1 + 0.9 * Math.random() });
+  },
+  skycleave(synth) {
+    rise(synth, 110, 440, 1.3, 0.14, 0.2);
+    // A breath of silence, one clear note, and the cut.
+    ring(synth.moved({ later: 1.85 }), 2093, 0.8, 0.16);
+    const cut = synth.moved({ later: skycleave.at });
+    cut.noise({ from: 9000, to: 700, time: 0.7, attack: 0.005, gain: 0.85, narrow: 0.7 });
+    ring(cut, 880, 2.6, 0.3);
+    ring(cut, 1318, 2, 0.16);
+    catastrophe(synth, skycleave.at + 0.12, 0.8, 36);
+    for (const later of [0.3, 0.42, 0.54, 0.7]) synth.noise({ from: 5000, to: 1200, time: 0.2, gain: 0.35, narrow: 1.2, delay: skycleave.at + later });
+  },
+  singularity(synth) {
+    const { from, to } = singularity;
+    rise(synth, 220, 55, 1.4, 0.14, 0.3);
+    boom(synth.moved({ later: from }), 30, 1.4, 0.7);
+    const time = to - from;
+    synth.tone({ from: 41, to: 62, time: 0.3, attack: 1, hold: time - 1.2, gain: 0.34, type: 'sawtooth', delay: from });
+    synth.noise({ from: 200, to: 1500, time: 0.2, attack: time - 0.3, gain: 0.4, narrow: 1.2, delay: from });
+    rubble(synth.moved({ later: from + 0.3 }), 30, time - 0.8, 0.3);
+    synth.tone({ from: 200, to: 2600, time: 0.04, attack: 0.3, gain: 0.2, delay: to - 0.35 });
+    catastrophe(synth, to, 0.95, 28);
+  },
+  explosion(synth) {
+    const { at } = explosion;
+    // One bell for each circle.
+    [196, 233, 294, 349, 392, 466].forEach((pitch, i) => ring(synth.moved({ later: 0.4 + i * 0.4 }), pitch, 1.6, 0.13));
+    choir(synth, [98, 117, 147, 196], at - 0.6, 0.06, 0.4);
+    rise(synth, 60, 520, at - 1.3, 0.2, 1);
+    catastrophe(synth, at + 0.05, 1.1, 27);
+    boom(synth.moved({ later: at + 0.3 }), 24, 2.4, 0.8);
+    rubble(synth.moved({ later: at + 0.5 }), 30, 2.4, 0.4);
+    synth.noise({ from: 700, to: 300, time: 2, attack: 0.6, gain: 0.25, narrow: 0.7, delay: at + 0.6 });
+  },
+  zenith(synth) {
+    const { at } = zenith;
+    choir(synth, [131, 165, 196, 262], at - 0.4, 0.06, 0.3);
+    notes(synth.moved({ later: 0.6 }), [523, 659, 784, 1047, 1319, 1568], 0.32, 1.2, 0.08);
+    rise(synth, 70, 280, at - 1.4, 0.16, 1.1);
+    catastrophe(synth, at, 0.95, 33);
+    notes(synth.moved({ later: at + 0.4 }), [1047, 1319, 1568, 2093], 0.09, 1.2, 0.09);
+  },
+  lifewind(synth) {
+    const { at } = lifewind;
+    synth.noise({ from: 300, to: 1400, time: 2.6, attack: 1.4, hold: 1, gain: 0.4, narrow: 0.9, delay: 0.3 });
+    choir(synth, [196, 247, 294, 392], 4.6, 0.055, 0.6);
+    boom(synth.moved({ later: at }), 58, 0.8, 0.4);
+    [392, 494, 587, 784, 988, 1175, 1568].forEach((from, i) => synth.tone({ from, time: 1.3, attack: 0.01, gain: 0.1, delay: at + i * 0.09 }));
+    ring(synth.moved({ later: at }), 1175, 2, 0.1);
+  },
   swingHammer(synth) {
     synth.noise({ from: 380, to: 160, time: 0.16, attack: 0.03, gain: 0.401, narrow: 1.4 });
   },

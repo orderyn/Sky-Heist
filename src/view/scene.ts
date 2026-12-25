@@ -26,6 +26,7 @@ import { type Circle, middleOf, mostHurt } from '../sim/fight';
 import type { Way } from '../sim/paths';
 import type { Boss } from '../sim/bosses';
 import { type Role, ROLES, roleIn } from '../sim/roles';
+import type { Spell } from '../sim/specials';
 import { type Attack, isBlowing, type Strike } from '../sim/warden';
 import { radians, STEP, tuning } from '../tuning';
 import { FollowCamera, type Look, type Room } from './camera';
@@ -45,6 +46,8 @@ import { Sharpness } from './sharpness';
 import { Shield } from './shield';
 import { type Kind, Shots } from './shots';
 import { Sky, SUN } from './sky';
+import { Overlay } from './overlay';
+import { SpecialEffects } from './specials';
 import { Spectacle } from './spectacle';
 import { Stones, WARD } from './stones';
 import { WEAK, WeakMark } from './weak-mark';
@@ -103,6 +106,8 @@ export interface Picture {
   place: Point;
   /** Whether time stands still for the boss. */
   isStopped: boolean;
+  /** The special skills that are under way. */
+  spells: Spell[];
 }
 
 /** How this player looks at it. */
@@ -184,6 +189,8 @@ export class SceneView {
   private readonly guide = new Guide();
   private readonly pings = new PingLights();
   private readonly spectacle = new Spectacle(this.moods.now);
+  private readonly overlay = new Overlay();
+  private readonly specials = new SpecialEffects(this.spectacle, this.overlay, (strength) => this.follow.shake(strength));
   private readonly sharpness = new Sharpness(devicePixelRatio);
   private picture: Picture | undefined;
   private madeRoom: number | undefined;
@@ -237,6 +244,8 @@ export class SceneView {
       this.weakMark.group,
       ...this.heroes.map(({ group }) => group),
       ...this.bursts.map(({ mesh }) => mesh),
+      this.specials.group,
+      this.overlay.mesh,
     );
 
     this.world.add(this.sky.group, this.land.group, this.things.group);
@@ -244,6 +253,9 @@ export class SceneView {
 
     addEventListener('resize', () => this.fitWindow());
     this.fitWindow();
+    // A special skill must not make the picture stop while its shaders are built.
+    if (this.renderer.extensions.has('KHR_parallel_shader_compile')) void this.renderer.compileAsync(this.scene, this.camera);
+    else this.renderer.compile(this.scene, this.camera);
   }
 
   private get giant(): Giant {
@@ -288,6 +300,10 @@ export class SceneView {
         spectacle.sparks(giant.chest(me.at), GOLD, 40, new Vector3(0, 4, 0), 10);
         chips.burst(giant.chest(me.at), STONE, 26, new Vector3(0, 4, 0), 0.26);
         follow.shake(0.35);
+        break;
+      case 'struck':
+        giant.showHurt();
+        chips.burst(giant.chest(me.at), STONE, 5, new Vector3(0, 3, 0), 0.24);
         break;
       case 'phase':
         this.turning.start({ x: 0, y: 0.3, z: 0 });
@@ -581,6 +597,7 @@ export class SceneView {
     if (me.time < changesUntil) this.follow.shake(0.05);
     this.follow.follow(me.at, look, me.state.dashLeft > 0, elapsed, picture.roams ? this.room : undefined);
     this.makeRoom(menuWidth, elapsed);
+    this.drawSpecials(picture, elapsed);
 
     this.drawWorld(picture, elapsed);
     this.drawLairs(picture, elapsed);
@@ -609,6 +626,15 @@ export class SceneView {
     this.chips.update(elapsed);
     this.renderer.render(this.scene, this.camera);
     if (this.sharpness.look(elapsed)) this.fitWindow();
+  }
+
+  /** The special skills also take over the sky, the camera and the edge of the picture. */
+  private drawSpecials({ roams, spells, me, team }: Picture, elapsed: number): void {
+    const { camera, follow, moods, overlay, specials } = this;
+    const effect = specials.draw(roams ? [] : spells, [me, ...team], me.time, camera, elapsed);
+    moods.cover(effect.sky, effect.tint);
+    follow.widen(effect.grand, elapsed);
+    overlay.draw(camera, effect.edge, effect.edgeColor, effect.lines, elapsed);
   }
 
   /** The sky, the light, and everything on the land. */
@@ -645,7 +671,7 @@ export class SceneView {
       }
       const quiet = {
         ...{ attacks: [], strikes: [], arena: this.quietArena, team: [], heading: Math.atan2(z, x), reelsUntil: -Infinity },
-        ...{ changesUntil: -Infinity, eyesOn: undefined, cracks: 0, beaten: false, isStopped: false, weakSpot: undefined },
+        ...{ changesUntil: -Infinity, eyesOn: undefined, cracks: 0, beaten: false, isStopped: false, spells: [], weakSpot: undefined },
       };
       if (ground.group.visible) ground.draw({ ...quiet, me, boss }, elapsed);
       const sight = new Line3(this.follow.sight.start.clone().sub(group.position), this.follow.sight.end.clone().sub(group.position));
