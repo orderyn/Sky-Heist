@@ -98,7 +98,9 @@ describe('the world between the fights', () => {
     const { session } = player;
     expect(session).toMatchObject({ roams: true, boss: 'warden' });
     expect(session.team).toEqual([]);
-    expect(session.player.health).toBe(tuning.roles.healer.health);
+    // The win was worth a level, which counts at once.
+    expect(session.player.stats.level).toBeGreaterThan(1);
+    expect(session.player.health).toBe(session.player.stats.health);
     // The way back to the land is open.
     player.act = () => ({ move: { x: 1, z: 0.0 } });
     const { x, z } = session.place;
