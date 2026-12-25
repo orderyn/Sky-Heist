@@ -31,9 +31,13 @@ const DRIFT = 0.006;
 
 const UP = new Vector3(0, 1, 0);
 
-/** The sky, with islands and clouds all the way round. */
+/** The dome of the sky is this big. It moves along with the camera, so nobody ever gets closer to it. */
+const DOME = 700;
+
+/** The sky, with islands and clouds all the way round the land. */
 export class Sky {
   readonly group = new Group();
+  private readonly heavens = new Group();
   private readonly dome: ShaderMaterial;
   private readonly cloud: ShaderMaterial;
   private readonly star: ShaderMaterial;
@@ -68,10 +72,11 @@ export class Sky {
           #include <colorspace_fragment>
         }`,
     });
-    const dome = new Mesh(new SphereGeometry(200, 24, 24), this.dome);
+    const dome = new Mesh(new SphereGeometry(DOME, 24, 24), this.dome);
     // Last of all, so that only what still shows of it has to be worked out.
     dome.renderOrder = 100;
-    this.group.add(dome);
+    this.heavens.add(dome);
+    this.group.add(this.heavens);
 
     this.star = new ShaderMaterial({
       transparent: true,
@@ -86,23 +91,23 @@ export class Sky {
     const places = Array.from({ length: 260 }, () => {
       const [angle, up] = [random() * Math.PI * 2, 0.16 + 0.84 * random()];
       const out = Math.sqrt(1 - up * up);
-      return [Math.cos(angle) * out * 190, up * 190, Math.sin(angle) * out * 190];
+      return [Math.cos(angle) * out, up, Math.sin(angle) * out].map((part) => part * DOME * 0.95);
     });
     stars.setAttribute('position', new Float32BufferAttribute(places.flat(), 3));
     stars.setAttribute('size', new Float32BufferAttribute(places.map(() => random() ** 3), 1));
     const points = new Points(stars, this.star);
     points.renderOrder = -1;
-    this.group.add(points);
+    this.heavens.add(points);
 
     const rock = new MeshLambertMaterial({ vertexColors: true });
     [ruinIsland(), pineIsland()].forEach((shape, kind) => {
-      const COUNT = 6;
+      const COUNT = 8;
       const islands = new InstancedMesh(shape, rock, COUNT);
       for (let i = 0; i < COUNT; i++) {
-        const { x, z } = around(i * 2 + kind, COUNT * 2, 46, 92);
-        const size = mix(3.4, 6.4, random());
+        const { x, z } = around(i * 2 + kind, COUNT * 2, 265, 420);
+        const size = mix(14, 30, random());
         const turn = new Quaternion().setFromAxisAngle(UP, random() * 6);
-        const at = new Vector3(x, mix(-10, 13, random()), z);
+        const at = new Vector3(x, mix(-45, 60, random()), z);
         islands.setMatrixAt(i, new Matrix4().compose(at, turn, new Vector3(size, size, size)));
       }
       this.group.add(islands);
@@ -115,7 +120,7 @@ export class Sky {
           vec4 at = modelMatrix * instanceMatrix * vec4(position, 1.0);
           vUp = normalize(mat3(instanceMatrix) * normal).y;
           vec4 seen = viewMatrix * at;
-          vFar = smoothstep(40.0, 125.0, -seen.z);
+          vFar = smoothstep(120.0, 560.0, -seen.z);
           gl_Position = projectionMatrix * seen;
         }`,
       fragmentShader: `varying float vUp, vFar;
@@ -126,13 +131,13 @@ export class Sky {
           #include <colorspace_fragment>
         }`,
     });
-    const LOW = 40;
+    const LOW = 54;
     const puffs = new InstancedMesh(cloudShape(), this.cloud, LOW + 14);
     for (let i = 0; i < LOW + 14; i++) {
       const isLow = i < LOW;
-      const { x, z } = isLow ? around(i, LOW, 22, 105) : around(i - LOW, 14, 80, 120);
-      const size = isLow ? mix(4, 10, random()) : mix(3, 6, random());
-      const at = new Vector3(x, isLow ? mix(-30, -17, random()) : mix(16, 44, random()), z);
+      const { x, z } = isLow ? around(i, LOW, 150, 430) : around(i - LOW, 14, 170, 460);
+      const size = isLow ? mix(18, 42, random()) : mix(14, 30, random());
+      const at = new Vector3(x, isLow ? mix(-120, -62, random()) : mix(75, 150, random()), z);
       const turn = new Quaternion().setFromAxisAngle(UP, random() * 6);
       puffs.setMatrixAt(i, new Matrix4().compose(at, turn, new Vector3(size * 1.3, size * 0.55, size)));
     }
@@ -140,7 +145,9 @@ export class Sky {
     this.group.add(this.clouds);
   }
 
-  draw({ stars }: Mood, elapsed: number): void {
+  /** `eye` is where the camera is, as seen from the village. */
+  draw({ stars }: Mood, eye: Vector3, elapsed: number): void {
+    this.heavens.position.copy(eye);
     this.star.uniforms.strength!.value = stars;
     this.clouds.rotation.y += DRIFT * elapsed;
   }

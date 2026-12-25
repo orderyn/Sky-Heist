@@ -259,7 +259,7 @@ export class Room {
       ...(lastBreak && { lastBreak }),
       ...(weakSpot && { weakSpot }),
       spells,
-      members: members.map(({ cameAt, ping, hurry, roams, playedAt, seenAt, ...member }) => {
+      members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, ...member }) => {
         const isShown = ping && isFresh(ping, this.clock(now));
         return { ...member, held: now - cameAt, ...(isShown && { ping }) };
       }),

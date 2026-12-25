@@ -90,6 +90,9 @@ export type SessionEvent =
   | { type: 'won' }
   | { type: 'lost' };
 
+/** Where somebody can start in the world. */
+export type Destination = Boss | 'village';
+
 /** How this player stands with the room. */
 export type Standing = 'connecting' | 'in' | 'full' | 'lost';
 
@@ -166,7 +169,7 @@ export class Session {
 
   private pick: RolePick = { number: 0, seat: FIRST_SEAT };
   private bossPick: BossPick = { number: 0, boss: 'warden' };
-  private round = 0;
+  round = 0;
   /** Whether this player is out in the world, where nobody gets hurt. */
   roams = false;
   /** Whoever the places here count from, and where this player goes back to after a fall in the world. */
@@ -393,8 +396,9 @@ export class Session {
   }
 
   /** Puts a player who is out in the world at the bridge to a boss, or back in the village. */
-  travelTo(boss?: Boss): void {
+  travelTo(place: Destination = 'village'): void {
     if (!this.roams) return;
+    const boss = place === 'village' ? undefined : place;
     this.trail.safe = boss ? gatePlace(boss, this.seat) : villagePlace(this.seat);
     comeBack(this.player, toArena(this.home, this.trail.safe), this.home);
     this.player.facing = boss ? { ...SITES[boss].way } : { x: SITES.warden.way.x, z: SITES.warden.way.z };
@@ -402,13 +406,13 @@ export class Session {
     this.events.push({ type: 'arrived', seat: this.seat });
   }
 
-  /** Puts the player in the fight that is on, or out in the world: in the village, near a `boss`, or where they are. */
-  enter(boss?: Boss): void {
+  /** Puts the player in the fight that is on, or out in the world: in the village, near a boss, or where they are. */
+  enter(place?: Destination): void {
     this.away = false;
     const fighting = this.room?.outcome === 'fighting';
     if (!fighting) {
       this.watching = false;
-      this.roam(boss);
+      this.roam(place);
       return;
     }
     const isNew = this.round > this.wants;
@@ -422,13 +426,16 @@ export class Session {
   }
 
   /** The fight is over, and the way out is open again. */
-  private roam(boss?: Boss): void {
-    if (this.roams) return;
+  private roam(place?: Destination): void {
+    if (this.roams) {
+      if (place) this.travelTo(place);
+      return;
+    }
     const { player } = this;
-    const canWalk = this.round > 0 && this.wants === this.round && inPlay(player) && this.room?.outcome === 'won';
+    const canWalk = !place && this.round > 0 && this.wants === this.round && inPlay(player) && this.room?.outcome === 'won';
     this.roams = true;
     this.forgetAttacks();
-    if (!canWalk) return this.travelTo(boss ?? (this.round > 0 && this.wants > 0 ? this.home : undefined));
+    if (!canWalk) return this.travelTo(place ?? (this.round > 0 && this.wants > 0 ? this.home : 'village'));
     this.trail.safe = gatePlace(this.home, this.seat);
     this.heal();
   }

@@ -17,7 +17,21 @@ import { SmallMap } from './map';
 import type { Move } from './moves';
 import { LEAST_LAG, phaseOf } from './results';
 import type { Spot } from './scene';
-import { BOSS_TEXTS, mention, nameOf, namesOf, ROLE_NAMES, SKILL_KEYS, SKILL_NAMES } from './words';
+import { SPECIALS } from '../sim/specials';
+import { apart } from '../sim/arena';
+import { BOSSES } from '../sim/bosses';
+import { LAKE, LANDMARKS, SITES, toArena } from '../sim/world';
+import {
+  BOSS_TEXTS,
+  mention,
+  nameOf,
+  namesOf,
+  ROLE_NAMES,
+  SKILL_KEYS,
+  SKILL_NAMES,
+  SPECIAL_KEYS,
+  SPELL_NAMES,
+} from './words';
 
 /** Gives the place on screen that is `height` metres above somewhere, or where the name of a player goes who stands there. */
 type TagSpot = (at: Place, height?: number) => Spot;
@@ -29,6 +43,16 @@ const CHEST = 4;
 const ABOVE = { pillar: 4.9, hand: 2.95 };
 /** The callout ends this far from the top of the window, in pixels. */
 const CALLOUT_ENDS = 136;
+/** The sign of a boss floats this high above its ground, in metres. */
+const OVER_BOSS = 13;
+/** Places with a name that shows when somebody comes there. */
+const REGIONS = [
+  { ...LANDMARKS.village, name: 'The Village' },
+  { ...LANDMARKS.mill, radius: 14, name: 'The Old Mill' },
+  { ...LANDMARKS.castle, name: 'The Silent Keep' },
+  { ...LANDMARKS.temple, name: 'The Broken Temple' },
+  { ...LAKE, radius: LAKE.radius + 6, name: 'Mirror Lake' },
+];
 
 /** What is on screen during a fight, on top of the 3D scene. */
 export class Hud {
@@ -38,6 +62,8 @@ export class Hud {
   private readonly hints = new Hints();
   /** Whose name and phases the health bar shows. */
   private boss: Boss | undefined;
+  /** The place that the player has been told they are in. */
+  private region: string | undefined;
 
   constructor() {
     setText(find('weak'), `+${tuning.weakSpot.bonus * 100}% damage`);
@@ -67,6 +93,8 @@ export class Hud {
   draw(session: Session, turn: number, tagSpot: TagSpot, elapsed: number): void {
     const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn, weakSpot, boss } = session;
     this.meet(boss);
+    this.hud.classList.toggle('roams', session.roams);
+    this.drawJourney(session, tagSpot);
     const { health, fullHealth: full } = room?.warden ?? { health: 1, fullHealth: 1 };
     setBar(find('warden-health'), health, full);
     find('warden').classList.toggle('shielded', isShielded);
@@ -90,6 +118,14 @@ export class Hud {
     drawSlot(find('second'), player.secondCooldown, SKILL_KEYS[1], isDown);
     find('second').classList.toggle('on', player.frenzyLeft > 0);
     drawSlot(find('dash'), player.dashCooldown, 'Shift', isDown);
+    const { charge } = player;
+    find('charge').style.setProperty('--left', String(charge));
+    find('charge').setAttribute('aria-valuenow', String(Math.floor(charge * 100)));
+    find('specials').classList.toggle('full', charge >= 1 && !isDown);
+    fillList(find('special-slots'), [...SPECIALS[role]], (item, kind) => {
+      setText(item.firstElementChild!, SPECIAL_KEYS[SPECIALS[role].indexOf(kind)]!);
+      setText(item.lastElementChild!, SPELL_NAMES[kind]);
+    });
 
     find('watched').toggleAttribute('hidden', eyesOn !== seat);
     this.map.draw(session, turn, elapsed);
@@ -107,6 +143,9 @@ export class Hud {
       setText(part(row, 'status'), trouble || (away ? 'Away' : standIn ? 'Stand-in' : ''));
       part(row, 'eye').toggleAttribute('hidden', eyesOn !== place);
       setBar(part(row, 'bar'), figure.health, fullHealth(place), figure.guard);
+      const meter = part(row, 'meter');
+      meter.style.setProperty('--left', String(state.charge));
+      meter.classList.toggle('full', state.charge >= 1);
       const waits = [state.skillCooldown, state.secondCooldown];
       row.querySelectorAll<HTMLElement>('.slot').forEach((slot, index) => {
         drawSlot(slot, waits[index]!, SKILL_KEYS[index]!, figure.health === 0);
@@ -138,6 +177,30 @@ export class Hud {
     setText(find('call-job'), call.job);
   }
 
+  /** Out in the world: the signs of the bosses, the name of the place, and what F does here. */
+  private drawJourney(session: Session, tagSpot: TagSpot): void {
+    const { roams, place, boss: home, room } = session;
+    const offer = roams ? offerFor(session) : undefined;
+    find('journey').hidden = !offer;
+    if (offer) {
+      setText(find('journey-title'), offer.title);
+      setText(find('journey-job'), offer.job);
+    }
+    const far = roams ? BOSSES.filter((boss) => apart(place, SITES[boss]) > 45) : [];
+    fillList(find('landmarks'), far, (sign, boss) => {
+      const { name, level } = BOSS_TEXTS[boss];
+      const isOn = room?.outcome === 'fighting' && boss === home;
+      setText(sign.firstElementChild!, `${BOSSES.indexOf(boss) + 1}. ${name}`);
+      setText(sign.lastElementChild!, isOn ? 'Fight in progress' : `${level}, ${Math.round(apart(place, SITES[boss]))} m`);
+      putAbove(sign, tagSpot({ ...toArena(home, SITES[boss]), y: 0 }, OVER_BOSS), 24);
+    });
+
+    if (!roams) this.region = undefined;
+    const region = roams ? REGIONS.find((one) => apart(place, one) < one.radius)?.name : undefined;
+    if (region && region !== this.region) this.say(region, 'place', 2600);
+    if (region) this.region = region;
+  }
+
   /** Call for everything that this player's feet did. */
   move(move: Move): void {
     this.hints.move(move);
@@ -155,6 +218,8 @@ export class Hud {
       const at = stone ? middleOf(stone) : { x: 0, z: 0 };
       this.showBlow(event.damage, tagSpot({ ...at, y: 0 }, stone ? 0.6 * ABOVE[stone.kind] : CHEST));
     }
+    if (event.type === 'spell') this.showSpell(SPELL_NAMES[event.kind], event.seat);
+    if (event.type === 'struck') this.showBlow(event.dealt, tagSpot({ x: 0, y: 0, z: 0 }, CHEST + 1));
     if (event.type === 'shared' && (event.seats.includes(seat) || event.seats.length === 0)) {
       this.say(aboutShare(event.kind, event.seats.length, Math.round(event.share)), '', 2600);
       if (event.seats.length === 0 && player.health > 0) this.flashRed();
@@ -165,6 +230,7 @@ export class Hud {
     if (event.type === 'blocked') this.say('Blocked', 'good');
     if (event.type === 'missed') this.say('Missed', '');
     if (event.type === 'late') this.say('Too late', '');
+    if (event.type === 'shielded') this.say('Nothing can hurt the boss right now', '', 1600);
     if (event.type === 'outOfReach') this.say('Out of reach', '');
     if (event.type === 'revived') this.say('Back up', 'good');
     if (event.type === 'thrown') this.say('Nobody broke the hand', '', 1800);
@@ -267,7 +333,7 @@ export class Hud {
     blow.textContent = String(Math.round(damage));
     blow.style.left = `${x}px`;
     blow.style.top = `${y}px`;
-    blow.style.fontSize = `${Math.round(30 + Math.min(damage, 900) / 18)}px`;
+    blow.style.fontSize = `${Math.round(30 + Math.min(damage, 900) / 18 + Math.min(damage, 4000) / 80)}px`;
     blow.animate(
       [
         { opacity: 1, transform: 'translate(-50%, -50%) scale(1.5)' },
@@ -276,6 +342,22 @@ export class Hud {
         { opacity: 0, transform: 'translate(-50%, -130%)' },
       ],
       { duration: 1300, easing: 'ease-out', fill: 'forwards' },
+    );
+  }
+
+  /** The name of a special skill runs across the screen, in the color of whoever casts it. */
+  private showSpell(name: string, seat: number): void {
+    const sign = find('spell');
+    sign.dataset.seat = String(seat);
+    sign.textContent = name;
+    sign.animate(
+      [
+        { opacity: 0, transform: 'translateX(-60px) skewX(-12deg)' },
+        { opacity: 1, transform: 'translateX(0) skewX(-12deg)', offset: 0.14 },
+        { opacity: 1, transform: 'translateX(8px) skewX(-12deg)', offset: 0.8 },
+        { opacity: 0, transform: 'translateX(50px) skewX(-12deg)' },
+      ],
+      { duration: 1900, easing: 'ease-out' },
     );
   }
 
@@ -356,8 +438,21 @@ function drawSlot(slot: HTMLElement, wait: number, ready: string, isDown: boolea
 const isBeside = (one: Place, other: Place) =>
   Math.hypot(one.x - other.x, one.z - other.z) <= tuning.revive.reach;
 
+/** What F does out in the world right now, if anything. */
+function offerFor({ room, boss, callers, waitingFor, near, nextBoss }: Session): { title: string; job: string } | undefined {
+  if (room?.outcome === 'fighting') return { title: `Your team is fighting the ${BOSS_TEXTS[boss].name}`, job: 'Join the fight' };
+  if (waitingFor.length > 0) return { title: `Waiting for ${namesOf(waitingFor)}`, job: 'Start without them' };
+  if (callers.length > 0) {
+    const verb = callers.length === 1 ? 'calls' : 'call';
+    return { title: `${namesOf(callers)} ${verb} you to the ${BOSS_TEXTS[nextBoss].name}`, job: 'Go with them' };
+  }
+  if (!near) return undefined;
+  const { name, level } = BOSS_TEXTS[near];
+  return { title: `The ${name}, ${level.toLowerCase()}`, job: 'Challenge it' };
+}
+
 /** Something that the player has to know for as long as it lasts. */
-function steadyNote({ standing, room, player, me, team, fighting, waitingFor }: Session): string {
+function steadyNote({ standing, room, player, me, team, fighting, waitingFor, roams }: Session): string {
   if (standing === 'lost') return 'Connection lost. Trying again…';
   // After the last island has fallen, there is nowhere to come back to.
   const comesBack = player.respawnLeft > 0 && room?.outcome !== 'lost';
@@ -369,6 +464,7 @@ function steadyNote({ standing, room, player, me, team, fighting, waitingFor }: 
   }
   const helped = fighting && team.find(({ health, at }) => health === 0 && isBeside(at, me.at));
   if (helped) return `Getting ${mention(helped)} back up`;
-  if (waitingFor.length === 0) return '';
+  // Out in the world, the sign at the top says so.
+  if (waitingFor.length === 0 || roams) return '';
   return `Waiting for ${namesOf(waitingFor)}\nPress Enter to start without them`;
 }

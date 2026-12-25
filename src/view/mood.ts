@@ -21,10 +21,12 @@ export interface Mood {
   bright: number;
   soft: number;
   stars: number;
+  /** Things this far away are lost in the haze, in metres. */
+  far: number;
 }
 
 type Name = { [K in keyof Mood]: Mood[K] extends Color ? K : never }[keyof Mood];
-type Paints = Record<Name, ColorRepresentation> & Pick<Mood, 'bright' | 'soft' | 'stars'>;
+type Paints = Record<Name, ColorRepresentation> & Pick<Mood, 'bright' | 'soft' | 'stars'> & Partial<Pick<Mood, 'far'>>;
 
 const NAMES = [
   'top',
@@ -43,7 +45,7 @@ const NAMES = [
 
 const mood = (paints: Paints): Mood => {
   const colors = Object.fromEntries(NAMES.map((name) => [name, new Color(paints[name])]));
-  return { ...paints, ...colors } as Mood;
+  return { far: 330, ...paints, ...colors } as Mood;
 };
 
 /** The sky over each boss, phase by phase. */
@@ -111,25 +113,32 @@ const VICTORY = mood({
   bright: 2.9, soft: 1.6, stars: 0,
 });
 
+/** A bright day out in the world, far from any boss. */
+const MEADOW = mood({
+  top: 0x1f78cc, middle: 0x5fb4ea, horizon: 0xd8f0fb, haze: 0xb7dcf0, below: 0x9ccbe6, glow: 0xfff4cc,
+  cloudTop: 0xffffff, cloudFoot: 0xbdd8ea, sun: 0xfff0cf, fromAbove: 0xd8ecff, fromBelow: 0x8c9a5c, aura: 0x58e0ff,
+  bright: 3, soft: 1.55, stars: 0, far: 470,
+});
+
 /** The mood of the moment. It moves on slowly. */
 export class Moods {
   readonly now: Mood = mood(SKIES.warden[0]!);
   /** How far the fight was a frame ago. The victory comes after the last phase. */
   private stage = 0;
-  private boss: Boss = 'warden';
+  private boss: Boss | undefined = 'warden';
 
-  /** Moves toward the mood of the fight, or right to the first one when a new fight begins or another boss comes. */
-  update(boss: Boss, phase: number, beaten: boolean, elapsed: number): Mood {
-    const sky = SKIES[boss];
-    const stage = beaten ? sky.length : phase;
-    const isNew = boss !== this.boss || stage < this.stage;
+  /** Moves toward the mood of the fight, or right to the first one when the fight begins anew. Without a boss, it is that of the meadows. */
+  update(boss: Boss | undefined, phase: number, beaten: boolean, elapsed: number): Mood {
+    const sky = boss ? SKIES[boss] : [MEADOW];
+    const stage = !boss ? 0 : beaten ? sky.length : phase;
+    const isNew = boss === this.boss && stage < this.stage;
     const portion = isNew ? 1 : 1 - Math.exp(-1.1 * elapsed);
     this.stage = stage;
     this.boss = boss;
     const to = sky[stage] ?? VICTORY;
     const { now } = this;
     for (const name of NAMES) now[name].lerp(to[name], portion);
-    for (const name of ['bright', 'soft', 'stars'] as const) now[name] += (to[name] - now[name]) * portion;
+    for (const name of ['bright', 'soft', 'stars', 'far'] as const) now[name] += (to[name] - now[name]) * portion;
     return now;
   }
 }

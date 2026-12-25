@@ -81,7 +81,7 @@ const GROWS_FROM = 2;
 const OUT_OF_SIGHT = 45;
 /** The outline of the red tiles. A Shockmark and a Grasp have the color of the player they follow. */
 const RIM = 0xffffff;
-const MOST_RIMS = 200;
+const MOST_RIMS = 420;
 const RIM_WIDTH = 0.15;
 /** The tile of a Grasp turns white for as long as a dash gets the player away. */
 const DASH_NOW = 0xffffff;
@@ -216,7 +216,7 @@ export class Ground {
     this.group.add(middle);
   }
 
-  draw({ strikes, arena, me, team, boss }: Picture, elapsed: number): void {
+  draw({ strikes, arena, me, team, boss }: Pick<Picture, 'strikes' | 'arena' | 'me' | 'team' | 'boss'>, elapsed: number): void {
     const { time } = me;
     this.wind.value += elapsed;
     const { holes, losses, fires } = arena;

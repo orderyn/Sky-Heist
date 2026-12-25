@@ -70,6 +70,14 @@
         <template><span></span></template>
       </div>
       <p id="blow"></p>
+      <p id="spell"></p>
+      <div id="landmarks">
+        <template><p><strong></strong> <span></span></p></template>
+      </div>
+      <p id="journey" class="panel" hidden>
+        <span id="journey-title"></span>
+        <strong><kbd>F</kbd> <span id="journey-job"></span></strong>
+      </p>
       <div id="warden">
         <span id="warden-name"></span>
         <div id="warden-health" class="bar" role="meter" aria-labelledby="warden-name">
@@ -93,6 +101,7 @@
                 <span class="name"></span> <span class="status"></span>
               </p>
               <div class="bar" role="meter" aria-label="Health"></div>
+              <div class="meter"></div>
             </div>
             <span class="slot"></span>
             <span class="slot"></span>
@@ -137,6 +146,12 @@
           <span id="dash" class="slot"></span>
           <small>Dash</small>
         </div>
+        <div id="specials">
+          <div id="charge" class="meter" role="meter" aria-label="Special meter" aria-valuemax="100"></div>
+          <div id="special-slots">
+            <template><p><kbd></kbd> <span></span></p></template>
+          </div>
+        </div>
       </div>
       <p id="no-capture" class="panel" hidden>
         Your browser did not let the game hold on to the mouse, so turning stops at the edge of the
@@ -156,7 +171,7 @@
             <input id="name" type="text" maxlength="16" autocomplete="nickname" spellcheck="false" />
           </label>
           <div id="choice">
-            <div id="bosses" role="group" aria-label="Boss">
+            <div id="places" role="group" aria-label="Where to start">
               <template>
                 <button type="button">
                   <strong class="name"></strong>
@@ -164,7 +179,7 @@
                 </button>
               </template>
             </div>
-            <p id="boss-about"></p>
+            <p id="place-about"></p>
           </div>
           <ul id="roles" aria-label="Roles">
             <template>
@@ -175,6 +190,8 @@
                   <span class="name"></span>
                   <span class="status"></span>
                   <span class="job"></span>
+                  <span class="skill"><kbd></kbd> <span></span></span>
+                  <span class="skill"><kbd></kbd> <span></span></span>
                   <span class="skill"><kbd></kbd> <span></span></span>
                   <span class="skill"><kbd></kbd> <span></span></span>
                 </button>
@@ -222,6 +239,13 @@
               </p>
             </section>
             <section>
+              <h2>A full meter means a special skill</h2>
+              <p>
+                Hits, parries and blocks fill the gold bar. When it is full, pick one of your two special
+                skills. Nothing can hurt you while you cast it.
+              </p>
+            </section>
+            <section>
               <h2>Stand by whoever is down</h2>
               <p>
                 Three seconds in the ring around them gets them back up. The healer needs half that.
@@ -238,6 +262,10 @@
               <dd>Right button</dd>
               <dt>Skills</dt>
               <dd><kbd>E</kbd> <kbd>R</kbd></dd>
+              <dt>Special skills, with a full meter</dt>
+              <dd><kbd>F</kbd> <kbd>G</kbd></dd>
+              <dt>Challenge a boss</dt>
+              <dd><kbd>F</kbd></dd>
               <dt>Move</dt>
               <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
               <dt>Dash</dt>

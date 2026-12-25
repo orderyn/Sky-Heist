@@ -1,7 +1,10 @@
 import {
+  Color,
   DirectionalLight,
   Fog,
+  Group,
   HemisphereLight,
+  Line3,
   PCFShadowMap,
   PerspectiveCamera,
   Scene,
@@ -14,13 +17,18 @@ import type { SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
 import { type Arena, isPartOf, type Loss, type Point, stoneRadius, type Tile } from '../sim/arena';
 import { WARDEN } from '../sim/combat';
+import { groundAt, SITES, thingsNear, toWorld, wayOutOf } from '../sim/world';
+import { createArena } from '../sim/arena';
+import { BOSSES } from '../sim/bosses';
+import { Land } from './land';
+import { Things } from './things';
 import { type Circle, middleOf, mostHurt } from '../sim/fight';
 import type { Way } from '../sim/paths';
 import type { Boss } from '../sim/bosses';
 import { type Role, ROLES, roleIn } from '../sim/roles';
 import { type Attack, isBlowing, type Strike } from '../sim/warden';
 import { radians, STEP, tuning } from '../tuning';
-import { FollowCamera, type Look } from './camera';
+import { FollowCamera, type Look, type Room } from './camera';
 import { STONES } from './colossus';
 import { GLOW } from './cracks';
 import { Chips, Circles, GOLD, Preview, Revivals, Ripples, Shocks, Warnings, Wave } from './effects';
@@ -90,6 +98,11 @@ export interface Picture {
   pings: { seat: number; ping: Ping }[];
   /** Whether the Warden is down for good. */
   beaten: boolean;
+  /** Whether this player is out in the world, and where they are in it. */
+  roams: boolean;
+  place: Point;
+  /** Whether time stands still for the boss. */
+  isStopped: boolean;
 }
 
 /** How this player looks at it. */
@@ -112,7 +125,21 @@ export interface Spot {
   inView: boolean;
 }
 
-/** Draws the island and everyone on it. */
+/** Colors around a player who is this close to a boss are those of that boss, in metres. */
+const REALM = 62;
+/** Around the arena of a boss who is this far away, there is nothing to see of the ground. */
+const TOO_FAR = 260;
+/** Shadows fall this far around the player, and around the middle of a fight. */
+const SHADOWS = 24;
+
+/** The arena of one boss. */
+interface Lair {
+  group: Group;
+  ground: Ground;
+  giant: Giant;
+}
+
+/** Draws the world, the island of the fight, and everyone on it. */
 export class SceneView {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -120,12 +147,17 @@ export class SceneView {
   private readonly sky = new Sky(this.moods.now);
   private readonly sun = new DirectionalLight();
   private readonly air = new HemisphereLight();
-  private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.1, 400);
+  private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.2, 900);
   private readonly follow = new FollowCamera(this.camera);
-  private readonly ground = new Ground();
-  /** The one who is there, and all those who have been. */
+  /** All that is not part of a fight. It counts from the village, while everything else counts from the boss. */
+  private readonly world = new Group();
+  private readonly land = new Land();
+  private readonly things = new Things();
+  /** The boss of this fight, or of the next one. */
   private boss: Boss = 'warden';
-  private readonly giants = new Map([[this.boss, new Giant(this.boss)]]);
+  private readonly lairs = new Map(BOSSES.map((boss): [Boss, Lair] => [boss, createLair(boss)]));
+  /** The ground of the others stays whole. */
+  private readonly quietArena = createArena();
   private readonly shield = new Shield();
   private readonly stones = new Stones();
   private readonly skyfall = new FallingRock('skyfall');
@@ -139,10 +171,10 @@ export class SceneView {
   private readonly bursts = ROLES.map(() => new Wave(GOLD, 3.4, 0.32, 0.5));
   private readonly shocks = new Shocks();
   /** Runs over the whole island when the Warden begins to reel, and when a phase begins. */
-  private readonly opening = new Wave(GOLD, 13, 0.75, 1.3);
-  private readonly turning = new Wave(WARD, 13, 1.1, 1.8);
+  private readonly opening = new Wave(GOLD, 20, 0.9, 1.5);
+  private readonly turning = new Wave(WARD, 20, 1.3, 2);
   /** Runs over the whole island when a healer protects everyone on it. */
-  private readonly protecting = new Wave(0x9fe8ff, 11, 0.6, 1);
+  private readonly protecting = new Wave(0x9fe8ff, 15, 0.7, 1);
   private readonly weakMark = new WeakMark();
   private readonly chips = new Chips();
   private readonly shots = new Shots();
@@ -172,18 +204,18 @@ export class SceneView {
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.04;
     const { camera } = sun.shadow;
-    camera.left = camera.bottom = -17;
-    camera.right = camera.top = 17;
-    camera.far = 70;
+    camera.left = camera.bottom = -SHADOWS;
+    camera.right = camera.top = SHADOWS;
+    camera.far = 95;
 
-    this.scene.fog = new Fog(0, 34, 130);
+    this.scene.fog = new Fog(0, 45, 330);
     this.scene.fog.color = mood.haze;
     this.scene.add(
       sun,
+      sun.target,
       air,
-      this.sky.group,
-      this.ground.group,
-      this.giant.group,
+      this.world,
+      ...[...this.lairs.values()].map(({ group }) => group),
       this.shield.group,
       this.stones.group,
       this.skyfall.group,
@@ -207,25 +239,33 @@ export class SceneView {
       ...this.bursts.map(({ mesh }) => mesh),
     );
 
+    this.world.add(this.sky.group, this.land.group, this.things.group);
+    this.place();
+
     addEventListener('resize', () => this.fitWindow());
     this.fitWindow();
   }
 
   private get giant(): Giant {
-    return this.giants.get(this.boss)!;
+    return this.lairs.get(this.boss)!.giant;
   }
 
-  /** Another boss takes the place of the one who is there. */
-  private meet(boss: Boss): void {
-    if (boss === this.boss) return;
-    this.giant.group.visible = false;
-    this.boss = boss;
-    if (!this.giants.has(boss)) {
-      const giant = new Giant(boss);
-      this.giants.set(boss, giant);
-      this.scene.add(giant.group);
+  /** Puts the world and the arenas where they are as seen from the boss. */
+  private place(): void {
+    const here = SITES[this.boss];
+    this.world.position.set(-here.x, 0, -here.z);
+    for (const [boss, { group }] of this.lairs) {
+      const { x, z } = SITES[boss];
+      group.position.set(x - here.x, 0, z - here.z);
     }
-    this.giant.group.visible = true;
+  }
+
+  /** Another boss is next, so everything counts from there. */
+  private meet({ boss, roams }: Picture): void {
+    if (boss === this.boss) return;
+    this.boss = boss;
+    this.place();
+    if (roams) return;
     this.turning.start({ x: 0, y: 0.3, z: 0 });
     this.spectacle.change(new Vector3(0, 4.5, 0), STONES[boss].light);
   }
@@ -233,7 +273,7 @@ export class SceneView {
   /** Call for everything that happened, with the picture it happened in. */
   react(event: SessionEvent, picture: Picture): void {
     this.picture = picture;
-    this.meet(picture.boss);
+    this.meet(picture);
     const { me, team } = picture;
     const { giant, chips, follow, spectacle } = this;
     switch (event.type) {
@@ -534,20 +574,16 @@ export class SceneView {
   /** Draws one frame. */
   draw(picture: Picture, { look, menuWidth, spot, way, moves }: View, elapsed: number): void {
     this.picture = picture;
-    this.meet(picture.boss);
+    this.meet(picture);
     const { me, team, attacks, circles, arena, changesUntil, strikes } = picture;
     const { sight } = this.follow;
     // The whole island rumbles while the ground changes.
     if (me.time < changesUntil) this.follow.shake(0.05);
-    this.follow.follow(me.at, look, me.state.dashLeft > 0, elapsed);
+    this.follow.follow(me.at, look, me.state.dashLeft > 0, elapsed, picture.roams ? this.room : undefined);
     this.makeRoom(menuWidth, elapsed);
 
-    const mood = this.moods.update(picture.boss, picture.phase, picture.beaten, elapsed);
-    this.sun.intensity = mood.bright;
-    this.air.intensity = mood.soft;
-    this.sky.draw(mood, elapsed);
-    this.ground.draw(picture, elapsed);
-    this.giant.pose(picture, sight, mood.aura, elapsed);
+    this.drawWorld(picture, elapsed);
+    this.drawLairs(picture, elapsed);
     this.shield.draw(picture, elapsed);
     this.stones.draw(picture, sight, elapsed);
     this.skyfall.draw(strikes.find(({ kind }) => kind === 'skyfall'), me.time);
@@ -574,6 +610,70 @@ export class SceneView {
     this.renderer.render(this.scene, this.camera);
     if (this.sharpness.look(elapsed)) this.fitWindow();
   }
+
+  /** The sky, the light, and everything on the land. */
+  private drawWorld({ boss, phase, beaten, roams, place, me }: Picture, elapsed: number): void {
+    const close = BOSSES.find((one) => Math.hypot(place.x - SITES[one].x, place.z - SITES[one].z) < REALM);
+    const realm = roams ? close : boss;
+    const mood = this.moods.update(realm, realm === boss && (!roams || beaten) ? phase : 0, beaten && realm === boss, elapsed);
+    const { sun, air, scene, camera } = this;
+    sun.intensity = mood.bright;
+    air.intensity = mood.soft;
+    (scene.fog as Fog).far = mood.far;
+    // Shadows follow a traveler in steps, so that their edges do not crawl.
+    const step = (value: number) => (roams ? Math.round(value / 4) * 4 : 0);
+    sun.target.position.set(step(me.at.x), roams ? me.at.y : 0, step(me.at.z));
+    sun.position.copy(SUN).multiplyScalar(1.4).add(sun.target.position);
+    this.sky.draw(mood, camera.position.clone().sub(this.world.position), elapsed);
+    this.land.draw(place, elapsed);
+    this.things.draw(roams ? undefined : boss, elapsed);
+  }
+
+  /** The boss of the fight, and the others, who wait on their own ground and look at whoever comes close. */
+  private drawLairs(picture: Picture, elapsed: number): void {
+    const { me, place, roams } = picture;
+    const { aura } = this.moods.now;
+    for (const [boss, { group, ground, giant }] of this.lairs) {
+      const isRival = boss === this.boss;
+      const [x, z] = [place.x - SITES[boss].x, place.z - SITES[boss].z];
+      const far = Math.hypot(x, z);
+      ground.group.visible = isRival || far < TOO_FAR;
+      if (isRival && (!roams || picture.beaten)) {
+        ground.draw(picture, elapsed);
+        giant.pose(picture, this.follow.sight, aura, elapsed);
+        continue;
+      }
+      const quiet = {
+        ...{ attacks: [], strikes: [], arena: this.quietArena, team: [], heading: Math.atan2(z, x), reelsUntil: -Infinity },
+        ...{ changesUntil: -Infinity, eyesOn: undefined, cracks: 0, beaten: false, isStopped: false, weakSpot: undefined },
+      };
+      if (ground.group.visible) ground.draw({ ...quiet, me, boss }, elapsed);
+      const sight = new Line3(this.follow.sight.start.clone().sub(group.position), this.follow.sight.end.clone().sub(group.position));
+      giant.pose({ ...picture, ...quiet, boss }, sight, isRival ? aura : AURAS[boss], elapsed);
+    }
+  }
+
+  /** What the camera has to keep out of in the world. */
+  private readonly room: Room = {
+    free: (from, back) => {
+      const { boss } = this;
+      const STEPS = 16;
+      for (let i = 2; i <= STEPS; i++) {
+        const at = back.clone().multiplyScalar(i / STEPS).add(from);
+        const place = toWorld(boss, at);
+        const isIn = thingsNear(place.x, place.z).some((thing) => {
+          const isBig = thing.radius > 1.9 && thing.kind !== 'rock';
+          return isBig && at.y < thing.y + thing.height && wayOutOf(thing, place, 0.35);
+        });
+        if (isIn) return Math.max(0.12, (i - 1.4) / STEPS);
+      }
+      return 1;
+    },
+    ground: (at) => {
+      const { x, z } = toWorld(this.boss, at);
+      return groundAt(x, z) ?? -50;
+    },
+  };
 
   /** Everyone sees where to hit for more. */
   private markWeakSpot({ weakSpot, me }: Picture, elapsed: number): void {
@@ -656,6 +756,17 @@ export class SceneView {
     this.renderer.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight;
   }
+}
+
+/** What glows on the bosses while nobody fights them. */
+const AURAS: Record<Boss, Color> = { warden: new Color(0x58e0ff), ember: new Color(0xff8a2a), storm: new Color(0x66ffe0) };
+
+function createLair(boss: Boss): Lair {
+  const group = new Group();
+  const ground = new Ground();
+  const giant = new Giant(boss);
+  group.add(ground.group, giant.group);
+  return { group, ground, giant };
 }
 
 /** A random step of up to `most` metres each way. */

@@ -1,11 +1,23 @@
 import type { MemberUpdate } from '../online/messages';
 import { isInvited, onClaude } from '../online/route';
-import type { Session } from '../online/session';
-import { type Boss, BOSSES } from '../sim/bosses';
+import type { Destination, Session } from '../online/session';
+import { BOSSES } from '../sim/bosses';
 import { ROLES } from '../sim/roles';
 import { fillList, find, part, remember, setIcon, setText } from './dom';
 import { drawResults } from './results';
-import { BOSS_TEXTS, namesOf, ROLE_NAMES, ROLE_TEXTS, SKILL_KEYS, SKILL_NAMES } from './words';
+import { SPECIALS } from '../sim/specials';
+import {
+  BOSS_TEXTS,
+  namesOf,
+  PLACE_TEXTS,
+  ROLE_NAMES,
+  ROLE_TEXTS,
+  SKILL_KEYS,
+  SKILL_NAMES,
+  SPECIAL_KEYS,
+  SPELL_NAMES,
+  SPELL_TEXTS,
+} from './words';
 
 export type ScreenName = 'start' | 'team' | 'paused' | 'won' | 'lost';
 
@@ -15,6 +27,8 @@ export interface Situation {
   withFriends: boolean;
   /** How far the page got in finding the way to the others. */
   route: 'looking' | 'found' | 'none';
+  /** Where the player begins in the world, or nothing for where they are. */
+  goesTo: Destination | undefined;
 }
 
 interface Words {
@@ -39,12 +53,12 @@ export class Screens {
   /** Set while the game is on its way to what the player chose. */
   private busy = false;
 
-  /** Calls back when the player presses the big button on a screen, the one beside it, a role, or a boss. */
+  /** Calls back when the player presses the big button on a screen, the one beside it, a role, or a place. */
   constructor(
     onMain: () => void,
     onOther: () => void,
     private readonly onRole: (seat: number) => void,
-    private readonly onBoss: (boss: Boss) => void,
+    private readonly onPlace: (place: Destination) => void,
   ) {
     this.main.addEventListener('click', () => {
       // Capturing the mouse can take a second, and must not start twice.
@@ -106,24 +120,24 @@ export class Screens {
 
     if (over) drawResults(situation.session);
     if (over || current === 'team') {
-      this.drawBosses(situation.session);
+      this.drawPlaces(situation);
       this.drawTeam(situation);
     }
   }
 
-  private drawBosses({ room, boss, nextBoss }: Session): void {
+  private drawPlaces({ session: { room, boss }, goesTo }: Situation): void {
     // In the middle of a fight, there is no choice left.
     const isFighting = room?.outcome === 'fighting';
-    const chosen = isFighting ? boss : nextBoss;
-    fillList(find('bosses'), [...BOSSES], (button, one) => {
-      button.onclick = () => this.onBoss(one);
+    const chosen = isFighting ? boss : goesTo;
+    fillList(find('places'), ['village', ...BOSSES] as const, (button, one) => {
+      button.onclick = () => this.onPlace(one);
       button.setAttribute('aria-pressed', String(one === chosen));
       (button as HTMLButtonElement).disabled = isFighting && one !== chosen;
-      const { name, level } = BOSS_TEXTS[one];
+      const { name, level } = PLACE_TEXTS[one];
       setText(part(button, 'name'), name);
       setText(part(button, 'level'), level);
     });
-    setText(find('boss-about'), BOSS_TEXTS[chosen].about);
+    setText(find('place-about'), chosen ? PLACE_TEXTS[chosen].about : 'You go on from where you are.');
   }
 
   private get nameField(): HTMLInputElement {
@@ -158,8 +172,10 @@ export class Screens {
       const { job, skills } = ROLE_TEXTS[role];
       setText(part(row, 'job'), job);
       row.querySelectorAll('.skill').forEach((line, index) => {
-        setText(line.firstElementChild!, SKILL_KEYS[index]!);
-        setText(line.lastElementChild!, `${SKILL_NAMES[role][index]} ${skills[index]}`);
+        const kind = SPECIALS[role][index - 2];
+        setText(line.firstElementChild!, kind ? SPECIAL_KEYS[index - 2]! : SKILL_KEYS[index]!);
+        const text = kind ? `${SPELL_NAMES[kind]} ${SPELL_TEXTS[kind]}` : `${SKILL_NAMES[role][index]} ${skills[index]}`;
+        setText(line.lastElementChild!, text);
       });
     });
   }
@@ -182,31 +198,31 @@ function describe(screen: ScreenName, situation: Situation): Words {
     case 'won':
       return {
         title: `You beat the ${name}`,
-        summary: whoIsReady(situation) || 'You can also take on another boss, or try another role.',
-        main: 'Fight again',
+        summary: whoIsReady(situation) || 'The way back is open. Walk on to the next boss, or try another role.',
+        main: situation.goesTo ? 'Go there' : 'Walk on',
         other,
       };
     case 'lost':
       return {
         title: isTeamDown(situation) ? 'Your team went down' : 'The last island fell',
         summary: whoIsReady(situation) || `The ${name} is still standing. You can also try another role.`,
-        main: 'Try again',
+        main: situation.goesTo ? 'Go there' : 'Try again',
         other,
       };
     case 'team':
       return withFriends
         ? { title: 'Your team', other, ...describeTeam(situation) }
         : {
-            title: 'Pick your fight',
-            summary: 'The computer plays the other three.',
-            main: 'Start the fight',
+            title: 'Pick your role',
+            summary: 'The computer plays the other three once a fight begins.',
+            main: 'Enter the world',
             other,
           };
   }
 }
 
 function describeTeam({ session, route }: Situation): Omit<Words, 'title' | 'other'> {
-  const start = 'Start the fight';
+  const start = 'Enter the world';
   if (route === 'none') {
     return {
       summary: 'This page cannot reach other players. Sign in to Claude, or ask to be invited by email.',
@@ -241,7 +257,7 @@ function describeTeam({ session, route }: Situation): Omit<Words, 'title' | 'oth
         };
   }
   if (wants > room.round) {
-    return { summary: 'The fight starts when everyone is ready.', main: 'Back to the island' };
+    return { summary: 'The fight starts when everyone is ready.', main: 'Back to the world' };
   }
   const others = room.members.filter((member) => member.id !== id && !member.cutOff);
   if (others.length === 0) {
@@ -250,8 +266,7 @@ function describeTeam({ session, route }: Situation): Omit<Words, 'title' | 'oth
       main: start,
     };
   }
-  const ready = others.every((member) => member.wants > room.round);
-  return { summary: 'The fight starts when everyone is ready.', main: ready ? start : 'Ready' };
+  return { summary: 'Travel together. Anyone can call the others to a fight when they reach a boss.', main: start };
 }
 
 /** The other way to lose is to run out of ground. */
@@ -265,10 +280,11 @@ function whoIsReady({ session: { room, id } }: Situation): string {
   return `${namesOf(ready)} ${ready.length === 1 ? 'is' : 'are'} ready to go again.`;
 }
 
-function statusOf({ cutOff, wants, seat, away }: MemberUpdate, { room }: Session): string {
+function statusOf({ cutOff, wants, seat, away, roams }: MemberUpdate, { room }: Session): string {
   if (cutOff || !room) return 'Away';
   if (wants > room.round) return 'Ready';
-  if (room.outcome !== 'fighting' || wants < room.round) return 'Not ready';
+  if (roams) return 'Exploring';
+  if (room.outcome !== 'fighting' || wants < room.round) return 'In the menu';
   const { health } = room.fighters[seat]!;
   return away ? 'In the menu' : health === 0 ? 'Down' : 'Fighting';
 }

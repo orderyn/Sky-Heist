@@ -2,8 +2,8 @@ import { Controls } from './input/controls';
 import { capturePointer } from './input/pointer';
 import { type Line, LocalLine, SlowLine } from './online/line';
 import { findRoute, forgetRoom, isInvited } from './online/route';
-import { Session } from './online/session';
-import { type Boss, BOSSES } from './sim/bosses';
+import { type Destination, Session } from './online/session';
+import { BOSSES } from './sim/bosses';
 import { ROLES } from './sim/roles';
 import { Sound } from './sound/sound';
 import { wayOut } from './view/danger';
@@ -25,16 +25,17 @@ const hud = new Hud();
 const sound = new Sound();
 const moves = new Moves();
 const controls = new Controls();
-const screens = new Screens(mainAction, otherAction, pickRole, pickBoss);
+const screens = new Screens(mainAction, otherAction, pickRole, pickPlace);
 const tagSpot: SceneView['tagSpot'] = (at, height) => scene.tagSpot(at, height);
 
 /** The role the player picked last, also on earlier visits. */
 let favorite = ROLES.findIndex((role) => role === recall('role'));
 if (favorite < 0) favorite = ROLES.indexOf('dps');
-/** The boss the player picked last. */
-let rival = BOSSES.find((boss) => boss === recall('boss')) ?? 'warden';
-
-const now: Situation = { session: alone(), withFriends: false, route: 'found' };
+const now: Situation = {
+  ...{ session: alone(), withFriends: false, route: 'found' },
+  /** Where the player begins, or nothing for right where they are. */
+  goesTo: [...BOSSES, 'village' as const].find((place) => place === recall('place')) ?? 'village',
+};
 /** The clock for playing alone, in ms. It stops while the menu is open. */
 let ownTime = 0;
 /** True while no menu is open. */
@@ -63,7 +64,6 @@ function withTestLag(line: Line): Line {
 function openSession(id: string, line: Line): Session {
   const session = new Session(id, withTestLag(line));
   session.pickRole(favorite);
-  session.pickBoss(rival);
   return session;
 }
 
@@ -77,10 +77,13 @@ function pickRole(seat: number): void {
   now.session.pickRole(seat);
 }
 
-function pickBoss(boss: Boss): void {
-  rival = boss;
-  store('boss', boss);
-  now.session.pickBoss(boss);
+function pickPlace(place: Destination): void {
+  // Another click on the same one takes it back, for whoever is already out there.
+  const canStay = now.session.round > 0 || now.session.roams;
+  now.goesTo = place === now.goesTo && canStay ? undefined : place;
+  store('place', place);
+  // Friends see their next boss change, so for them it takes a challenge.
+  if (place !== 'village' && !now.withFriends) now.session.pickBoss(place);
 }
 
 function use(session: Session, withFriends: boolean): void {
@@ -89,6 +92,11 @@ function use(session: Session, withFriends: boolean): void {
   now.withFriends = withFriends;
   resultsSeen = false;
   faceWarden();
+}
+
+/** Turns the view the way the player looks. */
+function faceAhead(): void {
+  controls.face(now.session.player.facing);
 }
 
 /** Turns the view to the middle of the island. */
@@ -138,10 +146,23 @@ async function play(): Promise<void> {
     return;
   }
   find('no-capture').hidden = captured;
-  session.enter();
+  // Whoever lost a fight wants the next try at once.
+  const again = screens.current === 'lost' && !now.goesTo;
+  session.enter(now.goesTo);
+  if (again) session.challenge();
+  now.goesTo = undefined;
   controls.listen(true);
   screens.show(undefined);
   playing = true;
+}
+
+/** Goes to the fight that is on, or says yes to one, or calls for one. */
+function answer(): void {
+  const { session } = now;
+  if (session.room?.outcome === 'fighting') session.enter();
+  else if (session.wants > session.round) session.hurry = session.waitingFor.length > 0;
+  else if (session.callers.length > 0) session.join();
+  else if (session.near) session.challenge(session.near);
 }
 
 function openMenu(screen: ScreenName): void {
@@ -169,6 +190,7 @@ addEventListener('keydown', ({ code, repeat }) => {
   // With the mouse captured, the browser handles Esc itself.
   if (code === 'Escape') pause();
   if (code === 'Enter' && playing && now.session.waitingFor.length > 0) now.session.hurry = true;
+  if (code === 'KeyF' && playing && !repeat && now.session.roams) answer();
   if (code === 'KeyQ' && playing && !repeat) now.session.pointOut(controls.read());
 });
 // A link to another room only changes the end of the address, which loads nothing by itself.
@@ -232,6 +254,7 @@ function frame(time: number): void {
     if (event.type === 'began') resultsSeen = false;
     const mine = 'seat' in event && event.seat === session.me.seat;
     if (mine && event.type === 'returned') faceWarden();
+    if (mine && event.type === 'arrived') faceAhead();
     scene.react(event, session);
     hud.react(event, mine, session, tagSpot);
     sound.react(event, session);
@@ -277,7 +300,8 @@ function followRounds(elapsed: number): void {
     else screens.show(outcome);
   }
   if (outcome !== 'fighting' || session.wants >= round) return;
-  if (playing) session.enter();
+  // Somebody out in the world can finish what they are doing first.
+  if (playing && !session.roams) session.enter();
   else if (screens.current === 'won' || screens.current === 'lost') screens.show('team');
 }
 

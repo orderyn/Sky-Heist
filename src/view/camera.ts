@@ -22,6 +22,12 @@ export const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 export const gapTo = (line: Line3, point: Vector3) =>
   line.closestPointToPoint(point, true, new Vector3()).distanceTo(point);
 
+/** What the camera has to keep out of. */
+export interface Room {
+  free(from: Vector3, back: Vector3): number;
+  ground(at: Vector3): number;
+}
+
 /** Follows one player from behind. */
 export class FollowCamera {
   /** Runs from the camera to the player. Whatever stands in it hides them. */
@@ -29,6 +35,7 @@ export class FollowCamera {
   private height = 0;
   private shaking = 0;
   private rush = 0;
+  private portion = 1;
 
   constructor(private readonly camera: PerspectiveCamera) {}
 
@@ -37,7 +44,11 @@ export class FollowCamera {
     if (!lessMotion.matches) this.shaking = Math.max(this.shaking, strength);
   }
 
-  follow(player: Place, look: Look, isDashing: boolean, elapsed: number): void {
+  /**
+   * `room` tells how much of the way back from a place to the camera is free,
+   * from 0 to 1, and how high the ground is there.
+   */
+  follow(player: Place, look: Look, isDashing: boolean, elapsed: number, room?: Room): void {
     this.rush = mix(this.rush, isDashing && !lessMotion.matches ? RUSH : 0, 1 - Math.exp(-(isDashing ? 18 : 7) * elapsed));
     this.camera.fov = tuning.camera.fieldOfView + this.rush;
     // Jumps move the view less than the player, and it never drops far below the island.
@@ -48,12 +59,18 @@ export class FollowCamera {
     const x = Math.cos(look.turn);
     const z = Math.sin(look.turn);
     const pivotY = this.height + PIVOT_HEIGHT;
+    const back = new Vector3(-x * flat, Math.sin(look.tilt), -z * flat).multiplyScalar(CAMERA_DISTANCE);
+    const free = room?.free(new Vector3(player.x, pivotY, player.z), back) ?? 1;
+    // It moves in at once, and back out slowly.
+    this.portion = free < this.portion ? free : mix(this.portion, free, 1 - Math.exp(-4 * elapsed));
+    back.multiplyScalar(this.portion);
     const jolt = () => (Math.random() - 0.5) * 2 * this.shaking;
     this.camera.position.set(
-      player.x - x * flat * CAMERA_DISTANCE + jolt(),
-      pivotY + Math.sin(look.tilt) * CAMERA_DISTANCE + jolt(),
-      player.z - z * flat * CAMERA_DISTANCE + jolt(),
+      player.x + back.x + jolt(),
+      pivotY + back.y + jolt(),
+      player.z + back.z + jolt(),
     );
+    if (room) this.camera.position.y = Math.max(this.camera.position.y, room.ground(this.camera.position) + 0.45);
     this.camera.lookAt(player.x, pivotY, player.z);
 
     const { start, end } = this.sight;

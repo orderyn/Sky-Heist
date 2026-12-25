@@ -3,10 +3,11 @@ import { type Role, roleIn } from '../sim/roles';
 import { tuning } from '../tuning';
 import { recall, store } from './dom';
 import type { Move } from './moves';
-import { SKILL_KEYS, SKILL_NAMES } from './words';
+import { SPECIALS } from '../sim/specials';
+import { SKILL_KEYS, SKILL_NAMES, SPECIAL_KEYS, SPELL_NAMES } from './words';
 
 /** What there is to learn, in this order. */
-const LESSONS = ['move', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'] as const;
+const LESSONS = ['move', 'travel', 'special', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'] as const;
 type Lesson = (typeof LESSONS)[number];
 
 /** What to press, which is a mouse button or a key, and what it is good for. */
@@ -43,7 +44,7 @@ const TO_USE_SECOND: Record<Role, string> = {
   healer: 'protect the whole team from the next hits',
 };
 
-type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena' | 'strikes'>;
+type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena' | 'strikes'> & Partial<Pick<Session, 'roams' | 'near'>>;
 
 /** Teaches a new player the keys, one at a time and only until they have used each of them. */
 export class Hints {
@@ -70,6 +71,7 @@ export class Hints {
     if (event.type === 'attacked' && event.target !== undefined) this.learn('attack');
     if (event.type === 'skill') this.learn('skill');
     if (event.type === 'second') this.learn('second');
+    if (event.type === 'special') this.learn('special');
     if (event.type === 'pinged') this.learn('ping');
     if (event.type === 'parried' && this.teachesParry) {
       this.parries += 1;
@@ -88,6 +90,7 @@ export class Hints {
     const { x, z } = me.state.velocity;
     if (Math.hypot(x, z) > tuning.run.speed / 2) this.running += elapsed;
     if (this.running > ENOUGH_RUNNING) this.learn('move');
+    if (situation.near) this.learn('travel');
 
     this.pause = Math.max(0, this.pause - elapsed);
     if (!isCalm || this.pause > 0) return undefined;
@@ -107,8 +110,12 @@ export class Hints {
   }
 }
 
-function isUseful(lesson: Lesson, { me, fighting, room, arena, strikes }: Situation): boolean {
+function isUseful(lesson: Lesson, { me, fighting, room, arena, strikes, roams }: Situation): boolean {
   switch (lesson) {
+    case 'travel':
+      return Boolean(roams);
+    case 'special':
+      return fighting && me.state.charge >= 1;
     case 'attack':
       return fighting;
     case 'skill':
@@ -127,6 +134,12 @@ function isUseful(lesson: Lesson, { me, fighting, room, arena, strikes }: Situat
 
 function hintFor(lesson: Lesson, role: Role): Hint {
   switch (lesson) {
+    case 'travel':
+      return { keys: ['1', '2', '3'], text: 'On the map are the bosses. Follow a road to one' };
+    case 'special': {
+      const [first, second] = SPECIALS[role].map((kind) => SPELL_NAMES[kind]);
+      return { keys: [...SPECIAL_KEYS], text: `Your meter is full. Use ${first} or ${second}` };
+    }
     case 'move':
       return { keys: ['W', 'A', 'S', 'D'], text: 'Move. The mouse turns the view' };
     case 'attack':

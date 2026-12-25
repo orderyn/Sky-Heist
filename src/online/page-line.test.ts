@@ -395,7 +395,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
     spells: Array(4).fill({ id: 99, kind: 'crimsonDomain', seat: 3, startsAt: time, dealt: 1234.5 }),
     members: Array(4).fill({
       ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, bossPicked: 99, wants: 99 },
-      ...{ away: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
+      ...{ away: false, roams: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
       ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
     }),
     fighters: Array(4).fill({ health: 199.99, guard: 39.9, guardUntil: time, revival: 0.123, playedBy: 'standIn', time, state }),

@@ -89,6 +89,7 @@ export interface MemberUpdate {
   bossPicked: number;
   wants: number;
   away: boolean;
+  roams: boolean;
   cutOff: boolean;
   /** The number of the last report that arrived. */
   heard: number;
@@ -364,6 +365,7 @@ const memberRow = row<MemberUpdate>({
   bossPicked: count,
   wants: count,
   away: flag,
+  roams: flag,
   cutOff: flag,
   heard: count,
   echo: count,

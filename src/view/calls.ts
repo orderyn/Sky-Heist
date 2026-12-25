@@ -126,7 +126,8 @@ type Situation = Pick<
   | 'changesUntil'
   | 'reelsUntil'
   | 'nextBigAttack'
->;
+> &
+  Partial<Pick<Session, 'isStopped'>>;
 
 /** What matters comes first. */
 const CALLS = [
@@ -136,6 +137,7 @@ const CALLS = [
   whenGrabbedAt,
   inAChange,
   whileReeling,
+  whileStopped,
   underAStrike,
   atTheStones,
   soon,
@@ -214,6 +216,11 @@ function inAChange({ me, phase, changesUntil, boss }: Situation): Call | undefin
 function whileReeling(situation: Situation): Call | undefined {
   if (!isReeling(situation, situation.me.time)) return undefined;
   return { mood: 'opening', title: `The ${BOSS_TEXTS[situation.boss].name} is reeling`, job: inAnOpening(situation) };
+}
+
+function whileStopped(situation: Situation): Call | undefined {
+  if (!situation.isStopped) return undefined;
+  return { mood: 'opening', title: 'Time stands still', job: 'Attack with all you have' };
 }
 
 /** What someone can add while it lasts. */

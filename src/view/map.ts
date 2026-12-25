@@ -5,10 +5,17 @@ import { isInHole, isPartOf, type Point } from '../sim/arena';
 import { middleOf } from '../sim/fight';
 import { type Role, ROLES, roleIn } from '../sim/roles';
 import { isRed, waveAt } from '../sim/warden';
+import { SITES, toArena } from '../sim/world';
+import { BOSSES } from '../sim/bosses';
 import { tuning } from '../tuning';
+import { BOSS_COLORS, drawWorld } from './world-map';
 
 /** The island from its middle to the edge of the map, in metres. */
-const REACH = 13.4;
+const REACH = 19.8;
+/** Out in the world, the map shows more. */
+const FAR_REACH = 78;
+/** The signs of the bosses stay this far from the edge of the map, in pixels. */
+const MARGIN = 15;
 /** The map is drawn again this often, in seconds. */
 const PAUSE = 1 / 30;
 const CORNER = tuning.tile.width / Math.sqrt(3);
@@ -65,19 +72,24 @@ export class SmallMap {
     if (size === 0) return;
     if (size !== this.size) this.size = canvas.width = canvas.height = size;
 
-    const scale = size / 2 / REACH;
+    const { roams, me: { at: middle } } = session;
+    const scale = size / 2 / (roams ? FAR_REACH : REACH);
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, size, size);
     // The way the player looks goes up, and what is to their right goes right.
     const [cos, sin] = [Math.cos(turn) * scale, Math.sin(turn) * scale];
     context.setTransform(-sin, -cos, cos, -sin, size / 2, size / 2);
-    this.drawGround(session);
-    this.drawWarden(session.heading);
+    if (roams) drawWorld(context, session);
+    else {
+      this.drawGround(session);
+      this.drawWarden(session.heading);
+    }
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const place = ({ x, z }: Point): [number, number] => [
-      (size / 2 - x * sin + z * cos) / ratio,
-      (size / 2 - x * cos - z * sin) / ratio,
-    ];
+    const place = (at: Point): [number, number] => {
+      const [x, z] = roams ? [at.x - middle.x, at.z - middle.z] : [at.x, at.z];
+      return [(size / 2 - x * sin + z * cos) / ratio, (size / 2 - x * cos - z * sin) / ratio];
+    };
+    if (roams) this.drawBosses(session, place, size / ratio);
     this.drawPeople(session, place);
     this.drawPings(session, place);
   }
@@ -141,6 +153,28 @@ export class SmallMap {
     context.lineTo(...at(heading, radius * 0.45));
     context.lineTo(...at(heading - 0.62, radius * 0.86));
     context.fill();
+  }
+
+  /** Those off the map are at its edge, so that everyone knows the way. */
+  private drawBosses({ boss: home, room }: Session, place: (at: Point) => [number, number], size: number): void {
+    const { context } = this;
+    for (const [i, boss] of BOSSES.entries()) {
+      const [x, y] = place(toArena(home, SITES[boss])).map((at) => at - size / 2) as [number, number];
+      const fit = Math.min(1, (size / 2 - MARGIN) / Math.hypot(x, y));
+      const [atX, atY] = [size / 2 + x * fit, size / 2 + y * fit];
+      const isOn = room?.outcome === 'fighting' && boss === home;
+      if (isOn) this.ring(atX, atY, 12 + 6 * ((this.age * 1.3) % 1), COLORS.down, 2.5);
+      context.fillStyle = BOSS_COLORS[boss];
+      this.disc(atX, atY, 11);
+      context.lineWidth = 1.6;
+      context.strokeStyle = '#fff';
+      context.stroke();
+      context.fillStyle = '#14202c';
+      context.font = '700 14px Inter, system-ui, sans-serif';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillText(String(i + 1), atX, atY + 0.5);
+    }
   }
 
   private drawPeople({ me, team }: Session, place: (at: Point) => [number, number]): void {
