@@ -1,11 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { attempt, oneOf, shape, text } from '../src/online/checks';
+import { readChange } from '../src/hero/gear';
 import { readNodes } from '../src/hero/hero';
 import { ROLES } from '../src/sim/roles';
 import type { Heroes } from './heroes';
 
-const MOST_BYTES = 4096;
+/** Enough for a hero with a full bag. */
+const MOST_BYTES = 32_768;
 const KEY = /^Bearer ([\w-]{43})$/;
 /** Addresses of a computer or a network of one's own, where a web server passes on what comes from outside. */
 const OWN = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd]/;
@@ -18,6 +20,7 @@ const readCode = shape({ words: text(200) });
  *
  * - `POST /hero` begins one, `GET /hero` gives it back.
  * - `POST /hero/tree` changes the skill tree of one role.
+ * - `POST /hero/gear` does something with an item, also at the forge.
  * - `POST /hero/open` opens a hero with the four words, and `POST /hero/words` makes new ones.
  *
  * Gives false for any other address.
@@ -68,6 +71,11 @@ async function answer(
       if (!change) return say(400);
       const isDone = heroes.changeTree(id, change.role, change.nodes);
       return say(isDone ? 200 : 409, { hero: heroes.heroOf(id) });
+    }
+    case 'POST /hero/gear': {
+      const change = readChange(body);
+      const result = change && heroes.changeGear(id, change);
+      return result ? say(result.isDone ? 200 : 409, { gear: result.gear }) : say(400);
     }
     case 'POST /hero/words':
       return say(200, { words: await heroes.changeWords(id, key) });

@@ -1,4 +1,6 @@
-import { changeTree, type Hero, newHero, readHero } from '../hero/hero';
+import { changeGear, type GearChange, readGear } from '../hero/gear';
+import { changeTree, type Hero, levelOf, newHero, readHero } from '../hero/hero';
+import { attempt } from './checks';
 import type { Role } from '../sim/roles';
 
 /** Where a browser remembers things between visits. */
@@ -85,10 +87,28 @@ export class Keeper {
     this.save();
     if (!this.hasServer) return true;
     const answer = await this.post('/tree', { role, nodes });
-    if (answer?.status === 200) return true;
+    if (answer?.status === 200) {
+      // Taking nodes back costs shards, and the server knows best how many are left.
+      this.takeGear(answer.body.hero?.gear);
+      this.save();
+      return true;
+    }
     // What the server has may be newer than the change. It counts either way.
     await this.refresh();
     return false;
+  }
+
+  /** Does something with an item. Only the server knows what comes of it, if there is one. */
+  async changeGear(change: GearChange): Promise<boolean> {
+    const { hero } = this;
+    let isDone: boolean;
+    if (this.hasServer) {
+      const answer = await this.post('/gear', change);
+      this.takeGear(answer?.body.gear);
+      isDone = answer?.status === 200;
+    } else isDone = changeGear(hero.gear, levelOf(hero), change, Math.random);
+    this.save();
+    return isDone;
   }
 
   /** Goes on with the hero that has this code. */
@@ -119,6 +139,12 @@ export class Keeper {
     if (note === this.written) return;
     this.written = note;
     this.memory.store('hero', note);
+  }
+
+  /** What the room has said in the meantime may be newer. */
+  private takeGear(sent: unknown): void {
+    const gear = attempt(readGear, sent);
+    if (gear && gear.changes >= this.hero.gear.changes) this.hero.gear = gear;
   }
 
   private take(hero: Hero | undefined): boolean {

@@ -10,7 +10,7 @@ import {
   type Stone,
   worldToGrid,
 } from './arena';
-import { breakerDamage, WARDEN } from './combat';
+import { breakerDamage, takenFrom, WARDEN } from './combat';
 import { drain, inPlay, isExposed, isFree, lose, type PlayerState } from './player';
 import { costOf, type Hit, type Report } from './report';
 import { ROLES, roleIn } from './roles';
@@ -36,7 +36,7 @@ export type PlayedBy = 'person' | 'standIn' | 'nobody';
 /** One of the four on the team, as the fight knows them. */
 export interface Fighter extends PlayerState {
   seat: number;
-  /** What their level and their skill tree make of them. */
+  /** What their level, their skill tree and their equipment make of them. */
   stats: Stats;
   health: number;
   /** Damage that a Barrier still takes for them, and the step on which it is gone. */
@@ -257,8 +257,9 @@ export class Fight {
       case 'dps': {
         const [target = WARDEN] = targets;
         const id = (this.lastBreak?.id ?? 0) + 1;
-        const power = breakerDamage(this.shatter(target, stats.keptCracks)) * stats.skills * backed(stats, behind);
-        const damage = this.hurt(target, power, fighter);
+        const cracks = this.shatter(target, stats.keptCracks);
+        const power = breakerDamage(cracks) * stats.skills * backed(stats, behind);
+        const damage = this.hurt(target, power, fighter, cracks);
         this.lastBreak = { id, seat, target, damage };
         return;
       }
@@ -319,8 +320,9 @@ export class Fight {
       }
       for (const { at, damage } of blowsOf(kind)) {
         if (time !== startsAt + at) continue;
+        const power = stats.damage * stats.specials * (warden.cracks > 0 ? stats.cracked : 1);
         const cracks = kind === 'skycleave' ? this.shatter(WARDEN) : 0;
-        const full = (damage + cracks * skycleave.damagePerCrack) * stats.damage * stats.specials;
+        const full = (damage + cracks * skycleave.damagePerCrack) * power;
         spell.dealt += this.hurtBoss(this.boosted(WARDEN, full), caster);
       }
       if (kind === 'worldbreaker' && isAt(worldbreaker.at)) {
@@ -361,7 +363,7 @@ export class Fight {
     this.revive(free);
 
     for (const { at, from } of this.returningRocks) {
-      if (at === time) this.hurt(WARDEN, tuning.warden.rock.returnDamage, from);
+      if (at === time) this.hurt(WARDEN, tuning.warden.rock.returnDamage * from.stats.returned, from);
     }
     this.returningRocks = this.returningRocks.filter(({ at }) => at > time);
 
@@ -481,7 +483,7 @@ export class Fight {
       strike.share = there.length > 0 ? 0 : tuning.warden.meteor.missed * this.power;
       if (there.length > 0) return;
       this.setFire(strike.id, strike);
-      for (const one of fighters.filter(isExposed)) lose(one, strike.share * one.stats.taken);
+      for (const one of fighters.filter(isExposed)) lose(one, strike.share * takenFrom(kind, one.stats));
       return;
     }
     const { shared, missed } = tuning.warden.skyfall;
@@ -589,9 +591,10 @@ export class Fight {
   }
 
   /** Somebody does this damage. Gives what became of it. */
-  private hurt(target: number, damage: number, by: Fighter): number {
+  private hurt(target: number, damage: number, by: Fighter, cracks = this.find(target)?.cracks ?? 0): number {
     const { seat, stats } = by;
-    const full = this.boosted(target, damage * stats.damage * (target === WARDEN ? 1 : stats.stones));
+    const power = stats.damage * (target === WARDEN ? 1 : stats.stones) * (cracks > 0 ? stats.cracked : 1);
+    const full = this.boosted(target, damage * power);
     if (target !== WARDEN) {
       const stone = this.arena.standingStones.find(({ id }) => id === target);
       if (!stone) return 0;

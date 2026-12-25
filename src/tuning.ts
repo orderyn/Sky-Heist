@@ -237,6 +237,45 @@ export const tuning = {
     bosses: { warden: 5, ember: 12, storm: 20 } as Record<Boss, number>,
   },
 
+  /**
+   * What heroes wear. Everything gets better with the level of the item, from
+   * the share in `first` at level 1 up to the full value at the last level.
+   */
+  gear: {
+    /** The bag holds this many items. */
+    bag: 24,
+    /** What each item is for, in percent: damage or healing, and health. */
+    main: { weapon: 26, helmet: 12, armor: 20, boots: 10, ring: 14, amulet: 10 },
+    first: { main: 0.15, extra: 0.35 },
+    /** The least that an extra value can be, compared to the best one of its level. */
+    worst: 0.6,
+    /** The best of each extra value, in percent. A parry counts in ms, and a dash in hundredths of a second. */
+    extras: {
+      ...{ speed: 10, behind: 15, cracked: 10, skill: 12, special: 12, openings: 12 },
+      ...{ parry: 30, first: 10, second: 10, haste: 8, meter: 10 },
+      ...{ health: 5, fire: 25, falls: 30, rocks: 15, healed: 10, reviving: 20 },
+      ...{ run: 10, dash: 30 },
+    },
+    /** How many extra values each rarity can have, and how many of all drops are like that. */
+    rarities: {
+      normal: { least: 0, most: 0, share: 0.6, shards: 1 },
+      magic: { least: 1, most: 2, share: 0.32, shards: 2 },
+      rare: { least: 3, most: 4, share: 0.08, shards: 6 },
+      unique: { least: 0, most: 0, share: 0, shards: 20 },
+    },
+    /** One in so many small monsters drops something. It lies there for `lasts` seconds, for whoever comes within `reach` metres. */
+    drops: { chance: 0.1, lasts: 180, reach: 1.8, ownWeapon: 0.75 },
+    /** What a win over a boss brings, and after how many wins without a unique item the next one is sure to bring one. */
+    boss: { items: 2, unique: 1 / 8, sureAfter: 11 },
+    /** What the forge takes for its work, in shards. */
+    forge: { swap: 6, add: 10, raise: 15 },
+    /** From above this level, taking back a node of the skill tree costs shards. */
+    takingBack: { freeUntil: 10, shards: 2 },
+    /** No dash ever comes back sooner than this. */
+    soonestDash: 1.2,
+    uniques: { stoneheart: { dash: 3 }, keepersFist: { rocks: 3 } },
+  },
+
   /** What the large nodes of the skill tree do. Those that only add one crack are not in here. */
   large: {
     wideBulwark: 6,

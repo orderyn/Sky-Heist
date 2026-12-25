@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { plainGear } from '../hero/gear';
 import { newHero } from '../hero/hero';
 import { experienceFor, fromBoss, fromMonster } from '../hero/levels';
 import { statsOf } from '../hero/stats';
@@ -11,7 +12,7 @@ import { steps, tuning } from '../tuning';
 import { fullHealthOf } from '../sim/hunt';
 import type { BeastFigure } from './beasts';
 import { readRoomUpdate } from './messages';
-import { type Act, type Connection, goToFight, Network, type Visitor } from './network';
+import { type Act, type Connection, goToFight, type Joining, Network, type Visitor } from './network';
 import { Room } from './room';
 
 const { hunt } = tuning;
@@ -24,7 +25,7 @@ function putAt({ session }: Visitor, { x, z }: Point): void {
 }
 
 /** Somebody out in the world, a few metres from a camp. */
-function visit(network: Network, id: string, role: Role, connection: Connection = {}, camp: Camp = FIRST, far = 10) {
+function visit(network: Network, id: string, role: Role, connection: Joining = {}, camp: Camp = FIRST, far = 10) {
   const visitor = network.join(id, { ...connection, role }, false);
   visitor.session.enter();
   network.run(0.5);
@@ -317,8 +318,63 @@ describe('learning', () => {
       const stats = inFight(network, player.session.seat);
       expect(stats.damage > 1.4).toBe(!isPractice);
       expect(player.session.player.stats).toBe(stats);
-      // The stand-ins are as good as the players are on average, without a tree.
-      expect(inFight(network, 0).health).toBe(isPractice ? 200 : 200 * (1 + 19 * 0.02));
+      // The stand-ins are as good as the players are on average, in normal items and without a tree.
+      const ordinary = statsOf('tank', { level: 20, tree: '', gear: plainGear('tank', 20) }).health;
+      expect(inFight(network, 0).health).toBe(isPractice ? 200 : ordinary);
+      expect(ordinary).toBeGreaterThan(200 * (1 + 19 * 0.02));
     }
+  });
+});
+
+describe('what monsters drop', () => {
+  /** Beats the first camp, with this much luck, and stands still then. */
+  const clear = (network: Network, luck: () => number) => {
+    const player = visit(network, 'An', 'dps', { luck });
+    player.act = fight(true);
+    let rounds = 0;
+    while (player.session.leftIn(0) > 0 && rounds++ < 120) network.run(0.5);
+    player.act = () => ({});
+    network.run(1);
+    return player;
+  };
+
+  it('lies on the ground until the player walks over it, and is put on where nothing was', () => {
+    const network = new Network();
+    const friend = visit(network, 'Binh', 'healer', {}, LAST);
+    const player = clear(network, () => 0.05);
+    const dropped = player.sees('dropped');
+    expect(dropped).toHaveLength(4);
+    const { session } = player;
+    expect(dropped[0]!.drop.item).toMatchObject({ slot: 'weapon', role: 'dps', rarity: 'normal', level: 1 });
+    for (const drop of [...session.drops]) {
+      putAt(player, drop);
+      network.run(0.2);
+    }
+    expect(session.drops).toEqual([]);
+    expect(player.sees('found').map(({ kept }) => kept).sort()).toEqual(['bag', 'bag', 'bag', 'worn']);
+    expect(session.hero.gear.worn).toHaveLength(1);
+    // Everyone gets to know how strong that makes them.
+    network.run(0.5);
+    const { damage } = session.player.stats;
+    expect(damage).toBeGreaterThan(1);
+    expect(friend.session.team.find(({ seat }) => seat === session.seat)!.stats.damage).toBeCloseTo(damage);
+  });
+
+  it('is gone after three minutes', () => {
+    const network = new Network();
+    const player = clear(network, () => 0.05);
+    const { session } = player;
+    putAt(player, villagePlace(0));
+    session.player.position.x += 40;
+    const waiting = session.drops.length;
+    expect(waiting).toBeGreaterThan(0);
+    network.run(tuning.gear.drops.lasts);
+    expect(session.drops).toEqual([]);
+  });
+
+  it('is nothing without luck', () => {
+    const player = clear(new Network(), () => 0.1);
+    expect(player.sees('dropped')).toEqual([]);
+    expect(player.session.hero.gear).toEqual(newHero().gear);
   });
 });

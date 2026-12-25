@@ -7,7 +7,7 @@ import { SPECIALS } from '../sim/specials';
 import { SKILL_KEYS, SKILL_NAMES, SPECIAL_KEYS, SPELL_NAMES } from './words';
 
 /** What there is to learn, in this order. */
-const LESSONS = ['move', 'hunt', 'travel', 'special', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'] as const;
+const LESSONS = ['move', 'bag', 'hunt', 'travel', 'special', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'] as const;
 type Lesson = (typeof LESSONS)[number];
 
 /** What to press, which is a mouse button or a key, and what it is good for. */
@@ -47,7 +47,7 @@ const TO_USE_SECOND: Record<Role, string> = {
   healer: 'protect the whole team from the next hits',
 };
 
-type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena' | 'strikes'> & Partial<Pick<Session, 'roams' | 'near' | 'hunting'>>;
+type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena' | 'strikes'> & Partial<Pick<Session, 'roams' | 'near' | 'hunting' | 'hero'>>;
 
 /** Teaches a new player the keys, one at a time and only until they have used each of them. */
 export class Hints {
@@ -82,6 +82,11 @@ export class Hints {
     }
   }
 
+  /** The player has looked into the bag. */
+  openedBag(): void {
+    this.learn('bag');
+  }
+
   move({ kind }: Move): void {
     if (kind === 'dashed') this.learn('dash');
     if (kind === 'jumped') this.learn('jump');
@@ -114,9 +119,11 @@ export class Hints {
   }
 }
 
-function isUseful(lesson: Lesson, { me, fighting: isInFight, room, arena, strikes, roams, hunting }: Situation): boolean {
+function isUseful(lesson: Lesson, { me, fighting: isInFight, room, arena, strikes, roams, hunting, hero }: Situation): boolean {
   const fighting = isInFight || hunting;
   switch (lesson) {
+    case 'bag':
+      return Boolean(roams) && !hunting && hero !== undefined && hero.gear.worn.length + hero.gear.bag.length > 0;
     case 'hunt':
     case 'travel':
       return Boolean(roams) && !hunting;
@@ -140,6 +147,8 @@ function isUseful(lesson: Lesson, { me, fighting: isInFight, room, arena, strike
 
 function hintFor(lesson: Lesson, role: Role): Hint {
   switch (lesson) {
+    case 'bag':
+      return { keys: ['I'], buttons: ['open-bag-touch'], text: 'See what you wear and what is in your bag' };
     case 'hunt':
       return { keys: [], buttons: [], text: 'Smoke marks a camp of small monsters. Go and fight them' };
     case 'travel':

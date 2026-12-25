@@ -15,7 +15,7 @@ import { NODES, packTree, wayTo } from './tree';
 function toward(role: Role, ...goals: string[]): Build {
   const nodes: number[] = [];
   for (const goal of goals) nodes.push(...wayTo(role, nodes, NODES.find(({ gives }) => gives === goal)!.id));
-  return { level: 30, tree: packTree(nodes) };
+  return { level: 30, tree: packTree(nodes), gear: '' };
 }
 /** When somebody who always wants to dash does so, in seconds. */
 function dashesIn(duel: Duel, seconds: number): number[] {
@@ -26,7 +26,7 @@ function dashesIn(duel: Duel, seconds: number): number[] {
   }
   return all;
 }
-const LEVEL_30 = { level: 30, tree: '' };
+const LEVEL_30 = { level: 30, tree: '', gear: '' };
 const WHOLE = tuning.bosses.warden.health;
 
 describe('a stronger hero', () => {
@@ -166,7 +166,7 @@ describe('small monsters', () => {
       const camp = CAMPS[7]!;
       const wild = new Wild();
       const [{ x, z }] = [camp];
-      const wanderer = wild.add(role, { x: x + 6, z }, { level: camp.level, tree: '' });
+      const wanderer = wild.add(role, { x: x + 6, z }, { level: camp.level, tree: '', gear: '' });
       wanderer.act = fighter(camp, 1, scatter(3), false);
       let count = 0;
       while (wild.hunt.fallen.length < camp.posts.length && count++ < 60) wild.run(1);

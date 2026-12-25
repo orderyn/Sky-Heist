@@ -199,6 +199,30 @@ export const EFFECTS = {
     notes(synth.moved({ later: 0.45 }), [523, 784, 1047], 0.01, 1.6, 0.09, 'sine');
     ring(synth.moved({ later: 0.45 }), 1568, 1.4, 0.08);
   },
+  /** Something falls to the ground. The better it is, the longer it rings. */
+  dropped(synth, strength) {
+    synth.tone({ from: 300, to: 140, time: 0.08, gain: 0.3, type: 'triangle' });
+    ring(synth, 1400 + 500 * strength, 0.3 + 1.1 * strength, 0.1 + 0.1 * strength);
+    const chime = [1047, 1319, 1568, 2093].slice(0, Math.round(4 * strength));
+    notes(synth.moved({ later: 0.06 }), chime, 0.08, 0.9, 0.12, 'triangle');
+  },
+  pickedUp(synth) {
+    synth.noise({ from: 1600, to: 600, time: 0.09, gain: 0.3, narrow: 0.8 });
+    notes(synth.moved({ later: 0.03 }), [659, 988], 0.06, 0.25, 0.13, 'triangle');
+  },
+  /** An item turns into shards. */
+  shattered(synth) {
+    synth.noise({ from: 5200, to: 1800, time: 0.16, gain: 0.32, narrow: 0.7 });
+    notes(synth, [2093, 1760, 2349, 1568], 0.035, 0.22, 0.07);
+  },
+  /** Two blows on an anvil. */
+  forged(synth) {
+    for (const later of [0, 0.19]) {
+      ring(synth.moved({ later }), 930, 0.6, 0.24);
+      synth.moved({ later }).noise({ from: 4200, to: 1200, time: 0.06, gain: 0.4 });
+    }
+    notes(synth.moved({ later: 0.3 }), [784, 1175], 0.07, 0.5, 0.1, 'triangle');
+  },
   hitShield(synth) {
     ring(synth, 1250 + 200 * Math.random(), 0.22, 0.24);
     synth.noise({ from: 5200, time: 0.05, gain: 0.206 });

@@ -28,6 +28,23 @@
       <symbol id="healer" viewBox="0 0 34 34">
         <path d="M14 8h6v6h6v6h-6v6h-6v-6H8v-6h6z" />
       </symbol>
+      <symbol id="helmet" viewBox="0 0 34 34">
+        <path d="M17 6c6 0 9.5 4.5 9.5 10v9.500h-6v-7h-7v7h-6V16C7.5 10.5 11 6 17 6zm-1.3 0h2.600v9h-2.600z" fill-rule="evenodd" />
+      </symbol>
+      <symbol id="armor" viewBox="0 0 34 34">
+        <path d="M11 7l3.5 2.500h5L23 7l6 4-2.5 6-2.5-1v11H10V16l-2.5 1L5 11z" />
+      </symbol>
+      <symbol id="boots" viewBox="0 0 34 34">
+        <path d="M12 6h8v12l6.5 3.500c1 .6 1.5 1.5 1.5 2.500v2H12zM12 27h16v1.800H12z" />
+      </symbol>
+      <symbol id="ring" viewBox="0 0 34 34">
+        <path d="M17 4l4 4-4 4-4-4z" />
+        <circle cx="17" cy="20" r="7.5" fill="none" stroke="currentColor" stroke-width="3" />
+      </symbol>
+      <symbol id="amulet" viewBox="0 0 34 34">
+        <path d="M8 6c0 8 4 12 9 13.500C22 18 26 14 26 6" fill="none" stroke="currentColor" stroke-width="2.4" />
+        <path d="M17 17l4.5 6-4.5 6-4.5-6z" />
+      </symbol>
       <symbol id="eye" viewBox="0 0 24 24">
         <path d="M12 5C6.5 5 2.5 9.3 1 12c1.5 2.7 5.5 7 11 7s9.5-4.3 11-7c-1.5-2.7-5.5-7-11-7zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z" />
         <circle cx="12" cy="12" r="2.2" />
@@ -84,6 +101,9 @@
       <div id="tags">
         <template><span></span></template>
       </div>
+      <div id="loot">
+        <template><span></span></template>
+      </div>
       <div id="help-needed">
         <template>
           <span><i></i><svg class="icon"><use /></svg></span>
@@ -135,10 +155,14 @@
       <div id="overview">
         <canvas id="map"></canvas>
         <p id="hud-lag" hidden></p>
+        <ul id="finds" aria-live="polite"></ul>
       </div>
       <div id="tools">
         <button id="open-menu" type="button" class="plain" aria-label="Menu">
           <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <button id="open-bag-touch" type="button" class="plain" aria-label="Equipment">
+          <svg viewBox="0 0 24 24"><path d="M5 9h14l1 11H4zM9 9V7a3 3 0 0 1 6 0v2M9 13h6" /></svg>
         </button>
         <button id="ping" type="button" class="plain" aria-label="Point something out">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" /><path d="M12 2v6M12 16v6M2 12h6M16 12h6" /></svg>
@@ -199,6 +223,10 @@
 
       <div id="middle">
         <section id="hero" aria-label="Your hero">
+          <div id="spoils" hidden>
+            <span>Dropped for you</span>
+            <ul id="result-items"><template><li></li></template></ul>
+          </div>
           <div class="line">
             <strong id="hero-level"></strong>
             <span id="hero-progress"></span>
@@ -206,6 +234,7 @@
           <div id="hero-bar" class="meter" role="meter" aria-labelledby="hero-progress" aria-valuemax="100"></div>
           <div class="line">
             <button id="open-tree" type="button" class="plain">Skill tree <b id="open-tree-points"></b></button>
+            <button id="open-bag" type="button" class="plain">Equipment <b id="open-bag-better"></b></button>
             <button id="hero-code-button" type="button" class="plain">Your code</button>
           </div>
           <div id="hero-code" hidden>
@@ -324,6 +353,13 @@
               </p>
             </section>
             <section>
+              <h2>Light on the ground means loot</h2>
+              <p>
+                Only you see yours. Walk over it to pick it up. Blue is magic, yellow is rare, and orange is unique, which
+                only bosses drop. The forge in the village makes items better.
+              </p>
+            </section>
+            <section>
               <h2>Stand by whoever is down</h2>
               <p>
                 In a boss fight, three seconds in the ring around them gets them back up. The healer needs half that.
@@ -364,6 +400,8 @@
               <dd><kbd>Space</kbd></dd>
               <dt>Point something out</dt>
               <dd><kbd>Q</kbd></dd>
+              <dt>Equipment</dt>
+              <dd><kbd>I</kbd></dd>
               <dt>Menu</dt>
               <dd><kbd>Esc</kbd></dd>
               <dt>Sound on or off</dt>
@@ -444,7 +482,8 @@
         <div class="scroll">
           <p id="tree-intro">
             Each level and the first win over each boss give you a point, for every role. A point takes a node next to
-            one you have, or next to where your role starts. Taking points back is free for now.
+            one you have, or next to where your role starts. Taking points back is free up to level 10, and costs 2 shards
+            each after that.
           </p>
           <div id="tree-node" role="status">
             <h2 id="tree-name"></h2>
@@ -463,6 +502,97 @@
           <button id="tree-close" type="button">Done</button>
           <button id="tree-clear" type="button" class="plain">Take all back</button>
         </div>
+      </aside>
+    </div>
+
+    <div id="bag" role="dialog" aria-modal="true" aria-labelledby="bag-title" hidden>
+      <div class="board">
+        <div class="line">
+          <h2 id="bag-title"></h2>
+          <div id="bag-roles" role="group" aria-label="Role">
+            <template>
+              <button type="button">
+                <svg class="icon"><use /></svg>
+                <span class="role"></span>
+              </button>
+            </template>
+          </div>
+        </div>
+        <ul id="bag-worn" aria-label="What you wear">
+          <template>
+            <li>
+              <button type="button" class="place"><svg><use /></svg><span class="level"></span></button>
+              <p>
+                <span class="slot-name"></span>
+                <strong class="name"></strong>
+              </p>
+            </li>
+          </template>
+        </ul>
+        <div class="line">
+          <h3>Bag</h3>
+          <span id="bag-count"></span>
+          <strong id="bag-shards"></strong>
+        </div>
+        <ul id="bag-items" aria-label="What you carry">
+          <template>
+            <li><button type="button" class="place"><svg><use /></svg><span class="level"></span></button></li>
+          </template>
+        </ul>
+        <div class="line">
+          <label class="switch">
+            <input id="bag-automatic" type="checkbox" />
+            Break normal and magic items as soon as they drop
+          </label>
+          <button id="bag-clear" type="button" class="plain"></button>
+        </div>
+      </div>
+      <aside>
+        <div class="scroll">
+          <p id="bag-intro">
+            Small monsters and bosses drop items that only you see. Pick one to see what it does. An arrow marks what is
+            better than what you wear. Breaking items gives shards for the forge in the village.
+          </p>
+          <div id="bag-item">
+            <div id="bag-picked" class="card" role="status">
+              <h2 class="name"></h2>
+              <p class="about"></p>
+              <p class="main"></p>
+              <ul><template><li></li></template></ul>
+            </div>
+            <div class="line">
+              <button id="bag-wear" type="button"></button>
+              <button id="bag-break" type="button" class="plain"></button>
+            </div>
+            <div id="bag-forge">
+              <h3>At the forge</h3>
+              <ul id="bag-swaps">
+                <template>
+                  <li><span class="text"></span><button type="button" class="plain"></button></li>
+                </template>
+              </ul>
+              <p id="bag-swap-note"></p>
+              <button id="bag-add" type="button" class="plain"></button>
+              <button id="bag-raise" type="button" class="plain"></button>
+            </div>
+            <div id="bag-before">
+              <h3>You wear now</h3>
+              <div id="bag-worn-now" class="card">
+                <strong class="name"></strong>
+                <p class="about"></p>
+                <p class="main"></p>
+                <ul><template><li></li></template></ul>
+              </div>
+            </div>
+            <p id="bag-far">The forge in the village can make this item better.</p>
+          </div>
+          <div id="bag-sum">
+            <h3>What you wear adds</h3>
+            <ul id="bag-list"><template><li></li></template></ul>
+          </div>
+          <p id="bag-why" role="status"></p>
+        </div>
+        <div class="line"><button id="bag-close" type="button">Done</button></div>
       </aside>
     </div>
 

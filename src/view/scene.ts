@@ -25,7 +25,10 @@ import { monsterIn, type WildSpell } from '../sim/hunt';
 import { groundAt, POSTS, SITES, thingsNear, toArena, toWorld, wayOutOf } from '../sim/world';
 import { createArena } from '../sim/arena';
 import { BOSSES } from '../sim/bosses';
+import type { Drop } from '../hero/haul';
 import { Land } from './land';
+import { RARITY_GLOWS } from './gear-words';
+import { Loot, type LootSign } from './loot';
 import { Camps } from './camps';
 import { MONSTER_COLORS, Monsters } from './monsters';
 import { Things } from './things';
@@ -118,6 +121,8 @@ export interface Picture {
   /** The small monsters, whose places count from the village, and what they do to people. */
   beasts: BeastFigure[];
   beastAttacks: Attack[];
+  /** What lies on the ground for this player. Places count from the village. */
+  drops: Drop[];
   /** How many monsters are left in a camp. */
   leftIn(camp: number): number;
 }
@@ -178,6 +183,7 @@ export class SceneView {
   private readonly things = new Things();
   private readonly camps = new Camps();
   private readonly monsters = new Monsters();
+  private readonly loot = new Loot();
   /** The boss of this fight, or of the next one. */
   private boss: Boss = 'warden';
   private readonly lairs = new Map(BOSSES.map((boss): [Boss, Lair] => [boss, createLair(boss)]));
@@ -264,6 +270,7 @@ export class SceneView {
       this.weakMark.group,
       ...this.heroes.map(({ group }) => group),
       ...this.bursts.map(({ mesh }) => mesh),
+      this.loot.group,
       this.specials.group,
       this.overlay.mesh,
     );
@@ -287,6 +294,11 @@ export class SceneView {
     // It is made again in the new size.
     shadow.map?.dispose();
     shadow.map = null;
+  }
+
+  /** The items on the ground that can be seen, for the signs over them. */
+  get finds(): LootSign[] {
+    return this.loot.signs;
   }
 
   private get giant(): Giant {
@@ -325,6 +337,9 @@ export class SceneView {
         chips.burst(new Vector3(0, 4, 0), STONE, 60, new Vector3(0, 3, 0), 0.4);
         follow.shake(0.5);
         break;
+      case 'found':
+        if (event.from === 'boss') this.loot.win(event.item, me.at);
+        return;
       case 'reeling':
         this.opening.start({ x: 0, y: 0.3, z: 0 });
         spectacle.flash(giant.face, GOLD, 9, 0.35);
@@ -712,6 +727,7 @@ export class SceneView {
     // Out in the world, whoever goes down gets up by themselves.
     this.revivals.draw(roams ? [] : [me, ...team]);
     this.drawHunt(picture, elapsed);
+    this.loot.draw(picture.drops, me.time, (at) => toArena(this.boss, at), this.heightAt, this.spectacle, elapsed);
     this.guide.draw(me.at, way, elapsed);
     this.pings.draw(picture.pings, [me, ...team], arena, me.time);
     this.shots.update(elapsed, this.lightUp);
@@ -875,9 +891,13 @@ export class SceneView {
     const { me, team, strikes, boss, phase, beaten, circles, arena, heading } = picture;
     const figures = [me, ...team];
     for (const move of moves) spectacle.move(move, ROLE_COLORS[roleIn(move.figure.seat)]);
-    for (const { seat, at, state } of figures) {
+    for (const { seat, at, state, stats } of figures) {
       if (state.dashLeft > 0) spectacle.streak(at, ROLE_COLORS[roleIn(seat)], elapsed, seat);
       if (state.frenzyLeft > 0) spectacle.rage(at, elapsed, seat);
+      if (stats.weapon && Math.random() < GLINTS[stats.weapon] * elapsed) {
+        const spot = this.heroes[seat]!.muzzle().add(jitter(0.16));
+        spectacle.flash(spot, RARITY_GLOWS[stats.weapon], 0.55, 0.45);
+      }
     }
     for (const strike of strikes) {
       const { kind, landsAt } = strike;
@@ -930,6 +950,9 @@ export class SceneView {
     this.camera.aspect = innerWidth / innerHeight;
   }
 }
+
+/** How often light runs along a better weapon, in times a second. */
+const GLINTS = { normal: 0, magic: 4, rare: 9, unique: 14 };
 
 const UP = new Vector3(0, 1, 0);
 

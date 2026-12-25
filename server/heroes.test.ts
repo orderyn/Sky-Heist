@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keep, makeUnique } from '../src/hero/gear';
 import { newHero } from '../src/hero/hero';
 import { experienceFor } from '../src/hero/levels';
 import { STARTS } from '../src/hero/tree';
@@ -136,6 +137,19 @@ describe('the heroes', () => {
     expect(later.find(busy.key)).toBeDefined();
   });
 
+  it('keep their items after a restart, and those from before there were any just have none', async () => {
+    const folder = newFolder();
+    const before = start(folder);
+    const { gear: _, ...older } = { ...newHero(), experience: 700 };
+    const [old, rich] = [(await before.begin('a', older))!, (await before.begin('a'))!];
+    before.change(before.find(rich.key)!, (hero) => keep(hero.gear, makeUnique(hero.gear, 'stoneheart', 1), true));
+    stop(before);
+    const after = start(folder);
+    expect(after.heroOf(after.find(old.key)!)).toEqual({ ...newHero(), experience: 700 });
+    expect(after.buildOf(after.find(rich.key)!, 'tank').gear).not.toBe('');
+    expect(after.heroOf(after.find(rich.key)!).gear.worn).toMatchObject([{ unique: 'stoneheart' }]);
+  });
+
   it('are only remembered for now where nothing can be written, and the log says so', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
     const folder = newFolder();
@@ -170,6 +184,13 @@ describe('the web interface', () => {
     const change = { role: 'tank', nodes: [STARTS.tank[1]] };
     expect(await ask('/hero/tree', change, key)).toMatchObject({ status: 200, body: { hero: { trees: { tank: change.nodes } } } });
     expect((await ask('/hero/tree', { role: 'tank', nodes: [STARTS.tank[0], STARTS.tank[1]] }, key)).status).toBe(409);
+    const id = heroes.find(key)!;
+    const helmet = { id: 1, slot: 'helmet', rarity: 'magic', level: 1, extras: [] } as const;
+    heroes.change(id, ({ gear }) => gear.bag.push({ ...helmet, extras: [] }) && (gear.changes += 1));
+    expect(await ask('/hero/gear', { act: 'wear', item: 1 }, key)).toMatchObject({ status: 200, body: { gear: { worn: [helmet], bag: [] } } });
+    expect(await ask('/hero/gear', { act: 'add', item: 1 }, key)).toMatchObject({ status: 409, body: { gear: { shards: 0 } } });
+    expect((await ask('/hero/gear', { act: 'give', item: 1 }, key)).status).toBe(400);
+    expect((await ask('/hero/gear', { act: 'wear', item: 1 })).status).toBe(401);
     expect(await ask('/hero/open', { words })).toMatchObject({ status: 200, body: { hero: { experience: experienceFor(1) } } });
     const fresh = await ask('/hero/words', {}, key);
     expect(readWords(fresh.body.words)).toBe(fresh.body.words);
@@ -182,7 +203,7 @@ describe('the web interface', () => {
       ask('/hero/open', { words: 7 }),
       ask('/hero/open', { words }),
       ask('/hero/open', 'not json'),
-      ask('/hero/open', { words: 'x'.repeat(9000) }),
+      ask('/hero/open', { words: 'x'.repeat(40_000) }),
       ask('/hero/other', undefined, key),
     ];
     expect((await Promise.all(statuses)).map((one) => one.status)).toEqual([401, 401, 401, 400, 400, 400, 404, 400, 413, 404]);

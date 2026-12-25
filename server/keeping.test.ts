@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { keep, makeItem } from '../src/hero/gear';
 import { levelOf } from '../src/hero/hero';
 import { experienceFor } from '../src/hero/levels';
 import { STARTS } from '../src/hero/tree';
@@ -16,6 +17,7 @@ let heroes = new Heroes();
 const rooms = new Rooms(() => true, {
   buildOf: (...asked) => heroes.buildOf(...asked),
   learned: (...asked) => heroes.learned(...asked),
+  change: (id, change) => heroes.change(id, change),
   find: (key: string) => heroes.find(key),
 } as Heroes);
 const server = createServer((request, response) => {
@@ -173,4 +175,26 @@ it('lets the time stand still for somebody who plays alone and rests', async () 
   expect(session.me.time - time).toBeLessThan(120);
   // The clocks of both sides still agree.
   await eventually(() => expect(session.lag).toBeLessThan(60));
+});
+
+it('lets only the server say what somebody finds, and tells only them', async () => {
+  const [keeper, other] = [await visit(), await visit()];
+  const id = heroes.find(keeper.key!)!;
+  heroes.change(id, ({ gear }) => {
+    gear.shards = 6;
+    keep(gear, makeItem(gear, { role: 'dps', level: 1, rarity: 'rare', slot: 'ring' }, Math.random), true);
+  });
+  const an = play(keeper, 'forfinders', 'an0000000').session;
+  const binh = play(other, 'forfinders', 'binh00000').session;
+  // Whoever comes in hears what they have.
+  await eventually(() => expect(an.hero.gear.worn).toHaveLength(1));
+  await eventually(() => expect(binh.team.find(({ seat }) => seat === an.seat)?.stats.damage).toBeGreaterThan(1));
+  expect(binh.hero.gear.worn).toEqual([]);
+  const [ring] = an.hero.gear.worn;
+  expect(await keeper.changeGear({ act: 'swap', item: ring!.id, extra: 0 })).toBe(true);
+  expect(keeper.hero.gear.shards).toBe(0);
+  expect(await keeper.changeGear({ act: 'swap', item: ring!.id, extra: 0 })).toBe(false);
+  expect(await keeper.changeGear({ act: 'takeOff', item: ring!.id })).toBe(true);
+  await eventually(() => expect(binh.team.find(({ seat }) => seat === an.seat)?.stats.damage).toBe(1));
+  expect(heroes.heroOf(id).gear).toEqual(an.hero.gear);
 });

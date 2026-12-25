@@ -13,7 +13,7 @@ export interface Figure {
   seat: number;
   /** Empty for a role that nobody picked. */
   name: string;
-  /** What their level and their skill tree make of them. */
+  /** What their level, their skill tree and their equipment make of them. */
   stats: Stats;
   health: number;
   /** Damage that a Barrier still takes for them. */

@@ -1,4 +1,6 @@
 import type { Build } from '../hero/hero';
+import { PACKED_GEAR } from '../hero/gear';
+import { LETTERS } from '../hero/letters';
 import { PACKED_TREE } from '../hero/tree';
 import { type Cell, type Fire, type Hole, ISLANDS, type Loss, type Point, type Stone } from '../sim/arena';
 import { type Boss, BOSSES, mostPhases } from '../sim/bosses';
@@ -80,7 +82,7 @@ export interface PlayerUpdate {
   roams: boolean;
   /** How strong their hero is in the role they have. A server knows that by itself. */
   build: Build;
-  /** They came to the boss from the menu, so a fight there is for practice, without their level and their tree. */
+  /** They came to the boss from the menu, so a fight there is for practice, without their level, their tree and their equipment. */
   practice: boolean;
   /** When this was sent, in ms on their own clock. The room sends it back, which tells them the lag. */
   sentAt: number;
@@ -217,6 +219,14 @@ export interface RoomUpdate {
 const count = number(0, Number.MAX_SAFE_INTEGER);
 const round = (value: number, digits: number) => Number(value.toFixed(digits));
 
+/** Everything about a player that counts down, in whole steps. */
+const TIMERS = [
+  ...(['dashLeft', 'attackCooldown', 'skillCooldown', 'secondCooldown', 'bulwarkLeft', 'frenzyLeft'] as const),
+  ...(['parryLeft', 'stuckLeft', 'heldLeft', 'respawnLeft', 'castLeft'] as const),
+];
+/** Each timer is sent as two letters, which is enough for more than a minute. */
+const LONGEST_TIMER = LETTERS.length ** 2 - 1;
+
 /** A player's state goes out 20 times a second, so it is sent as a short list of numbers. */
 type PackedState = [
   x: number,
@@ -229,26 +239,21 @@ type PackedState = [
   facing: number,
   /** 1 on the ground, and 2 more for somebody who has been thrown. */
   flags: number,
-  dashLeft: number,
-  attackCooldown: number,
-  skillCooldown: number,
-  secondCooldown: number,
-  bulwarkLeft: number,
-  frenzyLeft: number,
-  parryLeft: number,
-  stuckLeft: number,
-  heldLeft: number,
-  respawnLeft: number,
   charge: number,
-  castLeft: number,
 ];
-const PACKED_LENGTH: PackedState['length'] = 20;
+const PACKED_LENGTH: PackedState['length'] = 9;
 
 /** Just under it, so that it stays the same angle however often it is packed. */
 const HALF_TURN = 3.1415;
 const facingAngle = ({ x, z }: Point) => Math.max(-HALF_TURN, Math.min(HALF_TURN, round(Math.atan2(z, x), 4)));
 
-const packState = ({ position, velocity, facing, ...rest }: PlayerState): PackedState => [
+const packTimer = (left: number) => {
+  const steps = Math.max(0, Math.min(LONGEST_TIMER, Math.ceil(left)));
+  return LETTERS[Math.floor(steps / LETTERS.length)]! + LETTERS[steps % LETTERS.length]!;
+};
+
+/** The numbers come first, and then all timers as one word. */
+const packState = ({ position, velocity, facing, grounded, thrown, charge, ...timers }: PlayerState): [...PackedState, string] => [
   round(position.x, 2),
   round(position.y, 2),
   round(position.z, 2),
@@ -256,46 +261,32 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
   round(velocity.y, 1),
   round(velocity.z, 1),
   facingAngle(facing),
-  Number(rest.grounded) + 2 * Number(rest.thrown),
-  rest.dashLeft,
-  rest.attackCooldown,
-  rest.skillCooldown,
-  rest.secondCooldown,
-  rest.bulwarkLeft,
-  rest.frenzyLeft,
-  rest.parryLeft,
-  rest.stuckLeft,
-  rest.heldLeft,
-  rest.respawnLeft,
-  round(rest.charge, 2),
-  rest.castLeft,
+  Number(grounded) + 2 * Number(thrown),
+  round(charge, 2),
+  TIMERS.map((timer) => packTimer(timers[timer])).join(''),
 ];
 
+const readTimers: Check<Record<(typeof TIMERS)[number], number>> = (value) => {
+  const word = text(2 * TIMERS.length)(value);
+  const digits = Array.from(word, (letter) => LETTERS.indexOf(letter));
+  if (digits.length !== 2 * TIMERS.length || digits.includes(-1)) throw new TypeError();
+  return Object.fromEntries(
+    TIMERS.map((timer, i) => [timer, digits[2 * i]! * LETTERS.length + digits[2 * i + 1]!]),
+  ) as Record<(typeof TIMERS)[number], number>;
+};
+
 const readState: Check<PlayerState> = (value) => {
-  const numbers = list(number(-10_000, 10_000), PACKED_LENGTH)(value);
-  if (numbers.length !== PACKED_LENGTH) throw new TypeError();
-  const [x, y, z, speedX, speedY, speedZ, facing, flags, ...timers] =
-    numbers as PackedState;
-  const [dashLeft, attackCooldown, skillCooldown, secondCooldown, bulwarkLeft, ...more] = timers;
-  const [frenzyLeft, parryLeft, stuckLeft, heldLeft, respawnLeft, charge, castLeft] = more;
+  if (!Array.isArray(value) || value.length !== PACKED_LENGTH + 1) throw new TypeError();
+  const numbers = list(number(-10_000, 10_000), PACKED_LENGTH)(value.slice(0, PACKED_LENGTH));
+  const [x, y, z, speedX, speedY, speedZ, facing, flags, charge] = numbers as PackedState;
   return {
     position: { x, y, z },
     velocity: { x: speedX, y: speedY, z: speedZ },
     facing: { x: Math.cos(facing), z: Math.sin(facing) },
     grounded: flags % 2 === 1,
-    dashLeft,
-    attackCooldown,
-    skillCooldown,
-    secondCooldown,
-    bulwarkLeft,
-    frenzyLeft,
-    parryLeft,
-    stuckLeft,
-    heldLeft,
     thrown: flags >= 2,
-    respawnLeft,
     charge,
-    castLeft,
+    ...readTimers(value[PACKED_LENGTH]),
   };
 };
 
@@ -359,7 +350,7 @@ const packReport = (report: Report): unknown => {
 /* On Claude, no message can be longer than 4 KiB, and whoever runs the room sends both of these. So they have numbers instead of words. */
 
 const bossCode = coded(...BOSSES);
-const buildRow = row<Build>({ level: whole(1, tuning.levels.most), tree: text(PACKED_TREE) });
+const buildRow = row<Build>({ level: whole(1, tuning.levels.most), tree: text(PACKED_TREE), gear: text(PACKED_GEAR) });
 /** What the keystones make of it. */
 const cracks = whole(0, tuning.keystones.deepCracks.most);
 
@@ -382,6 +373,29 @@ const playerRow = row<PlayerUpdate>({
   ping: maybe(pingRow),
 });
 
+/**
+ * The step at which the room update was sent that is being packed or read right
+ * now. Everything else that happens around then counts from there, because a
+ * long game has long numbers.
+ */
+let present = 0;
+const presentStep: Codec<number> = {
+  pack(time) {
+    const sent = round(time, 2);
+    present = Math.floor(sent);
+    return sent;
+  },
+  read(value) {
+    const time = count(value);
+    present = Math.floor(time);
+    return time;
+  },
+};
+const moment: Codec<number> = {
+  pack: (step) => step - present,
+  read: (value) => count(number(-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)(value) + present),
+};
+
 const attackCode = coded(...ATTACKS);
 const strikeCode = coded(...STRIKES);
 const resultCode = coded('hurt', 'parried', 'blocked', 'avoided');
@@ -391,8 +405,8 @@ const attackRow = row<Omit<Attack, 'at' | 'by'>>({
   id: count,
   kind: attackCode,
   target: seat,
-  startsAt: count,
-  landsAt: count,
+  startsAt: moment,
+  landsAt: moment,
   result: maybe(resultCode),
 });
 const strikeRow = row<Omit<Strike, 'lost'>>({
@@ -400,26 +414,26 @@ const strikeRow = row<Omit<Strike, 'lost'>>({
   kind: strikeCode,
   ...cell,
   follows: optional(seat),
-  startsAt: count,
-  landsAt: count,
+  startsAt: moment,
+  landsAt: moment,
   results: many(maybe(resultCode), TEAM_SIZE),
   share: maybe(rounded(number(0, 1000), 1)),
 });
-const holeRow = row<Hole>({ id: count, ...cell, fallsAt: count, growsAt: count });
-const fireRow = row<Fire>({ id: count, ...cell, startsAt: count, endsAt: count });
-const lossRow = row<Loss>({ ring: optional(whole(0, tuning.island.lastRing)), island: optional(whole(0, ISLANDS.length - 1)), fallsAt: count });
+const holeRow = row<Hole>({ id: count, ...cell, fallsAt: moment, growsAt: moment });
+const fireRow = row<Fire>({ id: count, ...cell, startsAt: moment, endsAt: moment });
+const lossRow = row<Loss>({ ring: optional(whole(0, tuning.island.lastRing)), island: optional(whole(0, ISLANDS.length - 1)), fallsAt: moment });
 const stoneRow = row<Stone>({
   id: count,
   kind: coded('pillar', 'hand'),
   ...cell,
-  risesAt: count,
+  risesAt: moment,
   health: rounded(count, 1),
   cracks,
   goneAt: optional(count),
   holds: optional(seat),
 });
-const circleRow = row<Circle>({ id: count, by: seat, follows: bit, x: rounded(place, 2), z: rounded(place, 2), endsAt: count });
-const spellFields = { id: count, kind: spellCode, seat, startsAt: count, dealt: rounded(count, 0) };
+const circleRow = row<Circle>({ id: count, by: seat, follows: bit, x: rounded(place, 2), z: rounded(place, 2), endsAt: moment });
+const spellFields = { id: count, kind: spellCode, seat, startsAt: moment, dealt: rounded(count, 0) };
 const spellRow = row<Spell>(spellFields);
 const health = number(0, 1000);
 const memberRow = row<MemberUpdate>({
@@ -448,7 +462,7 @@ const fighterRow = row<FighterUpdate>({
   lastStand: bit,
   build: buildRow,
   playedBy: coded('person', 'standIn', 'nobody'),
-  time: count,
+  time: moment,
   state: { pack: packState, read: readState },
 });
 
@@ -506,7 +520,8 @@ const hitRow = row<Hit>({ seat, target: targetCode, damage: rounded(count, 0) })
 
 const roomRow = row<RoomUpdate>({
   room: count,
-  time: rounded(count, 2),
+  // This comes before everything that counts from it.
+  time: presentStep,
   boss: bossCode,
   nextBoss: bossCode,
   round: count,

@@ -19,6 +19,7 @@ interface Options {
 /** Leads to a room on a server. When the connection breaks, it makes a new one. */
 export class SocketLine implements Line {
   onMessage: Line['onMessage'] = nobody;
+  onHaul: NonNullable<Line['onHaul']> = nobody;
   private socket: WebSocket | undefined;
   private triedAt = -Infinity;
   private heardAt = -Infinity;
@@ -58,7 +59,10 @@ export class SocketLine implements Line {
     socket.onmessage = ({ data }) => {
       const { clock = () => performance.now() } = this.options;
       this.heardAt = performance.now();
-      this.onMessage(parse(data), clock());
+      const message = parse(data);
+      // Everything about the room comes in a list.
+      if (message && typeof message === 'object' && 'haul' in message) this.onHaul(message.haul);
+      else this.onMessage(message, clock());
     };
     socket.onclose = ({ code }) => {
       if (code === OUTDATED) this.options.onOutdated?.();

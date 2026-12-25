@@ -38,6 +38,6 @@ export class Pad {
       button.classList.toggle('glows', glows.includes(name));
     }
     find('stick').classList.toggle('glows', glows.includes('stick'));
-    find('ping').classList.toggle('glows', glows.includes('ping'));
+    for (const name of ['ping', 'open-bag-touch']) find(name).classList.toggle('glows', glows.includes(name));
   }
 }

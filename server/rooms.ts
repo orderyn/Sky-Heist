@@ -30,6 +30,8 @@ interface Visitor {
   message?: { data: RawData; cameAt: number };
   /** False while they have not answered the last ping. */
   answered: boolean;
+  /** Whether this connection has told them what they have. */
+  knowsHaul: boolean;
 }
 
 interface OpenRoom {
@@ -112,7 +114,7 @@ export class Rooms {
     const { room, visitors } = here;
     // Whoever connects again takes the place of their old connection.
     visitors.get(id)?.socket.terminate();
-    const visitor: Visitor = { id, socket, answered: true };
+    const visitor: Visitor = { id, socket, answered: true, knowsHaul: false };
     visitors.set(id, visitor);
 
     socket.on('message', (data) => {
@@ -162,6 +164,10 @@ export class Rooms {
         const hero = held(player);
         if (hero) heroes.learned(hero, experience, boss);
       },
+      change: (player, change) => {
+        const hero = held(player);
+        return hero === undefined ? undefined : heroes.change(hero, change);
+      },
     };
   }
 
@@ -176,7 +182,13 @@ export class Rooms {
       const update = JSON.stringify(room.update(now));
       for (const visitor of visitors.values()) {
         visitor.message = undefined;
-        if (visitor.socket.bufferedAmount < MOST_WAITING) visitor.socket.send(update);
+        if (visitor.socket.bufferedAmount >= MOST_WAITING) continue;
+        visitor.socket.send(update);
+        // What somebody finds is only their business. A new connection hears all of it.
+        const haul = room.haulFor(visitor.id, !visitor.knowsHaul);
+        if (!haul) continue;
+        visitor.knowsHaul = true;
+        visitor.socket.send(JSON.stringify({ haul }));
       }
       // Nobody waits for somebody who played alone, and whose time does not go on.
       if (visitors.size > 0 || !(room.empty || open.restsSince !== undefined)) continue;

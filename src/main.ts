@@ -19,6 +19,8 @@ import { Moves } from './view/moves';
 import { SceneView } from './view/scene';
 import { type ScreenName, Screens, type Situation } from './view/screens';
 import { TreeScreen } from './view/tree';
+import { BagScreen } from './view/bag';
+import { isAtForge } from './sim/world';
 
 /** How long the end of a fight stays in view before the results, in seconds. */
 const RESULTS_AFTER = { won: 3, lost: 1.5 };
@@ -40,7 +42,7 @@ const screens = new Screens(mainAction, otherAction, pickRole, pickPlace);
 /** The hero that this player goes on with, from the server if it keeps them. */
 const keeper = new Keeper({ recall, store }, onClaude ? undefined : new URL('hero', location.href).href);
 const heroIsHere = keeper.start();
-const heroPanel = new HeroPanel(keeper, openTree, () => {
+const heroPanel = new HeroPanel(keeper, openTree, () => openBag(false), () => {
   // A room only knows the hero that somebody came with.
   if (screens.current !== 'start') location.reload();
 });
@@ -49,6 +51,19 @@ const tree = new TreeScreen({
   change: (role, nodes) => void keeper.changeTree(role, nodes).then((isDone) => isDone || tree.refresh()),
   blocked: () => (now.session.fighting ? 'You can change your tree once the fight is over.' : undefined),
   close: () => {},
+});
+/** Whether the player was out in the world when they opened the bag. */
+let cameFromPlay = false;
+const bag = new BagScreen({
+  hero: keeper.hero,
+  change: (change) => keeper.changeGear(change),
+  blocked: () => (now.session.fighting ? 'You can change your equipment once the fight is over.' : undefined),
+  play: (name) => sound.play(name),
+  close: (resumes) => {
+    // Whoever opened it while playing goes right on.
+    if (resumes && cameFromPlay) void play();
+    cameFromPlay = false;
+  },
 });
 const tagSpot: SceneView['tagSpot'] = (at, height) => scene.tagSpot(at, height);
 
@@ -189,6 +204,22 @@ function openTree(): void {
   tree.open(ROLES[now.session.seat]!);
 }
 
+function openBag(atForge: boolean): void {
+  void keeper.refresh().then(() => bag.refresh());
+  hud.openedBag();
+  bag.open(ROLES[now.session.seat]!, atForge);
+}
+
+/** Opens the bag right out in the world, where time goes on. */
+function openBagHere(): void {
+  const { session } = now;
+  if (!playing || !session.roams) return;
+  cameFromPlay = true;
+  const atForge = isAtForge(session.place);
+  pause();
+  openBag(atForge);
+}
+
 async function meetFriends(): Promise<void> {
   use(alone(), true);
   now.route = 'looking';
@@ -231,6 +262,7 @@ function answer(): void {
   if (session.room?.outcome === 'fighting') session.enter();
   else if (session.wants > session.round) session.hurry = session.waitingFor.length > 0;
   else if (session.callers.length > 0) session.join();
+  else if (session.roams && isAtForge(session.place)) openBagHere();
   else if (session.near) session.challenge(session.near);
 }
 
@@ -268,12 +300,15 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('keydown', ({ code, repeat }) => {
   // With the mouse captured, the browser handles Esc itself.
-  if (code === 'Escape' && !tree.isOpen) pause();
+  if (code === 'Escape' && !tree.isOpen && !bag.isOpen) pause();
+  if (code === 'KeyI' && !repeat && bag.isOpen) bag.close(true);
+  else if (code === 'KeyI' && !repeat) openBagHere();
   if (code === 'Enter' && playing && now.session.waitingFor.length > 0) now.session.hurry = true;
   if (code === 'KeyF' && playing && !repeat) answerByKey();
   if (code === 'KeyQ' && playing && !repeat) now.session.pointOut(controls.read());
 });
 onTap(find('open-menu'), pause);
+onTap(find('open-bag-touch'), openBagHere);
 onTap(find('ping'), () => now.session.pointOut(controls.read()));
 onTap(find('journey'), answer);
 // A link to another room only changes the end of the address, which loads nothing by itself.
@@ -344,9 +379,10 @@ function frame(time: number): void {
 
   session.name = screens.name;
   const events = session.advance(timeOf(time), playing ? readControls : undefined);
-  if (events.some(({ type }) => type === 'learned' || type === 'mastered')) {
+  if (events.some(({ type }) => type === 'learned' || type === 'mastered' || type === 'found')) {
     keeper.save();
     tree.refresh();
+    bag.refresh();
   }
   for (const event of events) {
     if (event.type === 'began') resultsSeen = false;
@@ -378,7 +414,7 @@ function frame(time: number): void {
   scene.draw(session, view, elapsed);
   sound.update(session, { look: controls.look, way, playing }, elapsed);
   hud.show(playing);
-  if (playing) hud.draw(session, controls.look.turn, tagSpot, elapsed);
+  if (playing) hud.draw(session, controls.look.turn, tagSpot, scene.finds, elapsed);
   screens.draw(now);
   if (screens.current) heroPanel.draw(session.seat);
   followRounds(elapsed);

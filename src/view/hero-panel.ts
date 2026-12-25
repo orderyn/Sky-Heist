@@ -2,6 +2,7 @@ import { levelOf, pointsLeft } from '../hero/hero';
 import { progressAt } from '../hero/levels';
 import type { Keeper } from '../online/keeper';
 import { type Role, ROLES } from '../sim/roles';
+import { betterFor } from './bag';
 import { find, setMeter, setText } from './dom';
 
 const number = new Intl.NumberFormat('en');
@@ -14,13 +15,15 @@ export class HeroPanel {
   /** What the player hears about a code that they typed in. */
   private answer = '';
 
-  /** `onTree` opens the skill tree, and `onOther` is for when this browser goes on with another hero. */
+  /** `onTree` opens the skill tree, `onBag` opens the equipment, and `onOther` is for when this browser goes on with another hero. */
   constructor(
     private readonly keeper: Keeper,
     onTree: () => void,
+    onBag: () => void,
     private readonly onOther: () => void,
   ) {
     find('open-tree').addEventListener('click', onTree);
+    find('open-bag').addEventListener('click', onBag);
     find('hero-code-button').addEventListener('click', () => {
       this.code.hidden = !this.code.hidden;
       this.answer = '';
@@ -46,6 +49,9 @@ export class HeroPanel {
     find('open-tree').classList.toggle('some', left > 0);
     setText(find('open-tree-points'), left > 0 ? String(left) : '');
     find('open-tree').title = left > 0 ? `${left} ${left === 1 ? 'point' : 'points'} to spend` : '';
+    const better = betterFor(hero.gear, role);
+    setText(find('open-bag-better'), better > 0 ? String(better) : '');
+    find('open-bag').title = better > 0 ? `${better} better ${better === 1 ? 'item' : 'items'} in your bag` : '';
 
     // Without a server, there is nothing that another device could open.
     find('hero-code-button').hidden = !hasServer;

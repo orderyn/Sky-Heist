@@ -101,7 +101,7 @@ To go back to an older version, stop the updates first. Then find its tag in the
 
 ## The heroes of the players
 
-The game remembers one hero for each player: the level, the first wins over the bosses, and the skill trees. No name, email address or IP address goes with it. The hero belongs to whoever has its key, which the browser of the player keeps, or its code of four words.
+The game remembers one hero for each player: the level, the first wins over the bosses, the skill trees, and the equipment. No name, email address or IP address goes with it. The hero belongs to whoever has its key, which the browser of the player keeps, or its code of four words.
 
 All of them are in one small file in a Docker volume called `sky-warden_heroes`, so they survive updates and `docker compose down`. Only `docker compose down --volumes` deletes them. Once a day the game puts a copy next to the file, and it keeps the last seven.
 

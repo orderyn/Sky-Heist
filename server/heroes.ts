@@ -2,7 +2,8 @@ import { createHash, randomBytes, scrypt } from 'node:crypto';
 import { mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { type Build, buildOf, changeTree, type Hero, learn, newHero, noteWin, readHero } from '../src/hero/hero';
+import { type Gear, type GearChange, changeGear } from '../src/hero/gear';
+import { type Build, buildOf, changeTree, type Hero, learn, levelOf, newHero, noteWin, readHero } from '../src/hero/hero';
 import type { Boss } from '../src/sim/bosses';
 import type { Role } from '../src/sim/roles';
 import { newWords, readWords } from './words';
@@ -168,6 +169,21 @@ export class Heroes {
     one.isChanged = true;
   }
 
+  /** Lets somebody change a hero, and notes that they may have. */
+  change<T>(id: number, change: (hero: Hero) => T): T | undefined {
+    const one = this.load(id);
+    if (!one) return undefined;
+    const { changes } = one.hero.gear;
+    const result = change(one.hero);
+    if (one.hero.gear.changes !== changes) one.isChanged = true;
+    return result;
+  }
+
+  /** Does what a player asks for with their items, and says how they are then, and whether it could be done. */
+  changeGear(id: number, change: GearChange): { isDone: boolean; gear: Gear } | undefined {
+    return this.change(id, (hero) => ({ isDone: changeGear(hero.gear, levelOf(hero), change, Math.random), gear: hero.gear }));
+  }
+
   changeTree(id: number, role: Role, nodes: number[]): boolean {
     const one = this.load(id);
     if (!one || !changeTree(one.hero, role, nodes)) return false;
@@ -202,8 +218,9 @@ export class Heroes {
   /** Forgets who never played, and makes the copy of the day. */
   private tidy(now = Date.now()): void {
     try {
-      const blank = JSON.stringify(newHero());
-      this.run('DELETE FROM heroes WHERE seen < ? AND data = ?', now - FORGET_AFTER, blank);
+      const { gear, ...older } = newHero();
+      // Heroes looked different before there was equipment.
+      for (const blank of [{ ...older, gear }, older]) this.run('DELETE FROM heroes WHERE seen < ? AND data = ?', now - FORGET_AFTER, JSON.stringify(blank));
       if (this.folder && this.areKept) this.copy(join(this.folder, 'copies'), new Date(now).toISOString().slice(0, 10));
     } catch (error) {
       console.error('There is no copy of the heroes for today.', error);

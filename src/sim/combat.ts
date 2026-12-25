@@ -175,8 +175,11 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
     player.heldLeft = around.freed || player.health === 0 ? 0 : player.heldLeft - 1;
     const isOver = player.heldLeft === 0 && !around.freed && player.health > 0;
     if (isOver) {
-      throwOff(player);
-      events.push({ type: 'thrown' });
+      // Whoever cannot be thrown just stays there.
+      if (!player.stats.steady) {
+        throwOff(player);
+        events.push({ type: 'thrown' });
+      }
     }
   }
   player.castLeft = countDown(player.castLeft);
@@ -193,7 +196,7 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   if (player.health > 0 && player.heldLeft === 0 && !player.thrown) makeWay(player.position, around.teammates);
   if (player.position.y < -tuning.fall.depth) {
     player.respawnLeft = steps(tuning.fall.respawnDelay);
-    lose(player, tuning.fall.damage);
+    lose(player, tuning.fall.damage * player.stats.falls);
     events.push({ type: 'fell' });
   }
 
@@ -223,9 +226,9 @@ function placeToReturn({ position, spawn }: Player, { arena, attacks, teammates 
 }
 
 /** What a Gale does to someone: it pushes them away from the Warden, unless a Bulwark stands in between. */
-function windOn({ position, health, ...state }: Player, { attacks, teammates, time }: Surroundings): Point {
+function windOn({ position, health, stats, ...state }: Player, { attacks, teammates, time }: Surroundings): Point {
   const blows = attacks.some(({ kind, landsAt }) => kind === 'gale' && isBlowing(landsAt, time));
-  const isSheltered = [{ ...state, position }, ...teammates].some((one) => shelters(one, position));
+  const isSheltered = stats.steady || [{ ...state, stats, position }, ...teammates].some((one) => shelters(one, position));
   if (!blows || health === 0 || isSheltered) return { x: 0, z: 0 };
   const strength = tuning.warden.gale.push / (Math.hypot(position.x, position.z) || 1);
   return { x: position.x * strength, z: position.z * strength };
@@ -396,7 +399,7 @@ export function settleBlows(player: Player, landing: Attack[], { teammates, powe
     }
     attack.result = 'hurt';
     if (kind === 'grasp') hold(player, attack);
-    lose(player, damageOf(kind, power(attack)) * player.stats.taken);
+    lose(player, damageOf(kind, power(attack)) * takenFrom(kind, player.stats));
     player.sinceHurt = 0;
     return { type: 'hurt', attack, early: canParry(kind) && player.stuckLeft > 0 };
   });
@@ -441,6 +444,10 @@ export function damageOf(kind: AttackKind, power: number): number {
   const attack = tuning.warden[kind];
   return 'damage' in attack ? attack.damage * power : 0;
 }
+
+/** How much of the damage of an attack gets through to somebody. */
+export const takenFrom = (kind: AttackKind, { taken, rocks }: Stats) =>
+  taken * (kind === 'rock' || kind === 'sling' || kind === 'meteor' ? rocks : 1);
 
 /** How much of the meter all of this fills. */
 export function chargeFrom(events: PlayerEvent[], stats: Stats): number {

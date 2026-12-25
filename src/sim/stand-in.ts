@@ -412,7 +412,7 @@ export class StandIn {
 
   /** A direction in which they are still on safe ground after a dash. */
   private wayToDash(): Point | undefined {
-    const far = tuning.dash.distance + SLOW_DOWN;
+    const far = this.player.stats.dashLength + SLOW_DOWN;
     return ALL_AROUND.find((way) =>
       [far / 2, far].every((distance) => {
         const tile = this.groundAt(way, distance);

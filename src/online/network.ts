@@ -20,11 +20,13 @@ export interface Connection {
   loss?: number;
 }
 
-interface Joining extends Connection {
+export interface Joining extends Connection {
   /** The role they ask for. */
   role?: Role;
   /** What they have learned before. */
   hero?: Hero;
+  /** Without this, monsters drop nothing. */
+  luck?: () => number;
 }
 
 export type Act = (visitor: Visitor) => Partial<Actions>;
@@ -48,8 +50,9 @@ export class Visitor {
     /** Clocks on two computers never show the same time. */
     readonly clockAhead: number,
     hero?: Hero,
+    luck = () => 0.99,
   ) {
-    this.session = new Session(id, line, hero);
+    this.session = new Session(id, line, hero, luck);
     this.session.name = id;
   }
 
@@ -87,7 +90,7 @@ export class Network {
   }
 
   /** Connects someone new. They go straight to the next fight unless told to wait. */
-  join(id: string, { lag = 0, jitter = 0, loss = 0, role, hero }: Joining = {}, enter = true): Visitor {
+  join(id: string, { lag = 0, jitter = 0, loss = 0, role, hero, luck }: Joining = {}, enter = true): Visitor {
     let visitor: Visitor;
     // Messages on one connection never overtake each other.
     const latest = { up: 0, down: 0 };
@@ -116,7 +119,7 @@ export class Network {
       rest: () => {},
       close: () => {},
     };
-    visitor = new Visitor(id, line, 5000 + this.random() * 1e6, hero);
+    visitor = new Visitor(id, line, 5000 + this.random() * 1e6, hero, luck);
     this.visitors.push(visitor);
     this.lines.push(line);
     if (role) visitor.session.pickRole(ROLES.indexOf(role));

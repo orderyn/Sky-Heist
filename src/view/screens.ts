@@ -43,7 +43,7 @@ interface Words {
 /** The end of a fight ignores clicks for this long, so that a player who is still attacking does not skip it. */
 const SETTLE_TIME = 600;
 
-const FOR_PRACTICE = 'Going straight there is for practice, without your level and without experience. Walk there for the real fight.';
+const FOR_PRACTICE = 'Going straight there is for practice, without your level and equipment, and with nothing to gain. Walk there for the real fight.';
 
 /** The menus before, between and after fights. */
 export class Screens {
@@ -97,6 +97,7 @@ export class Screens {
     const over = name === 'won' || name === 'lost';
     find('gathering').hidden = name !== 'team' && !over;
     find('results').hidden = !over;
+    if (!over) find('spoils').hidden = true;
     find('help').hidden = over;
     // Whoever starts here gets to them on the next screen.
     find('rules').hidden = name === 'start';

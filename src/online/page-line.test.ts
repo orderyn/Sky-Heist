@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { PACKED_GEAR } from '../hero/gear';
 import { PACKED_TREE } from '../hero/tree';
 import { distanceBetween } from '../math';
 import { scatter } from '../random';
@@ -364,7 +365,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
   const time = 999_999;
   const at = { q: -6, r: -6 };
   const name = '\u{1f98a}'.repeat(16);
-  const BIG = { level: 30, tree: '_'.repeat(PACKED_TREE) };
+  const BIG = { level: 30, tree: '_'.repeat(PACKED_TREE), gear: '_'.repeat(PACKED_GEAR) };
   const state = createPlayer({ x: -10.123, z: -10.123 }, 'dps');
   Object.assign(state.velocity, { x: -12.34, y: -12.34, z: -12.34 });
   Object.assign(state, { attackCooldown: 24, skillCooldown: 600, secondCooldown: 1200, bulwarkLeft: 300, respawnLeft: 180 });

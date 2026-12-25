@@ -244,6 +244,44 @@ function well(): BufferGeometry {
   return plain(shape);
 }
 
+/** An oven with a chimney, and a roof on two posts over the place in front of it, which is toward -x. */
+function forge(): BufferGeometry {
+  const COAL = 0x2b2422;
+  const FIRE = 0xff9a2e;
+  const shape = new Sculpture()
+    .add(new BoxGeometry(2, 1.5, 2.3), DARK_STONE, { at: [0.2, 0.65, 0], rough: 0.07, shade: 0.3 })
+    .add(new BoxGeometry(1.7, 1, 1.9), STONE, { at: [0.3, 1.8, 0], rough: 0.07 })
+    .add(new BoxGeometry(0.95, 2.9, 1), BRICK, { at: [0.6, 3.5, 0], rough: 0.03, shade: 0.2 })
+    .add(new BoxGeometry(1.2, 0.24, 1.25), DARK_STONE, { at: [0.6, 5, 0] })
+    // The fire in it.
+    .add(new BoxGeometry(0.2, 0.85, 1.25), COAL, { at: [-0.76, 1.15, 0] })
+    .add(new BoxGeometry(0.16, 0.42, 1.05), FIRE, { at: [-0.82, 0.95, 0] })
+    .add(new IcosahedronGeometry(0.2, 0), 0xffd860, { at: [-0.84, 1.14, 0.18] })
+    .add(new IcosahedronGeometry(0.17, 0), 0xffc040, { at: [-0.84, 1.1, -0.26] })
+    .add(new BoxGeometry(3.4, 0.14, 3.6), 0x9e3f3a, { at: [-1.3, 3.15, 0], turn: [0, 0, 11], rough: 0.05, shade: 0.2 })
+    // Tongs and a hammer hang on the side.
+    .add(new BoxGeometry(0.06, 0.7, 0.07), WOOD, { at: [-0.4, 1.9, 1.02], turn: [0, 0, 6] })
+    .add(new BoxGeometry(0.34, 0.16, 0.16), 0x5b6470, { at: [-0.44, 2.24, 1.04] })
+    // A barrel with water.
+    .add(new CylinderGeometry(0.4, 0.36, 0.9, 10), WOOD, { at: [-0.7, 0.42, 1.75], shade: 0.2 })
+    .add(new CylinderGeometry(0.35, 0.35, 0.05, 10), 0x3f9fd0, { at: [-0.7, 0.86, 1.75] });
+  for (const z of [-1.55, 1.55]) shape.add(new BoxGeometry(0.18, 3, 0.18), DARK_WOOD, { at: [-2.75, 1.4, z] });
+  return plain(shape);
+}
+
+function anvil(): BufferGeometry {
+  const IRON = 0x4c5560;
+  return plain(
+    new Sculpture()
+      .add(new CylinderGeometry(0.4, 0.46, 0.5, 10), WOOD, { at: [0, 0.22, 0], rough: 0.02, shade: 0.25 })
+      .add(new BoxGeometry(0.36, 0.2, 0.5), IRON, { at: [0, 0.56, 0] })
+      .add(new BoxGeometry(0.4, 0.2, 0.86), 0x6a7582, { at: [0, 0.78, 0] })
+      .add(new ConeGeometry(0.14, 0.42, 6).rotateX(Math.PI / 2), 0x6a7582, { at: [0, 0.8, 0.62] })
+      // Something is on it that still glows.
+      .add(new BoxGeometry(0.1, 0.05, 0.62), 0xff9340, { at: [0, 0.91, -0.08], turn: [0, 20, 0] }),
+  );
+}
+
 /** 1 m to each side, which gets stretched. */
 function fence(): BufferGeometry {
   const shape = new Sculpture();
@@ -336,6 +374,8 @@ export class Things {
     this.put(boulder(), solid, of('rock'), ({ radius }) => new Vector3(radius, radius, radius));
     this.put(millTower(), solid, of('mill'), same);
     this.put(well(), solid, of('well'), same);
+    this.put(forge(), solid, of('forge'), same);
+    this.put(anvil(), solid, of('anvil'), same);
     this.put(lamp(), solid, of('lamp'), same);
     this.put(fence(), solid, of('fence'), ({ across }) => new Vector3(across!, 1, 1));
     for (const isKeep of [true, false]) {

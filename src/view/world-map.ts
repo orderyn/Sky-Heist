@@ -1,7 +1,7 @@
 import type { Session } from '../online/session';
 import { apart, type Point } from '../sim/arena';
 import { type Boss, BOSSES } from '../sim/bosses';
-import { ARENA_RADIUS, CAMPS, CLEARING, coastAt, LAKE, LANDMARKS, RIVER, ROADS, SITES, type Thing, THINGS } from '../sim/world';
+import { ARENA_RADIUS, CAMPS, CLEARING, coastAt, FORGE, LAKE, LANDMARKS, RIVER, ROADS, SITES, type Thing, THINGS } from '../sim/world';
 
 /** The picture of the land reaches this far to each side of the village, in metres, with this many pixels. */
 const REACH = 215;
@@ -22,6 +22,7 @@ const COLORS = {
   camp: '#b08a5e',
   tent: '#ff8a3c',
   empty: '#6f7a80',
+  forge: '#ffe6b8',
   beast: '#e8372a',
   edge: '#1b2530',
 } as const;
@@ -103,7 +104,10 @@ export function drawWorld(context: CanvasRenderingContext2D, { place }: Session)
 /** The outline of a tent, in pixels from its middle. */
 const TENT = [[0, -7], [7.5, 5.5], [2, 5.5], [0, 1], [-2, 5.5], [-7.5, 5.5]] as const;
 
-/** Tents mark the camps, gray ones where nobody is left, and dots mark the monsters. The map is `size` pixels wide, and `place` leads from the world to it. */
+/** The outline of an anvil. */
+const ANVIL = [[-8, -5], [7, -5], [7, -2], [2.5, 0], [2.5, 2.5], [5.5, 5.5], [-5.5, 5.5], [-2.5, 2.5], [-2.5, 0], [-5, -1.5]] as const;
+
+/** An anvil marks the forge. Tents mark the camps, gray ones where nobody is left, and dots mark the monsters. The map is `size` pixels wide, and `place` leads from the world to it. */
 export function drawCamps(
   context: CanvasRenderingContext2D,
   { beasts, leftIn, place: here }: CampPicture,
@@ -113,19 +117,21 @@ export function drawCamps(
 ): void {
   // On a phone, the map is small.
   const unit = Math.min(1, size / 150);
-  for (const camp of CAMPS) {
-    if (apart(camp, here) > reach + 12) continue;
-    const [x, y] = place(camp);
+  const sign = (at: Point, outline: readonly (readonly [number, number])[], color: string) => {
+    if (apart(at, here) > reach + 12) return;
+    const [x, y] = place(at);
     context.beginPath();
-    for (const [across, down] of TENT) context.lineTo(x + across * unit, y + down * unit);
+    for (const [across, down] of outline) context.lineTo(x + across * unit, y + down * unit);
     context.closePath();
     context.lineJoin = 'round';
     context.lineWidth = 3 * unit;
     context.strokeStyle = COLORS.edge;
     context.stroke();
-    context.fillStyle = leftIn(camp.id) > 0 ? COLORS.tent : COLORS.empty;
+    context.fillStyle = color;
     context.fill();
-  }
+  };
+  sign(FORGE.oven, ANVIL, COLORS.forge);
+  for (const camp of CAMPS) sign(camp, TENT, leftIn(camp.id) > 0 ? COLORS.tent : COLORS.empty);
   for (const beast of beasts) {
     // Those that sleep around the fire would only hide the tent.
     if (!beast.isAwake || apart(beast, here) > reach) continue;

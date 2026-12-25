@@ -23,12 +23,15 @@ import { Blade, doingOf, type Gear, gearFor } from './gear';
 import { bendArm } from './limbs';
 import { paint, Rig, type Tints } from './sculpt';
 import { leaveNote, NOTHING, WARDEN } from './shapes';
+import { RARITY_GLOWS } from './gear-words';
 import { HELD_UP } from './stones';
 import { Trails } from './trails';
 
 const GOLD = 0xffc21a;
 const HURT = 0xff4030;
 const FRENZY = 0xff4a10;
+/** How much a better weapon shines. The gold of a parry is always far brighter. */
+const SHINE = { normal: 0, magic: 0.7, rare: 0.5, unique: 0.8 };
 /** Far brighter than any color on a screen, so that it glows. */
 const BLAZE = new Color(FRENZY).multiplyScalar(4);
 /** How solid someone looks who is in a menu or cut off, and someone who is in the way of the camera. */
@@ -192,6 +195,10 @@ export class Hero {
     tints.gray.value = mix(tints.gray.value, stuck || health === 0 ? 0.85 : 0, 1 - Math.exp(-18 * elapsed));
     tints.rim.value.lerp(doing.frenzied ? BLAZE : this.rim, 1 - Math.exp(-10 * elapsed));
     tints.glint.value.set(doing.parrying ? GOLD : doing.frenzied ? FRENZY : 0);
+    const { weapon } = figure.stats;
+    if (doing.parrying || doing.frenzied || !weapon) return;
+    const beat = 0.8 + 0.2 * Math.sin(time * STEP * 2.6 + figure.seat);
+    tints.glint.value.set(RARITY_GLOWS[weapon]).multiplyScalar(SHINE[weapon] * beat);
   }
 
   private moveLegs({ state, health, time }: Figure, ahead: number, aside: number, rate: number): void {

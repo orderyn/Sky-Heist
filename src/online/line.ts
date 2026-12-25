@@ -6,6 +6,8 @@ import { Room } from './room';
 export interface Line {
   /** Set this to hear from the room. */
   onMessage: (message: unknown, now: number) => void;
+  /** Only where a server keeps the hero, which then also decides what they find. Set this to hear of it. */
+  onHaul?: (news: unknown) => void;
   send(message: object, now: number): void;
   /** Call once a frame. */
   tick(now: number): void;
@@ -43,6 +45,7 @@ export class LocalLine implements Line {
 /** Holds every message back, to try out the game on a slow connection. `lag` is for the way there and back, in ms. */
 export class SlowLine implements Line {
   onMessage: Line['onMessage'] = nobody;
+  onHaul?: NonNullable<Line['onHaul']>;
   private readonly onTheWay: { due: number; arrive: (now: number) => void }[] = [];
 
   constructor(
@@ -50,6 +53,9 @@ export class SlowLine implements Line {
     private readonly lag: number,
   ) {
     line.onMessage = (message, now) => this.hold(now, (due) => this.onMessage(message, due));
+    if (!line.onHaul) return;
+    this.onHaul = nobody;
+    line.onHaul = (news) => this.hold(performance.now(), () => this.onHaul!(news));
   }
 
   send(message: object, now: number): void {

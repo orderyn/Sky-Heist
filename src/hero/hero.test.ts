@@ -159,11 +159,11 @@ describe('the stats', () => {
   });
 
   it('grow by 2% with each level', () => {
-    expect(statsOf('dps', { level: 30, tree: '' })).toMatchObject({ health: 158, damage: 1.58, healing: 1.58 });
+    expect(statsOf('dps', { level: 30, tree: '', gear: '' })).toMatchObject({ health: 158, damage: 1.58, healing: 1.58 });
   });
 
   const withNode = (role: (typeof ROLES)[number], gives: string) =>
-    statsOf(role, { level: 30, tree: packTree(wayTo(role, [], nodeOf(gives))) });
+    statsOf(role, { level: 30, tree: packTree(wayTo(role, [], nodeOf(gives))), gear: '' });
 
   it('follow the keystones', () => {
     expect(withNode('tank', 'unmoved')).toMatchObject({ reeling: 6, missPenalty: 1 });
@@ -182,8 +182,8 @@ describe('the stats', () => {
 
   it('ignore a tree with too many nodes, or with one that hangs in the air', () => {
     const way = wayTo('dps', [], nodeOf('glassBlade'));
-    expect(statsOf('dps', { level: 1, tree: packTree(way) })).toMatchObject({ damage: 1, health: 100 });
-    expect(statsOf('dps', { level: 30, tree: packTree(way.slice(1)) }).damage).toBeCloseTo(1.58);
+    expect(statsOf('dps', { level: 1, tree: packTree(way), gear: '' })).toMatchObject({ damage: 1, health: 100 });
+    expect(statsOf('dps', { level: 30, tree: packTree(way.slice(1)), gear: '' }).damage).toBeCloseTo(1.58);
   });
 
   it('never let a dash come back in less than 1.2 s', () => {

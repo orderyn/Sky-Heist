@@ -1,4 +1,5 @@
 import { type Role, ROLES } from '../sim/roles';
+import { LETTERS } from './letters';
 
 /** What a small node adds a few percent to. */
 export type Trait =
@@ -284,7 +285,6 @@ export function wayTo(role: Role, taken: readonly number[], goal: number): numbe
 export const canGiveBack = (role: Role, taken: readonly number[], node: number) =>
   taken.includes(node) && isWhole(role, taken.filter((id) => id !== node));
 
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const BITS = 6;
 /** The longest that a packed tree gets. */
 export const PACKED_TREE = Math.ceil(NODES.length / BITS);

@@ -44,6 +44,8 @@ const SECONDS: typeof SWINGS = {
 };
 /** How long an arrow and an orb are in the air, in seconds for each metre. */
 const FLIGHT = { tank: 0, dps: 0, subDps: 1 / 55, healer: 1 / 26 };
+/** How much each kind of item rings when it falls. */
+const RINGS = { normal: 0, magic: 0.25, rare: 0.75, unique: 1 };
 const LANDINGS: Partial<Record<StrikeKind, EffectName>> = {
   slam: 'slam',
   mark: 'mark',
@@ -189,6 +191,11 @@ export class Sound {
         return this.play('returned', { at: placeOfBeast(event.by, session) ?? { x: 0, z: 0 }, gain: event.by === undefined ? 1 : 0.6 });
       case 'slain':
         return this.play('beastDown', { at: event.at });
+      case 'dropped':
+        return this.play('dropped', { at: event.at, strength: RINGS[event.drop.item.rarity] });
+      case 'found':
+        if (event.from === 'boss') return this.play('dropped', { later: 1, strength: RINGS[event.item.rarity] });
+        return this.play(event.kept === 'broken' ? 'shattered' : event.kept === 'full' ? 'hitShield' : 'pickedUp', { gain: 0.8 });
       case 'leveled':
         return this.play('leveled', { gain: isMine ? 1 : 0.4 });
       case 'mastered':

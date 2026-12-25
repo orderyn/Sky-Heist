@@ -261,7 +261,16 @@ export const isDry = (place: Point) => inland(place.x, place.z) > 2 && gapToWate
 
 /* What stands on it */
 
-export type ThingKind = 'leaf' | 'pine' | 'rock' | 'house' | 'mill' | 'tower' | 'wall' | 'column' | 'well' | 'fence' | 'lamp';
+/** The smith's place in the village, with an oven and an anvil in front of it. */
+export const FORGE = (() => {
+  const angle = radians(140);
+  const at = (far: number) => ({ x: Math.cos(angle) * far, z: Math.sin(angle) * far });
+  return { angle, oven: at(12.4), anvil: at(10.1) };
+})();
+/** Whoever stands this close to the anvil can work there, in metres. */
+export const isAtForge = (place: Point) => apart(place, FORGE.anvil) < 3.4;
+
+export type ThingKind = 'leaf' | 'pine' | 'rock' | 'house' | 'mill' | 'tower' | 'wall' | 'column' | 'well' | 'fence' | 'lamp' | 'forge' | 'anvil';
 
 /** Something in the way. It is round, or a box with sides of `across` and `along`. */
 export interface Thing extends Point {
@@ -369,6 +378,9 @@ function furnish(): Thing[] {
     count += 1;
     add({ kind: 'rock', ...at, radius, height: radius * 1.3, turn: random() * TAU });
   }
+  // It was built last, so that everything else stayed where it was.
+  add({ kind: 'forge', ...FORGE.oven, radius: 1.45, height: 4.6, turn: FORGE.angle });
+  add({ kind: 'anvil', ...FORGE.anvil, radius: 0.5, height: 0.95, turn: FORGE.angle });
   // The monsters have cut down whatever grew in their camps.
   return things.filter((thing) => CAMPS.every((camp) => apart(camp, thing) > CLEARING + thing.radius));
 }

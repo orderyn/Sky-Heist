@@ -250,9 +250,10 @@ export class Hunt {
       case 'dps': {
         const monster = this.find(targets[0]);
         if (!monster) return;
-        const damage = breakerDamage(monster.cracks) * stats.skills * backed(stats, behind);
-        monster.cracks = Math.min(monster.cracks, stats.keptCracks);
-        return this.hurt(monster, damage, hunter);
+        const { cracks } = monster;
+        const damage = breakerDamage(cracks) * stats.skills * backed(stats, behind);
+        monster.cracks = Math.min(cracks, stats.keptCracks);
+        return this.hurt(monster, damage, hunter, cracks);
       }
       case 'subDps':
         for (const target of targets) {
@@ -297,9 +298,9 @@ export class Hunt {
   }
 
   /** Does the damage of a role to a monster, and wakes its whole camp. */
-  private hurt(monster: Monster, damage: number, { seat, stats }: Hunter): void {
+  private hurt(monster: Monster, damage: number, { seat, stats }: Hunter, cracks = monster.cracks): void {
     const isWeak = monsterIn(this.weakSpot?.target) === monster.id;
-    const chance = (isWeak ? 1 + tuning.weakSpot.bonus : 1) * (this.time <= monster.dazedUntil ? stats.openings : 1);
+    const chance = (isWeak ? 1 + tuning.weakSpot.bonus : 1) * (this.time <= monster.dazedUntil ? stats.openings : 1) * (cracks > 0 ? stats.cracked : 1);
     this.wound(monster, damage * stats.damage * tuning.hunt.might[roleIn(seat)] * chance, seat);
     if (monster.mood !== 'gone') this.wake(monster, monster.mood === 'hunts' ? monster.target : seat);
     for (const { id } of CAMPS[campOf(monster)]!.posts) {
@@ -334,13 +335,13 @@ export class Hunt {
     for (const spell of this.spells) {
       const { kind, startsAt, seat } = spell;
       const caster = hunters.find((one) => one.seat === seat);
-      const { damage: might = 1, specials = 1, healing = 1, selfless = false } = caster?.stats ?? {};
+      const { damage: might = 1, specials = 1, cracked = 1, healing = 1, selfless = false } = caster?.stats ?? {};
       const around = monsters.filter((one) => one.mood !== 'gone' && this.isAround(one, spell));
       if (time === startsAt + 1 && isHarmful(kind)) for (const one of around) this.wake(one, seat);
       for (const { at, damage: usual } of blowsOf(kind)) {
         if (time !== startsAt + at) continue;
-        const damage = usual * might * specials;
         for (const monster of around) {
+          const damage = usual * might * specials * (monster.cracks > 0 ? cracked : 1);
           spell.dealt += Math.min(damage, monster.health);
           this.wound(monster, damage, seat);
         }

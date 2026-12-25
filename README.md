@@ -2,7 +2,7 @@
 
 Boss fights in a small open world in the sky, for four players online, on computers, phones and tablets. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
 
-The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. Small monsters live in camps along the first road, and beating them makes your hero stronger. A win takes two to four minutes, depending on the boss. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. Small monsters live in camps along the first road, and beating them makes your hero stronger and drops equipment. A win takes two to four minutes, depending on the boss. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
@@ -46,7 +46,7 @@ A player at zero health is down. A teammate who stays inside the ring around the
 
 ## Small monsters
 
-Eight camps lie along the road to the Warden, with four to seven monsters in each. Smoke and a tent on the small map show where they are, and the road and the village are safe. Each one gives experience.
+Eight camps lie along the road to the Warden, with four to seven monsters in each. Smoke and a tent on the small map show where they are, and the road and the village are safe. Each one gives experience, and one in ten drops an item.
 
 | Monster | Health | What it does | What it is good for |
 | --- | --- | --- | --- |
@@ -69,14 +69,36 @@ Every player has one hero with one level, whichever role they pick.
 - There are 30 levels. Each one after the first adds 2% to health, damage and healing, and gives a point for the skill tree.
 - A small monster gives its experience in full to everyone within 40 metres. The camps go from level 1 near the village to level 6 near the Warden, and monsters five levels below you give half as much, ten levels below nothing.
 - A win over a boss that you walked to counts as much as ten minutes among monsters. The first win over each boss gives one more point.
-- A boss picked in the menu is for practice: no level, no skill tree and no experience.
-- Stand-ins get the average level of the players.
+- A boss picked in the menu is for practice: no level, no skill tree and no equipment, and nothing to gain.
+- Stand-ins get the average level of the players, and plain equipment.
 
-The skill tree has 120 nodes, and all four roles share it. Each role starts at its own corner, has the same number of points and keeps its own choice, so changing roles costs nothing. A point takes a node next to one you have. Small nodes add a few percent, the 24 large ones change a skill, and the eight keystones, such as Glass Blade, give a lot and take something for it. Taking points back is free. It opens from the menu, but not during a fight.
+The skill tree has 120 nodes, and all four roles share it. Each role starts at its own corner, has the same number of points and keeps its own choice, so changing roles costs nothing. A point takes a node next to one you have. Small nodes add a few percent, the 24 large ones change a skill, and the eight keystones, such as Glass Blade, give a lot and take something for it. Taking points back is free up to level 10, and costs 2 shards each after that. It opens from the menu, but not during a fight.
 
 The rules are in `src/hero`, and the numbers in `src/tuning.ts` under `levels`, `large` and `keystones`.
 
-A server keeps the heroes in one small database file. There is no sign-up: the browser remembers its hero, and a code of four words opens the same hero on another device. The server decides what a hero has learned. Without a server that can keep heroes, such as on a Claude page, a hero lives only in that browser.
+## Equipment and the forge
+
+A hero wears six items: a weapon, a helmet, armor, boots, a ring and an amulet. A weapon belongs to one role, so each role has its own, and all roles share the rest.
+
+| Rarity | Color | Extra values | Share of drops | Shards |
+| --- | --- | --- | --- | --- |
+| Normal | White | None | 60% | 1 |
+| Magic | Blue | 1 or 2 | 32% | 2 |
+| Rare | Yellow | 3 or 4 | 8% | 6 |
+| Unique | Orange | One special rule | Only from bosses | 20 |
+
+- Only you see what drops for you. An item stays on the ground for three minutes, and you pick it up by walking over it. The first one for an empty place goes right on.
+- A win over a boss that you walked to gives each player two items, at least one of them rare. One win in eight over the Warden also gives a unique one, and the twelfth without one always does. There are two so far: Stoneheart and Keeper’s Fist.
+- The bag holds 24 items. I opens it, or the button in the menu. A green arrow marks what is better than what you wear.
+- Breaking an item gives shards. A switch does that by itself for normal and magic items as soon as they drop.
+- The forge stands next to the well in the village. It swaps an extra value for a new random one (6 shards), adds one up to the limit of the rarity (10), or raises an item to your level (15).
+- Better weapons glow, so friends can see them.
+
+At the last level, good equipment is worth about 1.7 times the damage and 1.5 times the health. The bosses have no levels yet, so they get easier for a hero with good equipment. The rules are in `src/hero/gear.ts` and `src/hero/haul.ts`, and the numbers in `src/tuning.ts` under `gear`.
+
+## Where heroes are kept
+
+A server keeps the heroes in one small database file. There is no sign-up: the browser remembers its hero, and a code of four words opens the same hero on another device. The server decides what a hero learns, what drops for them, and what the forge does. Without a server that can keep heroes, such as on a Claude page, a hero lives only in that browser.
 
 ## The three bosses
 
@@ -155,6 +177,7 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 | Jump | Space |
 | Point something out to the team | Q |
 | Sound on or off | M |
+| Equipment | I |
 | Menu | Esc |
 
 A gold ring closes on you before every hit that you can parry. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
@@ -196,7 +219,7 @@ The start menu has a switch that adds 150 ms of lag, to try this out alone.
 - `src/tuning.ts` holds every speed, timer, distance and damage number, and the order of the big attacks in each phase. Change the feel of the game here.
 - `src/sim` holds the rules. It runs at 60 steps a second and uses neither Three.js nor the browser, so the server runs the same code.
 - `src/sim/world.ts` is the open world: the shape of the land, the roads, and where every house and tree is.
-- `src/hero` holds the levels, the skill tree, and how strong they make a hero.
+- `src/hero` holds the levels, the skill tree and the equipment, and how strong they make a hero.
 - `src/online` holds the room that a team shares, and each player's side of it. `line.ts`, `socket-line.ts` and `page-line.ts` are the ways to reach a room: in the same page, on a server, or on a Claude page.
 - `server` serves the game, runs the rooms and keeps the heroes.
 - `src/input` turns the mouse, the keyboard and touches into actions.

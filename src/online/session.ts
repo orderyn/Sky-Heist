@@ -1,3 +1,4 @@
+import { type Drop, type Found, Haul, type HaulNews, readHaul } from '../hero/haul';
 import { type Build, buildOf, type Hero, learn, newHero, noteWin, PLAIN } from '../hero/hero';
 import { fromMonster } from '../hero/levels';
 import { type Stats, statsOf } from '../hero/stats';
@@ -18,7 +19,7 @@ import {
 import { type Boss, BOSSES } from '../sim/bosses';
 import { monsterIn, powerOf, wildField, type WildSpell } from '../sim/hunt';
 import { comeBack, stepTraveler, type Trail, wildReport } from '../sim/travel';
-import { bossNear, gatePlace, isInArena, LANDMARKS, POSTS, SITES, toArena, toWorld, villagePlace } from '../sim/world';
+import { bossNear, gatePlace, groundAt, isInArena, LANDMARKS, POSTS, SITES, toArena, toWorld, villagePlace } from '../sim/world';
 import { type Circle, middleOf } from '../sim/fight';
 import {
   type Actions,
@@ -47,6 +48,7 @@ import {
 } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import { type BeastFigure, Beasts, type Loss as BeastLoss } from './beasts';
+import { attempt } from './checks';
 import type { Line } from './line';
 import {
   type BossPick,
@@ -97,6 +99,10 @@ export type SessionEvent =
   | { type: 'arrived'; seat: number }
   /** This player has gained experience, or beaten a boss for the first time. */
   | { type: 'learned'; seat: number; experience: number }
+  /** Something has dropped for this player alone. Its place counts from the same boss as theirs. */
+  | { type: 'dropped'; seat: number; drop: Drop; at: Place }
+  /** This player has got an item, or has no space for it. */
+  | ({ type: 'found'; seat: number } & Found)
   | { type: 'mastered'; seat: number; boss: Boss }
   /** Somebody has got to the next level. */
   | { type: 'leveled'; seat: number; level: number }
@@ -166,11 +172,15 @@ export class Session {
   hurry = false;
   /**
    * They came to a boss from the menu instead of walking there. A fight there
-   * is for practice: their level and their tree do not count, and there is nothing to gain.
+   * is for practice: their level, their tree and their equipment do not count, and there is nothing to gain.
    */
   practice = false;
   /** How much experience has come since the last fight began. */
   gained = 0;
+  /** What the boss has dropped for this player since then. */
+  treasure: Found[] = [];
+  /** What lies on the ground for this player. Places count from the village. */
+  drops: Drop[] = [];
   /** The last word from the room. */
   room: RoomUpdate | undefined;
 
@@ -218,6 +228,8 @@ export class Session {
 
   /** How much experience the room had given this player when it last said so. */
   private earned: number | undefined;
+  /** Decides what this player finds, unless a server does. */
+  private readonly haul: Haul | undefined;
   /** The number of the last hit that the room has told of. */
   private lastHit: number | undefined;
 
@@ -241,8 +253,15 @@ export class Session {
     private readonly line: Line,
     /** What this player has learned so far, which grows as they play. */
     readonly hero: Hero = newHero(),
+    luck: () => number = Math.random,
   ) {
     line.onMessage = (message, now) => this.receive(message, now);
+    if (line.onHaul) {
+      line.onHaul = (news) => {
+        const haul = attempt(readHaul, news);
+        if (haul) this.hearOfHaul(haul);
+      };
+    } else this.haul = new Haul(luck);
     this.me = this.lookAtMyself(0);
   }
 
@@ -604,6 +623,7 @@ export class Session {
     if (clock !== undefined) {
       this.walk(Math.floor(clock), act);
       this.look(clock);
+      this.pickUp();
     }
     if (this.pace.due(now)) this.send(now);
     return this.events.splice(0);
@@ -701,6 +721,32 @@ export class Session {
     return news;
   }
 
+  /** Where no server does it, this player's own page looks for what they walk over. */
+  private pickUp(): void {
+    const { haul, hero, player, time } = this;
+    if (!haul) return;
+    const place = toWorld(this.home, player.position);
+    if (this.roams && player.health > 0 && haul.isNear(place, time)) haul.pass(hero, place, time);
+    const news = haul.tell(hero.gear);
+    if (news) this.hearOfHaul(news);
+  }
+
+  private hearOfHaul({ drops, gear, found }: HaulNews): void {
+    const { seat, hero, home } = this;
+    const fresh = drops.filter(({ item }) => this.drops.every((known) => known.item.id !== item.id));
+    this.drops = drops;
+    // The answer to something that the player did in the bag may have been quicker.
+    if (gear.changes >= hero.gear.changes) hero.gear = gear;
+    for (const drop of fresh) {
+      const at = { ...toArena(home, drop), y: groundAt(drop.x, drop.z) ?? 0 };
+      this.events.push({ type: 'dropped', seat, drop, at });
+    }
+    for (const one of found) {
+      if (one.from === 'boss') this.treasure.push(one);
+      this.events.push({ type: 'found', seat, ...one });
+    }
+  }
+
   /** The room tells of each hit more than once. */
   private hearOfHits({ hits: { last, dealt } }: RoomUpdate): void {
     const news = last - (this.lastHit ??= last);
@@ -742,6 +788,7 @@ export class Session {
     }
     if (outcome === 'won' || outcome === 'lost') this.events.push({ type: outcome });
     const isWinner = outcome === 'won' && this.wants === this.round && !this.practice && fighters[this.seat]!.playedBy !== 'standIn';
+    if (isWinner) this.haul?.won(this.hero, roleIn(this.seat), this.boss);
     if (isWinner && noteWin(this.hero, this.boss)) this.events.push({ type: 'mastered', seat: this.seat, boss: this.boss });
     if (lastBreak && lastBreak.id !== before.lastBreak?.id) {
       const { seat, target, damage } = lastBreak;
@@ -787,6 +834,7 @@ export class Session {
     if (!comes) return;
     this.watching = false;
     this.gained = 0;
+    this.treasure = [];
     if (isInArena(this.player.position) && inPlay(this.player)) this.player.position.y = Math.max(0, this.player.position.y);
     else this.goToStart();
     dress(this.player, this.stats);
@@ -859,6 +907,7 @@ export class Session {
     for (const loss of losses) {
       const isNear = learnedAt !== undefined && apart(this.place, loss.at) <= tuning.levels.near;
       const experience = isNear ? fromMonster(learnedAt, loss.level) : 0;
+      if (experience > 0) this.haul?.slain(this.hero, roleIn(this.seat), { level: loss.level, ...loss.at }, this.time);
       this.events.push({ type: 'slain', ...loss, experience, at: { ...loss.at, ...toArena(this.home, loss.at) } });
     }
     for (const attack of this.wild.fresh) {

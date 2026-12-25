@@ -1,8 +1,9 @@
 import { clamp } from '../math';
-import { type Hero, levelOf, pointsLeft } from '../hero/hero';
+import { type Hero, levelOf, pointsLeft, priceOfBack } from '../hero/hero';
 import { canGiveBack, isWhole, LINKS, NODES, START_AT, startOf, STARTS, type Trait, TRAITS, wayTo } from '../hero/tree';
 import { device } from '../input/device';
 import { type Role, ROLES } from '../sim/roles';
+import { inShards } from './bag';
 import { fillList, find, part, setIcon, setText } from './dom';
 import { KIND, PART_TEXTS, sumOf, textOf } from './tree-words';
 import { ROLE_NAMES } from './words';
@@ -166,7 +167,9 @@ export class TreeScreen {
 
     setText(find('tree-points'), left === 1 ? '1 point left' : `${left} points left`);
     find('tree-points').classList.toggle('some', left > 0);
-    setText(find('tree-level'), `Level ${levelOf(hero)}`);
+    const all = priceOfBack(hero, taken.length);
+    // Shards only matter here once taking something back costs any.
+    setText(find('tree-level'), `Level ${levelOf(hero)}${priceOfBack(hero, 1) > 0 ? ` · ${inShards(hero.gear.shards)}` : ''}`);
     for (const tab of find('tree-roles').querySelectorAll('button')) {
       tab.setAttribute('aria-pressed', String(tab.dataset.seat === String(seat)));
     }
@@ -179,12 +182,15 @@ export class TreeScreen {
     find('tree-sum').hidden = sum.length === 0;
     fillList(find('tree-list'), sum, setText);
     this.clear.hidden = taken.length === 0;
-    this.clear.disabled = reason !== undefined;
+    setText(this.clear, all > 0 ? `Take all back for ${inShards(all)}` : 'Take all back');
+    this.clear.disabled = reason !== undefined || all > hero.gear.shards;
   }
 
   private describe(id: number, way: number[], left: number, reason: string | undefined): void {
     const { role } = this;
-    const taken = this.options.hero.trees[role];
+    const { hero } = this.options;
+    const taken = hero.trees[role];
+    const cost = priceOfBack(hero, 1);
     const { name, gain, price, warning } = textOf(NODES[id]!, role, taken, device.byTouch);
     setText(find('tree-name'), name);
     setText(find('tree-gain'), gain);
@@ -193,12 +199,14 @@ export class TreeScreen {
     const has = taken.includes(id);
     const canGive = has && canGiveBack(role, taken, id);
     const count = way.length;
-    this.action.disabled = reason !== undefined || (has ? !canGive : count > left);
-    setText(this.action, has ? 'Take back' : count === 1 ? 'Take for 1 point' : `Take for ${count} points`);
+    this.action.disabled = reason !== undefined || (has ? !canGive || cost > hero.gear.shards : count > left);
+    setText(this.action, has ? (cost > 0 ? `Take back for ${inShards(cost)}` : 'Take back') : count === 1 ? 'Take for 1 point' : `Take for ${count} points`);
     const missing = count - left;
     const why = has
       ? canGive
-        ? ''
+        ? cost > hero.gear.shards
+          ? 'You do not have enough shards. Break items to get some.'
+          : ''
         : 'Other nodes hang on this one. Take them back first.'
       : missing > 0
         ? `You need ${missing} more ${missing === 1 ? 'point' : 'points'}.`

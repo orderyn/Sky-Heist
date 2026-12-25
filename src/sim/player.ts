@@ -62,7 +62,7 @@ export interface PlayerState {
 /** A player as their own computer knows them. */
 export interface Player extends PlayerState {
   readonly role: Role;
-  /** What their level and their skill tree make of them. */
+  /** What their level, their skill tree and their equipment make of them. */
   stats: Stats;
   /** A player at 0 is down and cannot act. */
   health: number;
@@ -227,8 +227,8 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena, wind:
   if (dashing) {
     player.dashLeft -= 1;
     if (player.dashLeft === 0) {
-      velocity.x = player.dashDirection.x * tuning.run.speed;
-      velocity.z = player.dashDirection.z * tuning.run.speed;
+      velocity.x = player.dashDirection.x * tuning.run.speed * player.stats.run;
+      velocity.z = player.dashDirection.z * tuning.run.speed * player.stats.run;
     }
   }
 }
@@ -244,8 +244,9 @@ export const untilDash = ({ dashCooldown, stats: { dashes, dashWait } }: Player)
   Math.max(0, dashCooldown - (dashes - 1) * steps(dashWait));
 
 /** Turns what a player asks for into speed. */
-export function steer(player: Player, actions: Actions, speed: number = tuning.run.speed): void {
+export function steer(player: Player, actions: Actions, pace: number = tuning.run.speed): void {
   const { velocity } = player;
+  const speed = pace * player.stats.run;
   player.facing = actions.aim;
 
   const length = Math.hypot(actions.move.x, actions.move.z);
@@ -264,7 +265,7 @@ export function steer(player: Player, actions: Actions, speed: number = tuning.r
   }
 
   if (player.dashLeft > 0) {
-    const fast = tuning.dash.distance / (steps(tuning.dash.duration) * STEP);
+    const fast = player.stats.dashLength / (steps(tuning.dash.duration) * STEP);
     velocity.x = player.dashDirection.x * fast;
     velocity.z = player.dashDirection.z * fast;
     return;

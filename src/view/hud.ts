@@ -15,6 +15,9 @@ import { STEP, steps, tuning } from '../tuning';
 import { device } from '../input/device';
 import { callFor } from './calls';
 import { Floats, sizeOf } from './floats';
+import { inShards } from './bag';
+import { nameOfItem } from './gear-words';
+import type { LootSign } from './loot';
 import { fillList, find, part, setBar, setIcon, setMeter, setText } from './dom';
 import { comingAt } from './effects';
 import { Hints } from './hints';
@@ -27,7 +30,7 @@ import { SPECIALS } from '../sim/specials';
 import { apart } from '../sim/arena';
 import { BOSSES } from '../sim/bosses';
 import { monsterIn } from '../sim/hunt';
-import { LAKE, LANDMARKS, POSTS, SITES, toArena } from '../sim/world';
+import { isAtForge, LAKE, LANDMARKS, POSTS, SITES, toArena } from '../sim/world';
 import {
   BOSS_TEXTS,
   mention,
@@ -57,6 +60,12 @@ const ABOVE_HEAD = 0.45;
 /** A hit that does this many times the damage of an ordinary one stands out. */
 const STRONG = 2.5;
 const BEASTS_WITHIN = 24;
+/** The names of items on the ground can be read from this far away, in metres, and those of rare ones from anywhere. */
+const NAMES_WITHIN = 22;
+/** About half the width of a letter in them, and the height of one with some space, in pixels. */
+const [LETTER, LINE] = [4.2, 26];
+/** What the player has found stays on the side for this long, in ms, and only the last few of them. */
+const FINDS = { last: 5200, most: 5 };
 /** Places with a name that shows when somebody comes there. */
 const REGIONS = [
   { ...LANDMARKS.village, name: 'The Village' },
@@ -107,8 +116,8 @@ export class Hud {
     this.hud.hidden = !shown;
   }
 
-  /** `turn` is the angle that the player looks along. */
-  draw(session: Session, turn: number, tagSpot: TagSpot, elapsed: number): void {
+  /** `turn` is the angle that the player looks along, and `loot` is what lies on the ground. */
+  draw(session: Session, turn: number, tagSpot: TagSpot, loot: LootSign[], elapsed: number): void {
     const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn, weakSpot, boss } = session;
     this.meet(boss);
     this.hud.classList.toggle('roams', session.roams);
@@ -178,6 +187,7 @@ export class Hud {
     this.drawStones(session, tagSpot);
     this.drawBeasts(session, tagSpot);
     this.floats.draw(tagSpot);
+    this.drawLoot(session, loot, tagSpot);
     const about = team.filter(({ state }) => state.respawnLeft === 0);
     fillList(find('tags'), about, (tag, figure) => {
       tag.dataset.seat = String(figure.seat);
@@ -236,6 +246,43 @@ export class Hud {
     this.hints.move(move);
   }
 
+  /** The names over the items on the ground. */
+  private drawLoot({ me }: Session, loot: LootSign[], tagSpot: TagSpot): void {
+    const near = loot.filter(({ item, at }) => item.rarity === 'rare' || item.rarity === 'unique' || apart(at, me.at) < NAMES_WITHIN);
+    const signs = near.map(({ item, at }) => ({ item, name: nameOfItem(item), ...tagSpot(at, 0.55) }));
+    // From the lowest one up, so that each can go above those that are in its way.
+    signs.sort((one, other) => other.y - one.y);
+    const placed: { x: number; y: number; half: number }[] = [];
+    fillList(find('loot'), signs, (sign, { item, name, x, y, inView }) => {
+      const half = name.length * LETTER + 10;
+      const isInWay = (one: (typeof placed)[number]) => Math.abs(one.x - x) < one.half + half && Math.abs(one.y - y) < LINE;
+      for (let other = placed.find(isInWay); other && inView; other = placed.find(isInWay)) y = other.y - LINE;
+      if (inView) placed.push({ x, y, half });
+      sign.dataset.rarity = item.rarity;
+      setText(sign, name);
+      putAbove(sign, { x, y, inView });
+    });
+  }
+
+  /** Lists what the player has got, next to the map. */
+  private listFind({ item, kept }: Extract<SessionEvent, { type: 'found' }>): void {
+    const list = find('finds');
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    name.dataset.rarity = item.rarity;
+    name.textContent = nameOfItem(item);
+    const { shards } = tuning.gear.rarities[item.rarity];
+    row.append(name, kept === 'worn' ? ' (put on)' : kept === 'broken' ? ` (${inShards(shards)})` : '');
+    list.append(row);
+    while (list.children.length > FINDS.most) list.firstElementChild!.remove();
+    setTimeout(() => row.remove(), FINDS.last);
+  }
+
+  /** The player has looked into the bag. */
+  openedBag(): void {
+    this.hints.openedBag();
+  }
+
   /** Tells the player something for a moment. */
   tell(text: string): void {
     this.say(text, '');
@@ -283,6 +330,10 @@ export class Hud {
       const left = pointsLeft(session.hero, player.role);
       const title = event.type === 'leveled' ? `Level ${event.level}` : `Your first win over the ${BOSS_TEXTS[event.boss].name}`;
       this.say(`${title}\n${left === 1 ? '1 point' : `${left} points`} for your skill tree in the menu`, 'level', 4200);
+    }
+    if (event.type === 'found' && event.kept !== 'full') this.listFind(event);
+    if (event.type === 'found' && event.kept === 'full') {
+      this.say(`Your bag is full\n${device.byTouch ? 'Open it' : 'Press I'} to make space`, '', 2400);
     }
     if (event.type === 'parried') this.say('Parried', 'good');
     if (event.type === 'blocked') this.say('Blocked', 'good');
@@ -547,13 +598,14 @@ const isBeside = (one: Place, other: Place) =>
   Math.hypot(one.x - other.x, one.z - other.z) <= tuning.revive.reach;
 
 /** What F does out in the world right now, if anything. */
-function offerFor({ practice, room, boss, callers, waitingFor, near, nextBoss }: Session): { title: string; job: string } | undefined {
+function offerFor({ practice, room, boss, callers, waitingFor, near, nextBoss, place }: Session): { title: string; job: string } | undefined {
   if (room?.outcome === 'fighting') return { title: `Your team is fighting the ${BOSS_TEXTS[boss].name}`, job: 'Join the fight' };
   if (waitingFor.length > 0) return { title: `Waiting for ${namesOf(waitingFor)}`, job: 'Start without them' };
   if (callers.length > 0) {
     const verb = callers.length === 1 ? 'calls' : 'call';
     return { title: `${namesOf(callers)} ${verb} you to the ${BOSS_TEXTS[nextBoss].name}`, job: 'Go with them' };
   }
+  if (isAtForge(place)) return { title: 'The Forge', job: 'Work on your equipment' };
   if (!near) return undefined;
   const { name, level } = BOSS_TEXTS[near];
   return { title: `The ${name}, the ${level.toLowerCase()}`, job: practice ? 'Practice against it' : 'Challenge it' };
