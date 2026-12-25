@@ -104,12 +104,12 @@ it('counts the fights that somebody is in', async () => {
 it('tells a page from before an update that it is outdated, and no other', async () => {
   const outdated: string[] = [];
   const open = (script: string) => {
-    const line = new SocketLine(`${address}/room/versions?player=${script}00000&script=${script}.js`, () =>
-      outdated.push(script),
-    );
+    const line = new SocketLine(`${address}/room/versions?player=${script}00000&script=${script}.js`, {
+      onOutdated: () => outdated.push(script),
+    });
     const heard = vi.fn();
     line.onMessage = heard;
-    line.tick(performance.now());
+    line.tick();
     return { line, heard };
   };
   const [old, current] = [open('old'), open('new')];

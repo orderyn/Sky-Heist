@@ -9,4 +9,5 @@ export const TEAM_SIZE = ROLES.length;
 
 export const roleIn = (seat: number): Role => ROLES[seat]!;
 
+/** For tests: the health of somebody who has just begun. */
 export const fullHealth = (seat: number) => tuning.roles[roleIn(seat)].health;

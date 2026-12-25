@@ -1,3 +1,4 @@
+import { statsOf } from '../hero/stats';
 import type { Figure } from '../online/teammate';
 import { type Arena, type Cell, createArena, gridToWorld } from '../sim/arena';
 import { createPlayer, type PlayerState } from '../sim/player';
@@ -15,6 +16,7 @@ export function figure(seat: number, tile: Cell, state: Partial<PlayerState> = {
   return {
     seat,
     name,
+    stats: statsOf(roleIn(seat)),
     health: 100,
     guard: 0,
     revival: 0,

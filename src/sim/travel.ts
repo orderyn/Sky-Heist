@@ -2,11 +2,11 @@ import { STEP, steps, tuning } from '../tuning';
 import type { Point } from './arena';
 import type { Boss } from './bosses';
 import { BOSSES } from './bosses';
-import { chargeFrom, lowerParry, makeWay, type PlayerEvent, raiseParry, settleBlows, strike, withHelp } from './combat';
-import { blowReaches, type Monster, wildField } from './hunt';
-import { type Actions, countDown, createPlayer, isFree, jumpSpeed, type Player, type PlayerState, standStill, steer } from './player';
+import { chargeFrom, lowerParry, makeWay, type Mate, type PlayerEvent, raiseParry, settleBlows, strike, withHelp } from './combat';
+import { blowReaches, type Monster, powerOf, wildField } from './hunt';
+import { type Actions, countDown, createPlayer, isFree, jumpSpeed, type Player, restDash, standStill, steer } from './player';
 import { type Report, reportOf } from './report';
-import { fullHealth, ROLES } from './roles';
+import { ROLES } from './roles';
 import type { Attack } from './warden';
 import { groundAt, SITES, thingsNear, toWorld, villagePlace, wayOutOf } from './world';
 
@@ -18,7 +18,7 @@ export interface Trail {
 }
 
 /** A small monster as a player sees it. */
-export type Beast = Pick<Monster, 'id' | 'kind' | 'x' | 'z' | 'heading'>;
+export type Beast = Pick<Monster, 'id' | 'kind' | 'level' | 'x' | 'z' | 'heading'>;
 
 /** The small monsters around a player. Their places count from the same boss as the player's. */
 export interface Wilds {
@@ -48,7 +48,7 @@ export function stepTraveler(
   player: Player,
   asked: Actions,
   trail: Trail,
-  teammates: PlayerState[],
+  teammates: Mate[],
   home: Boss,
   wilds: Wilds = QUIET,
 ): PlayerEvent[] {
@@ -57,9 +57,10 @@ export function stepTraveler(
   const { jump, travel, fall } = tuning;
   const ground = (x: number, z: number) => groundAt(x + origin.x, z + origin.z);
 
-  for (const left of ['skillCooldown', 'secondCooldown', 'dashCooldown', 'jumpPressLeft', 'castLeft'] as const) {
+  for (const left of ['skillCooldown', 'secondCooldown', 'jumpPressLeft', 'castLeft'] as const) {
     player[left] = countDown(player[left]);
   }
+  restDash(player);
   if (player.respawnLeft > 0) {
     player.respawnLeft -= 1;
     if (player.respawnLeft > 0) return [];
@@ -72,7 +73,7 @@ export function stepTraveler(
     const seat = ROLES.indexOf(player.role);
     trail.safe = villagePlace(seat);
     comeBack(player, { x: trail.safe.x - origin.x, z: trail.safe.z - origin.z }, home);
-    player.health = fullHealth(seat);
+    player.health = player.stats.health;
     return [{ type: 'woke' }];
   }
 
@@ -140,7 +141,8 @@ export function stepTraveler(
   const attacker = ({ by }: Attack) => wilds.beasts.find(({ id }) => id === by);
   events.push(
     ...settleBlows(player, landing, {
-      ...{ teammates, power: 1 },
+      teammates,
+      power: (attack) => powerOf(attacker(attack)?.level ?? 1),
       isHit(attack) {
         const beast = attacker(attack);
         return beast !== undefined && blowReaches(beast.kind, beast, position);
@@ -149,7 +151,7 @@ export function stepTraveler(
     }),
   );
   if (player.health === 0) player.bulwarkLeft = player.frenzyLeft = player.castLeft = 0;
-  player.charge = Math.min(1, player.charge + chargeFrom(events, player.role));
+  player.charge = Math.min(1, player.charge + chargeFrom(events, player.stats));
   return [...events, ...lowerParry(player, asked.helped)];
 }
 
@@ -174,8 +176,8 @@ function stepAside(position: { x: number; z: number }, beasts: Beast[]): void {
 
 /** Puts a traveler down in a place, with everything else as it was. */
 export function comeBack(player: Player, place: Point, home: Boss): void {
-  const { role, charge, facing, skillCooldown, secondCooldown, health } = player;
-  Object.assign(player, createPlayer(place, role), { charge, facing, skillCooldown, secondCooldown, health });
+  const { role, stats, charge, facing, skillCooldown, secondCooldown, health } = player;
+  Object.assign(player, createPlayer(place, role, stats), { charge, facing, skillCooldown, secondCooldown, health });
   player.position.y = groundAt(place.x + SITES[home].x, place.z + SITES[home].z) ?? 0;
 }
 

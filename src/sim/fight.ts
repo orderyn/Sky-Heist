@@ -1,3 +1,4 @@
+import type { Stats } from '../hero/stats';
 import { radians, STEP, steps, tuning } from '../tuning';
 import {
   apart,
@@ -10,9 +11,9 @@ import {
   worldToGrid,
 } from './arena';
 import { breakerDamage, WARDEN } from './combat';
-import { inPlay, isExposed, isFree, lose, type PlayerState } from './player';
+import { drain, inPlay, isExposed, isFree, lose, type PlayerState } from './player';
 import { costOf, type Report } from './report';
-import { fullHealth, ROLES, roleIn } from './roles';
+import { ROLES, roleIn } from './roles';
 import { blowsOf, goneAt, isStopped, type Spell, type SpellKind } from './specials';
 import {
   cellAhead,
@@ -35,10 +36,14 @@ export type PlayedBy = 'person' | 'standIn' | 'nobody';
 /** One of the four on the team, as the fight knows them. */
 export interface Fighter extends PlayerState {
   seat: number;
+  /** What their level and their skill tree make of them. */
+  stats: Stats;
   health: number;
   /** Damage that a Barrier still takes for them, and the step on which it is gone. */
   guard: number;
   guardUntil: number;
+  /** The next hit that would take them down leaves them at 1. */
+  lastStand: boolean;
   /** How much of a teammate's help they have had to get back up, from 0 to 1. */
   revival: number;
   /** The Warden leaves someone alone while nobody plays them. */
@@ -48,6 +53,9 @@ export interface Fighter extends PlayerState {
 /** A healer's circle on the ground. */
 export interface Circle extends Point {
   id: number;
+  /** The seat of the healer it comes from. It goes wherever they go if it `follows` them. */
+  by: number;
+  follows: boolean;
   endsAt: number;
 }
 
@@ -101,8 +109,8 @@ export class Fight {
   /** How many Slams and breaths there have been, and how many of them the tank stood up to, which makes the Warden reel. */
   openings = { won: 0, total: 0 };
   readonly arena = createArena();
-  /** The steps on which parried rocks hit the Warden. */
-  private returningRocks: number[] = [];
+  /** The steps on which parried rocks hit the Warden, and who sent them back. */
+  private returningRocks: { at: number; from: Fighter }[] = [];
   private lastSpell = 0;
 
   constructor(
@@ -145,6 +153,11 @@ export class Fight {
     return isStopped(this.spells, this.time);
   }
 
+  /** How many cracks a target can have, which one of the team can raise for everybody. */
+  get mostCracks(): number {
+    return Math.max(...this.fighters.map(({ stats }) => stats.mostCracks));
+  }
+
   step(): void {
     this.time += 1;
     const { warden, arena, time } = this;
@@ -179,25 +192,26 @@ export class Fight {
     const strike = strikes.find(isAnswered);
     // A stand-in may have answered it first, while they were taking over or handing back.
     if (attack?.result || strike?.results[fighter.seat]) return;
-    lose(fighter, costOf(report, this.power));
+    lose(fighter, costOf(report, this.power, fighter.stats));
     if (report.type === 'hit') this.hit(fighter, report);
     if (report.type === 'skill') this.useSkill(fighter, report);
     if (report.type === 'second') this.useSecond(fighter, report.targets);
     if (report.type === 'special') this.beginSpell(fighter, report.kind);
     if (report.type !== 'answer') return;
+    if (report.result === 'parried' && fighter.health > 0) heal(fighter, fighter.stats.parryHeals * fighter.stats.health);
     if (strike) this.settleStrike(strike, fighter, report);
     if (!attack) return;
 
     attack.result = report.result;
     if (attack.kind === 'rock' && attack.result === 'parried') {
       const returnsAt = attack.landsAt + steps(tuning.warden.rock.returnTime);
-      this.returningRocks.push(Math.max(returnsAt, this.time + 1));
+      this.returningRocks.push({ at: Math.max(returnsAt, this.time + 1), from: fighter });
     }
   }
 
   private settleStrike(
     strike: Strike,
-    { seat }: Fighter,
+    { seat, stats }: Fighter,
     { result, at }: Extract<Report, { type: 'answer' }>,
   ): void {
     strike.results[seat] = result;
@@ -206,7 +220,7 @@ export class Fight {
       // The ground stays whole too.
       arena.holes = arena.holes.filter(({ id }) => id !== strike.id);
       arena.fires = arena.fires.filter(({ id }) => id !== strike.id);
-      warden.reelsUntil = time + steps(tuning.warden.reeling.duration);
+      warden.reelsUntil = time + steps(stats.reeling);
       this.openings.won += 1;
     }
     if (!at || strike.follows !== seat) return;
@@ -219,18 +233,19 @@ export class Fight {
     arena.stones.push({ id: strike.id, kind: 'hand', q, r, risesAt: strike.landsAt, health, cracks: 0, holds: seat });
   }
 
-  private hit({ seat }: Fighter, { target, behind }: Extract<Report, { type: 'hit' }>): void {
+  private hit(fighter: Fighter, { target, behind }: Extract<Report, { type: 'hit' }>): void {
+    const { seat, stats } = fighter;
     const role = roleIn(seat);
-    this.hurt(target, tuning.roles[role].damage * bonus(behind));
+    this.hurt(target, tuning.roles[role].damage * stats.hits * backed(stats, behind), stats);
     if (role === 'tank') holdAttention(this.warden, this.time);
     if (role === 'subDps') this.crack(target, 1);
     if (role === 'healer') {
       const hurt = mostHurt(this.fighters.filter((one) => one.seat !== seat));
-      if (hurt) heal(hurt, tuning.orbHealing);
+      if (hurt) heal(hurt, tuning.orbHealing * stats.healing * stats.orbs);
     }
   }
 
-  private useSkill({ seat }: Fighter, { targets, behind, spot }: Extract<Report, { type: 'skill' }>): void {
+  private useSkill({ seat, stats }: Fighter, { targets, behind, spot }: Extract<Report, { type: 'skill' }>): void {
     const { warden, time } = this;
     switch (roleIn(seat)) {
       case 'tank':
@@ -239,39 +254,39 @@ export class Fight {
       case 'dps': {
         const [target = WARDEN] = targets;
         const id = (this.lastBreak?.id ?? 0) + 1;
-        const damage = this.hurt(target, breakerDamage(this.shatter(target)) * bonus(behind));
+        const power = breakerDamage(this.shatter(target, stats.keptCracks)) * stats.skills * backed(stats, behind);
+        const damage = this.hurt(target, power, stats);
         this.lastBreak = { id, seat, target, damage };
         return;
       }
       case 'subDps':
-        for (const target of targets) this.crack(target, tuning.volley.cracks);
+        for (const target of targets) this.crack(target, stats.volleyCracks);
         return;
       case 'healer': {
         const id = 1 + Math.max(0, ...this.circles.map((circle) => circle.id));
-        this.circles.push({ id, ...spot, endsAt: time + steps(tuning.mend.duration) });
+        this.circles.push({ id, by: seat, follows: stats.mendFollows, ...spot, endsAt: time + steps(tuning.mend.duration) });
       }
     }
   }
 
-  private useSecond({ seat }: Fighter, [target = WARDEN]: number[]): void {
+  private useSecond({ seat, stats }: Fighter, [target = WARDEN]: number[]): void {
     const { warden, time, fighters } = this;
     switch (roleIn(seat)) {
       case 'tank': {
-        const { damage, cracks, attention } = tuning.shieldThrow;
-        this.hurt(target, damage);
-        this.crack(target, cracks);
+        const { damage, attention } = tuning.shieldThrow;
+        this.hurt(target, damage * stats.skills, stats);
+        this.crack(target, stats.throwCracks);
         return holdAttention(warden, time, attention);
       }
       case 'dps':
         // The Frenzy itself is part of the DPS's state.
         return;
       case 'subDps':
-        this.weakSpot = { target, until: time + steps(tuning.weakSpot.duration) };
+        this.weakSpot = { target, until: time + steps(stats.weakSpot) };
         return;
       case 'healer': {
-        const { amount, duration } = tuning.barrier;
-        const guardUntil = time + steps(duration);
-        for (const one of fighters) if (one.health > 0) Object.assign(one, { guard: amount, guardUntil });
+        const guardUntil = time + steps(tuning.barrier.duration);
+        for (const one of fighters) if (one.health > 0) Object.assign(one, { guard: stats.barrier, guardUntil });
       }
     }
   }
@@ -288,7 +303,9 @@ export class Fight {
   private castOn(): void {
     const { warden, fighters, arena, time } = this;
     for (const spell of this.spells) {
-      const { kind, startsAt } = spell;
+      const { kind, startsAt, seat } = spell;
+      const { stats } = fighters.find((one) => one.seat === seat)!;
+      const others = stats.selfless ? fighters.filter((one) => one.seat !== seat) : fighters;
       const isAt = (seconds: number) => time === startsAt + steps(seconds);
       const { worldbreaker, stoppedClock, skycleave, zenith, lifewind } = tuning.specials;
       if (kind === 'stoppedClock' && isAt(stoppedClock.from)) {
@@ -298,18 +315,19 @@ export class Fight {
       for (const { at, damage } of blowsOf(kind)) {
         if (time !== startsAt + at) continue;
         const cracks = kind === 'skycleave' ? this.shatter(WARDEN) : 0;
-        spell.dealt += this.hurtBoss(this.boosted(WARDEN, damage + cracks * skycleave.damagePerCrack));
+        const full = (damage + cracks * skycleave.damagePerCrack) * stats.damage * stats.specials;
+        spell.dealt += this.hurtBoss(this.boosted(WARDEN, full), stats);
       }
       if (kind === 'worldbreaker' && isAt(worldbreaker.at)) {
         this.crack(WARDEN, worldbreaker.cracks);
         warden.reelsUntil = Math.max(warden.reelsUntil ?? 0, time + steps(worldbreaker.reels));
       }
       if (kind === 'zenith' && isAt(zenith.at)) {
-        for (const one of fighters) if (one.health > 0) heal(one, zenith.healing);
+        for (const one of others) if (one.health > 0) heal(one, zenith.healing * stats.healing);
       }
       if (kind !== 'lifewind' || !isAt(lifewind.at)) continue;
       arena.holes = arena.fires = [];
-      for (const one of fighters) Object.assign(one, { health: fullHealth(one.seat), revival: 0 });
+      for (const one of others) Object.assign(one, { health: one.stats.health, revival: 0 });
     }
   }
 
@@ -337,10 +355,10 @@ export class Fight {
     this.mend();
     this.revive(free);
 
-    for (const at of this.returningRocks) {
-      if (at === time) this.hurt(WARDEN, tuning.warden.rock.returnDamage);
+    for (const { at, from } of this.returningRocks) {
+      if (at === time) this.hurt(WARDEN, tuning.warden.rock.returnDamage, from.stats);
     }
-    this.returningRocks = this.returningRocks.filter((at) => at > time);
+    this.returningRocks = this.returningRocks.filter(({ at }) => at > time);
 
     const isDone = warden.health <= this.goal;
     if (isDone && this.goal > 0) this.beginNextPhase();
@@ -458,13 +476,13 @@ export class Fight {
       strike.share = there.length > 0 ? 0 : tuning.warden.meteor.missed * this.power;
       if (there.length > 0) return;
       this.setFire(strike.id, strike);
-      for (const one of fighters.filter(isExposed)) lose(one, strike.share);
+      for (const one of fighters.filter(isExposed)) lose(one, strike.share * one.stats.taken);
       return;
     }
     const { shared, missed } = tuning.warden.skyfall;
     strike.share = (there.length > 0 ? shared / there.length : missed) * this.power;
     for (const one of there.length > 0 ? there : fighters.filter(isExposed)) {
-      lose(one, strike.share);
+      lose(one, strike.share * one.stats.taken);
     }
   }
 
@@ -482,11 +500,11 @@ export class Fight {
 
   /** The hand drains the player it holds, until they are down or on their way off the island. */
   private squeeze(): void {
-    const { drain, holds } = tuning.warden.grasp;
+    const { drain: drains, holds } = tuning.warden.grasp;
     for (const stone of this.arena.standingStones) {
       const caught = this.fighters.find(({ seat }) => seat === stone.holds);
       if (!caught) continue;
-      lose(caught, drain * this.power * STEP);
+      drain(caught, drains * this.power * caught.stats.taken * STEP);
       // Their own computer decides when it throws them, and says so in their state.
       const isOver = this.time > stone.risesAt + steps(holds) + ANSWER_WITHIN;
       if (caught.health === 0 || caught.heldLeft === 0 || isOver) stone.goneAt = this.time;
@@ -499,7 +517,7 @@ export class Fight {
     for (const fighter of fighters) {
       const { x, z } = fighter.position;
       if (!isExposed(fighter) || !fighter.grounded || !arena.isBurning(worldToGrid(x, z))) continue;
-      lose(fighter, tuning.fire.damagePerSecond * STEP);
+      drain(fighter, tuning.fire.damagePerSecond * fighter.stats.fire * fighter.stats.taken * STEP);
     }
   }
 
@@ -509,13 +527,15 @@ export class Fight {
     const { arena } = this;
     const { radius, healingPerSecond } = tuning.mend;
     for (const circle of this.circles) {
+      const healer = this.fighters.find(({ seat }) => seat === circle.by)!;
+      if (circle.follows && inPlay(healer)) Object.assign(circle, { x: healer.position.x, z: healer.position.z });
       const isOutside = (patch: Cell) => apart(middleOf(patch), circle) > radius;
       arena.holes = arena.holes.filter(isOutside);
       arena.fires = arena.fires.filter(isOutside);
       for (const fighter of this.fighters) {
-        if (inPlay(fighter) && apart(fighter.position, circle) <= radius) {
-          heal(fighter, healingPerSecond * STEP);
-        }
+        if (!inPlay(fighter) || apart(fighter.position, circle) > radius) continue;
+        if (fighter === healer && healer.stats.selfless) continue;
+        heal(fighter, healingPerSecond * healer.stats.healing * STEP);
       }
     }
   }
@@ -529,12 +549,12 @@ export class Fight {
         continue;
       }
       const helpers = standing.filter(({ position }) => apart(position, fighter.position) <= reach);
-      const healer = helpers.some(({ seat }) => roleIn(seat) === 'healer');
-      const change = STEP / (healer ? healerTime : time);
+      const speeds = helpers.map(({ seat, stats }) => stats.reviving / (roleIn(seat) === 'healer' ? healerTime : time));
+      const change = (STEP * Math.max(1 / time, ...speeds)) / fighter.stats.revival;
       fighter.revival = Math.max(0, fighter.revival + (helpers.length > 0 ? change : -change));
       if (fighter.revival < 1 - change / 2) continue;
       fighter.revival = 0;
-      fighter.health = fullHealth(fighter.seat) * health;
+      fighter.health = fighter.stats.health * health;
     }
   }
 
@@ -545,14 +565,14 @@ export class Fight {
 
   private crack(target: number, count: number): void {
     const found = target === WARDEN && this.isShielded ? undefined : this.find(target);
-    if (found) found.cracks = Math.min(tuning.mostCracks, found.cracks + count);
+    if (found) found.cracks = Math.min(this.mostCracks, found.cracks + count);
   }
 
-  /** Takes all the cracks out of a target, and says how many there were. */
-  private shatter(target: number): number {
+  /** Takes the cracks out of a target, all but those that are `kept`, and says how many there were. */
+  private shatter(target: number, kept = 0): number {
     const found = target === WARDEN && this.isShielded ? undefined : this.find(target);
     const cracks = found?.cracks ?? 0;
-    if (found) found.cracks = 0;
+    if (found) found.cracks = Math.min(cracks, kept);
     return cracks;
   }
 
@@ -563,9 +583,9 @@ export class Fight {
     return damage * (isWeak ? 1 + tuning.weakSpot.bonus : 1);
   }
 
-  /** Gives the damage that it did. */
-  private hurt(target: number, damage: number): number {
-    const full = this.boosted(target, damage);
+  /** Somebody with these stats does this damage. Gives what became of it. */
+  private hurt(target: number, damage: number, stats: Stats): number {
+    const full = this.boosted(target, damage * stats.damage * (target === WARDEN ? 1 : stats.stones));
     if (target !== WARDEN) {
       const stone = this.arena.standingStones.find(({ id }) => id === target);
       if (!stone) return 0;
@@ -573,14 +593,13 @@ export class Fight {
       if (stone.health === 0) this.breakStone(stone);
       return full;
     }
-    return this.isShielded ? 0 : this.hurtBoss(full);
+    return this.isShielded ? 0 : this.hurtBoss(full, stats);
   }
 
   /** The same for the boss, whatever protects it. */
-  private hurtBoss(damage: number): number {
+  private hurtBoss(damage: number, { openings }: Stats): number {
     const { warden, time } = this;
-    const bonus = isReeling(warden, time - LATE_NEWS) ? tuning.warden.reeling.bonus : 0;
-    const dealt = damage * (1 + bonus);
+    const dealt = damage * (isReeling(warden, time - LATE_NEWS) ? (1 + tuning.warden.reeling.bonus) * openings : 1);
     warden.health = Math.max(this.goal, warden.health - dealt);
     return dealt;
   }
@@ -597,15 +616,17 @@ export class Fight {
 
 export const middleOf = ({ q, r }: Cell): Point => gridToWorld(q, r);
 
-const bonus = (behind: boolean) => (behind ? 1 + tuning.behind.bonus : 1);
+/** What an attack from behind does more. */
+export const backed = (stats: Stats, behind: boolean) => (behind ? 1 + stats.behind : 1);
 
-function heal(fighter: Fighter, amount: number): void {
-  fighter.health = Math.min(fullHealth(fighter.seat), fighter.health + amount);
+/** Gives somebody health back, but no more than they can have. */
+export function heal(one: { health: number; stats: Stats }, amount: number): void {
+  one.health = Math.min(one.stats.health, one.health + amount * one.stats.healed);
 }
 
 /** Whoever has the smallest share of their health left, out of those who can still be healed. A healer's orbs go to them. */
-export function mostHurt<T extends { seat: number; health: number }>(team: T[]): T | undefined {
-  const share = ({ seat, health }: T) => health / fullHealth(seat);
+export function mostHurt<T extends { stats: Stats; health: number }>(team: T[]): T | undefined {
+  const share = ({ stats, health }: T) => health / stats.health;
   return team
     .filter((one) => one.health > 0 && share(one) < 1)
     .sort((a, b) => share(a) - share(b))[0];

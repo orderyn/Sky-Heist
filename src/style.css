@@ -610,6 +610,7 @@ dl:not(.with-warden) > .warden {
 
 #player-number {
   margin-left: auto;
+  white-space: nowrap;
 }
 
 #player-icon {
@@ -1135,6 +1136,442 @@ button:disabled {
   }
 }
 
+/* The hero, their level and what it takes to get to the next one */
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+#hero {
+  display: grid;
+  gap: 8px;
+}
+
+#hero-level {
+  color: var(--gold);
+  font-size: 20px;
+}
+
+#hero :is(#hero-progress, #hero-note, #hero-code p, label) {
+  color: var(--quiet);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+#hero-progress {
+  margin-left: auto;
+}
+
+#hero-note:empty,
+#hero-answer:empty {
+  display: none;
+}
+
+#hero .meter {
+  height: 8px;
+  border-radius: 4px;
+}
+
+#hero button {
+  padding: 9px 14px;
+  font-size: 16px;
+}
+
+#open-tree {
+  flex: 1;
+}
+
+/* How many points there are to spend. */
+#open-tree b {
+  display: inline-block;
+  min-width: 1.6em;
+  margin-left: 6px;
+  border-radius: 1em;
+  background: var(--gold);
+  color: #2a2208;
+  line-height: 1.6;
+}
+
+#open-tree b:empty {
+  display: none;
+}
+
+#hero-code {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+#hero-code #hero-code-words {
+  flex: 1 1 100%;
+  color: #fff;
+  font-size: 20px;
+  user-select: all;
+}
+
+#hero-other {
+  display: grid;
+  gap: 6px;
+}
+
+#hero-code #hero-answer {
+  color: var(--gold);
+}
+
+.level {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.16);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.level:empty {
+  display: none;
+}
+
+#places .level {
+  padding: 0;
+  background: none;
+}
+
+/* The experience, right under the health. */
+#learning {
+  height: 4px;
+  margin-top: 4px;
+}
+
+#learning::before {
+  background: #8fd6ff;
+}
+
+#player > div:has(#gain) {
+  position: relative;
+}
+
+#gain {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 14px);
+  color: #a9e0ff;
+  font-size: 15px;
+  opacity: 0;
+  text-shadow: 0 0 4px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
+  white-space: nowrap;
+}
+
+#note.level {
+  top: 26%;
+  padding: 0;
+  background: none;
+  color: var(--gold);
+  font-size: 30px;
+  line-height: 1.35;
+}
+
+#beasts .label {
+  font-size: 12px;
+  line-height: 1.2;
+  text-shadow: 0 0 3px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
+}
+
+/* There is little left to learn from this one. */
+#beasts .dull {
+  color: var(--quiet);
+  opacity: 0.8;
+}
+
+/* The skill tree */
+
+#tree {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  background: radial-gradient(circle at 38% 50%, #22384c, #0e1822 75%);
+}
+
+#tree .web {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+#tree .web:active {
+  cursor: grabbing;
+}
+
+#tree .web:focus-visible {
+  outline-offset: -4px;
+}
+
+#tree .links line {
+  stroke: rgb(255 255 255 / 0.2);
+  stroke-width: 1.6;
+}
+
+#tree .links line[data-seat] {
+  stroke: var(--seat);
+  stroke-opacity: 0.25;
+}
+
+#tree .links line.own {
+  stroke-opacity: 0.8;
+}
+
+#tree .links .taken {
+  stroke: var(--gold);
+  stroke-opacity: 1;
+  stroke-width: 3;
+}
+
+#tree .links .way {
+  stroke: #fff;
+  stroke-dasharray: 4 3;
+  stroke-width: 2.2;
+}
+
+#tree .start circle {
+  fill: var(--badge);
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+
+#tree .start use {
+  color: #fff;
+  fill: #fff;
+}
+
+#tree .node {
+  --kind: #fff;
+}
+
+#tree .harm {
+  --kind: #ff8a6b;
+}
+
+#tree .life {
+  --kind: #7fdc8a;
+}
+
+#tree .pace {
+  --kind: #86c8ff;
+}
+
+#tree .large {
+  --kind: #e8d7ff;
+}
+
+#tree .keystone {
+  --kind: #ffcf4a;
+}
+
+#tree .node > :first-child {
+  fill: color-mix(in srgb, var(--kind) 30%, #14202c);
+  stroke: color-mix(in srgb, var(--kind) 55%, #14202c);
+  stroke-width: 1.6;
+}
+
+#tree .node.next > :first-child {
+  stroke: var(--kind);
+}
+
+#tree .node.taken > :first-child {
+  fill: var(--kind);
+  stroke: #fff;
+  filter: drop-shadow(0 0 4px var(--kind));
+}
+
+#tree .node.way > :first-child {
+  stroke: #fff;
+}
+
+#tree .node.picked > :first-child {
+  stroke: #fff;
+  stroke-width: 3;
+}
+
+/* There are not enough points for it. */
+#tree.short .node.way > :first-child,
+#tree.short .links .way {
+  stroke: #ff7a6a;
+}
+
+#tree text {
+  fill: #dbe6ef;
+  font-size: 9px;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: #0e1822;
+  stroke-width: 2px;
+}
+
+#tree .names .near {
+  font-size: 7px;
+}
+
+#tree .web:not(.close) .near {
+  display: none;
+}
+
+#tree .part text {
+  fill: var(--seat);
+  font-size: 15px;
+  font-weight: 700;
+  text-anchor: inherit;
+}
+
+#tree .part .about {
+  fill: var(--quiet);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+#tree aside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px;
+  background: rgb(18 27 38 / 0.88);
+}
+
+#tree-points {
+  font-size: 24px;
+}
+
+#tree-points.some {
+  color: var(--gold);
+}
+
+#tree-level {
+  margin-left: auto;
+  color: var(--quiet);
+}
+
+#tree .scroll {
+  display: grid;
+  flex: 1;
+  gap: 14px;
+  align-content: start;
+  /* Leaves room for the outline of whatever has the focus. */
+  margin: -6px;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+#tree-node {
+  display: grid;
+  gap: 6px;
+}
+
+#tree-node p:empty {
+  display: none;
+}
+
+#tree h2 {
+  margin: 0;
+  color: #fff;
+  font-size: 21px;
+  line-height: 1.25;
+}
+
+#tree h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+#tree-price {
+  color: #ff9d8c;
+}
+
+:is(#tree-intro, #tree-warning, #tree-why, #tree-list) {
+  color: var(--quiet);
+}
+
+#tree-list {
+  font-size: 15px;
+}
+
+#tree aside button {
+  padding: 11px 16px;
+  font-size: 16px;
+}
+
+#tree-close {
+  flex: 1;
+}
+
+#tree-roles {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  gap: 6px;
+}
+
+#tree-roles button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 12px 5px 6px;
+  border: 2px solid transparent;
+  background: var(--panel);
+  color: #fff;
+  font-size: 15px;
+}
+
+#tree-roles [aria-pressed='true'] {
+  border-color: var(--seat);
+}
+
+#tree-zoom {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  display: flex;
+  gap: 6px;
+}
+
+#tree-zoom button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 22px;
+}
+
+@media (width < 900px) {
+  #tree-roles button[aria-pressed='false'] .role {
+    display: none;
+  }
+
+  #tree-roles button[aria-pressed='false'] {
+    padding: 5px 6px;
+  }
+}
+
+/* Upright, what a node does stands below the tree. */
+@media (width < 700px) and (orientation: portrait) {
+  #tree {
+    grid-template-rows: minmax(0, 1fr) min(46%, 330px);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #tree-zoom {
+    bottom: calc(min(46%, 330px) + 12px);
+  }
+}
+
 /* What only makes sense with a mouse and keyboard, or only on a touchscreen */
 
 html.touch .by-mouse,
@@ -1406,6 +1843,30 @@ html:not(.touch) :is(.by-touch, #touch, #tools, #turn-phone) {
     margin-top: 2px;
   }
 
+  #learning {
+    height: calc(3 * var(--u));
+    margin-top: 3px;
+  }
+
+  #gain {
+    bottom: calc(100% + 8 * var(--u));
+    font-size: calc(12 * var(--u));
+  }
+
+  #player-level,
+  #team .level {
+    padding: 0 calc(4 * var(--u));
+    font-size: calc(10 * var(--u));
+  }
+
+  #note.level {
+    font-size: calc(20 * var(--u));
+  }
+
+  #beasts .label {
+    font-size: calc(9.5 * var(--u));
+  }
+
   #team :is(.slot, li:not(.down) .status) {
     display: none;
   }
@@ -1635,7 +2096,45 @@ html:not(.touch) :is(.by-touch, #touch, #tools, #turn-phone) {
   height: 32px;
 }
 
+.touch #tree-roles {
+  top: 8px;
+  left: max(8px, var(--safe-left));
+}
+
+.touch #tree-zoom {
+  display: none;
+}
+
+.touch #tree aside {
+  padding: 12px max(14px, var(--safe-right)) max(12px, var(--safe-bottom)) 14px;
+}
+
 @media (height < 500px) {
+  #tree {
+    grid-template-columns: minmax(0, 1fr) min(270px, 40vw);
+  }
+
+  #tree aside {
+    gap: 8px;
+    padding: 10px 14px;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  #tree-points,
+  #tree h2 {
+    font-size: 18px;
+  }
+
+  #tree .scroll {
+    gap: 8px;
+  }
+
+  #tree aside button {
+    padding: 8px 12px;
+    font-size: 15px;
+  }
+
   #screen {
     gap: 8px;
     width: min(420px, 100vw);

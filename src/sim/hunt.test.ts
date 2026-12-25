@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { scatter } from '../random';
 import { STEP, steps, tuning } from '../tuning';
 import { apart, type Point } from './arena';
-import { type Monster, targetOf } from './hunt';
+import { fullHealthOf, type Monster, powerOf, targetOf } from './hunt';
 import { fullHealth, ROLES } from './roles';
 import { SPECIALS } from './specials';
 import { fighter, Wild, type Wanderer } from './wild';
@@ -145,11 +145,11 @@ describe('a fight with small monsters', () => {
     wild.run(2);
     const [hurt] = wanderer.sees('hurt');
     expect(hurt!.attack.kind).toBe('claw');
-    expect(wanderer.hunter.health).toBe(100 - hunt.mossling.damage);
+    expect(wanderer.hunter.health).toBeCloseTo(100 - hunt.mossling.damage * powerOf(monster.level));
     expect(wanderer.player.charge).toBe(0);
     wanderer.act = parry;
     while (wanderer.sees('parried').length === 0) wild.run(STEP);
-    expect(wanderer.hunter.health).toBe(100 - hunt.mossling.damage);
+    expect(wanderer.hunter.health).toBeCloseTo(100 - hunt.mossling.damage * powerOf(monster.level));
     expect(monster.dazedUntil).toBeGreaterThan(wild.hunt.time + steps(1));
     expect(wanderer.player.charge).toBeCloseTo(tuning.charge.parry);
   });
@@ -172,9 +172,9 @@ describe('a fight with small monsters', () => {
     wanderer.putAt(beside(monster, 9));
     wanderer.act = parry;
     while (wanderer.sees('parried').length === 0) wild.run(STEP);
-    expect(monster.health).toBe(hunt.slinger.health);
+    expect(monster.health).toBe(fullHealthOf(monster));
     wild.run(hunt.slinger.returnTime + 0.05);
-    expect(monster.health).toBe(hunt.slinger.health - hunt.slinger.returnDamage);
+    expect(monster.health).toBe(fullHealthOf(monster) - hunt.slinger.returnDamage);
   });
 
   it('spaces out the hits on one player, however many monsters there are', () => {

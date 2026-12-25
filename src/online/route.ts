@@ -1,5 +1,5 @@
 import type { Line } from './line';
-import { PageLine, type PageRoom, type Peer } from './page-line';
+import { PageLine, type PageRoom, type Peer, shortName } from './page-line';
 import { SocketLine } from './socket-line';
 
 /** The way from this page to a room with friends. */
@@ -40,19 +40,29 @@ const codeInAddress = () => location.hash.slice(1);
 /** Whether the player followed a link to a room. */
 export const isInvited = () => !onClaude && CODE.test(codeInAddress());
 
-/** Finds the way to a room. Gives nothing where Claude does not let this person meet the others. */
-export async function findRoute(): Promise<Route | undefined> {
+/** Finds the way to a room, for the player who has the key to this `hero`. Gives nothing where Claude does not let this person meet the others. */
+export async function findRoute(hero?: string): Promise<Route | undefined> {
   if (onClaude) {
     const room = await claude!.use('room');
-    const id = room && (await ownPeer(room));
-    return id ? { id, line: new PageLine(room, id) } : undefined;
+    const peer = room && (await ownPeer(room));
+    return peer ? { id: shortName(peer), line: new PageLine(room, peer) } : undefined;
   }
 
   if (!isInvited()) history.replaceState(null, '', `#${randomCode(12)}`);
   const id = randomCode(16);
-  const address = new URL(`room/${codeInAddress()}?player=${id}&script=${SCRIPT}`, location.href);
+  return { id, line: new SocketLine(addressOf(codeInAddress(), id), { hero, onOutdated: getNewVersion }) };
+}
+
+/** The way to a room of one's own on the server that keeps the hero. */
+export function wayAlone(hero: string, clock: () => number): Route & { line: SocketLine } {
+  const id = randomCode(16);
+  return { id, line: new SocketLine(`${addressOf(randomCode(24), id)}&alone=1`, { hero, clock, onOutdated: getNewVersion }) };
+}
+
+function addressOf(room: string, player: string): string {
+  const address = new URL(`room/${room}?player=${player}&script=${SCRIPT}`, location.href);
   address.protocol = address.protocol.replace('http', 'ws');
-  return { id, line: new SocketLine(address.href, getNewVersion) };
+  return address.href;
 }
 
 /** Loads the page again after an update of the server. The address leads back to the same room. */

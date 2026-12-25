@@ -68,19 +68,16 @@
           <div>
             <span class="label"></span>
             <div class="bar" role="meter" aria-label="Health"></div>
-            <div class="cracks" role="meter" aria-label="Cracks" aria-valuemax="5">
-              <i></i><i></i><i></i><i></i><i></i>
-            </div>
+            <div class="cracks" role="meter" aria-label="Cracks"></div>
           </div>
         </template>
       </div>
       <div id="beasts">
         <template>
           <div>
+            <span class="label"></span>
             <div class="bar" role="meter" aria-label="Health"></div>
-            <div class="cracks" role="meter" aria-label="Cracks" aria-valuemax="5">
-              <i></i><i></i><i></i><i></i><i></i>
-            </div>
+            <div class="cracks" role="meter" aria-label="Cracks"></div>
           </div>
         </template>
       </div>
@@ -111,9 +108,7 @@
           <span id="weak"></span>
         </div>
         <span id="cracks-name">Cracks</span>
-        <div id="cracks" class="cracks" role="meter" aria-labelledby="cracks-name" aria-valuemax="5">
-          <i></i><i></i><i></i><i></i><i></i>
-        </div>
+        <div id="cracks" class="cracks" role="meter" aria-labelledby="cracks-name"></div>
         <span id="phase"></span>
         <p id="call" hidden><span id="call-title"></span> <strong id="call-job"></strong></p>
       </div>
@@ -124,7 +119,7 @@
             <svg class="eye" aria-label="The boss is watching"><use href="#eye" /></svg>
             <div>
               <p>
-                <span class="name"></span> <span class="status"></span>
+                <span class="name"></span> <span class="level"></span> <span class="status"></span>
               </p>
               <div class="bar" role="meter" aria-label="Health"></div>
               <div class="meter"></div>
@@ -165,9 +160,12 @@
         <div>
           <p>
             <span id="player-name"></span>
+            <span id="player-level" class="level"></span>
             <span id="player-number"></span>
           </p>
           <div id="player-health" class="bar" role="meter" aria-label="Your health"></div>
+          <div id="learning" class="meter" role="meter" aria-label="Experience" aria-valuemax="100"></div>
+          <span id="gain"></span>
         </div>
         <div class="action">
           <span id="skill" class="slot"></span>
@@ -199,6 +197,43 @@
       <p id="summary"></p>
 
       <div id="middle">
+        <section id="hero" aria-label="Your hero">
+          <div class="line">
+            <strong id="hero-level"></strong>
+            <span id="hero-progress"></span>
+          </div>
+          <div id="hero-bar" class="meter" role="meter" aria-labelledby="hero-progress" aria-valuemax="100"></div>
+          <div class="line">
+            <button id="open-tree" type="button" class="plain">Skill tree <b id="open-tree-points"></b></button>
+            <button id="hero-code-button" type="button" class="plain">Your code</button>
+          </div>
+          <div id="hero-code" hidden>
+            <p>These four words open your hero on another device. Keep them to yourself.</p>
+            <p class="line">
+              <strong id="hero-code-words"></strong>
+              <button id="hero-copy" type="button" class="plain">Copy</button>
+              <button id="hero-new-code" type="button" class="plain">New code</button>
+            </p>
+            <form id="hero-other">
+              <label for="hero-words">Do you have another hero? This browser then forgets the one above.</label>
+              <div class="line">
+                <input
+                  id="hero-words"
+                  type="text"
+                  maxlength="60"
+                  placeholder="Four words"
+                  autocapitalize="none"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button id="hero-open" type="submit" class="plain">Open</button>
+              </div>
+            </form>
+            <p id="hero-answer" role="status"></p>
+          </div>
+          <p id="hero-note"></p>
+        </section>
+
         <section id="gathering" hidden>
           <label id="own-name" class="field">
             Your name
@@ -283,8 +318,8 @@
             <section>
               <h2>Smoke means small monsters</h2>
               <p>
-                Eight camps lie along the road to the Warden. Claws and rocks come with a gold ring, so
-                you can practice there. If you go down, you get up in the village.
+                Beating them gets you to the next level, and so does a boss that you walked to. Each level
+                makes you stronger and gives you a point for your skill tree.
               </p>
             </section>
             <section>
@@ -373,6 +408,8 @@
           <dd class="warden" id="result-phase"></dd>
           <dt class="warden">Health the boss had left</dt>
           <dd class="warden" id="result-warden"></dd>
+          <dt>Experience</dt>
+          <dd id="result-experience"></dd>
           <dt class="lag">Lag</dt>
           <dd class="lag"></dd>
         </dl>
@@ -383,6 +420,50 @@
         <button id="other-action" type="button" class="plain"></button>
       </div>
     </main>
+
+    <div id="tree" role="dialog" aria-modal="true" aria-label="Skill tree" hidden>
+      <svg class="web" tabindex="0" role="application" aria-label="The nodes. Use the arrow keys, and Enter to take one."></svg>
+      <div id="tree-roles" role="group" aria-label="Role">
+        <template>
+          <button type="button">
+            <svg class="icon"><use /></svg>
+            <span class="role"></span>
+          </button>
+        </template>
+      </div>
+      <div id="tree-zoom">
+        <button id="tree-in" type="button" class="plain" aria-label="Closer">+</button>
+        <button id="tree-out" type="button" class="plain" aria-label="Farther">−</button>
+      </div>
+      <aside>
+        <div class="line">
+          <strong id="tree-points"></strong>
+          <span id="tree-level"></span>
+        </div>
+        <div class="scroll">
+          <p id="tree-intro">
+            Each level and the first win over each boss give you a point, for every role. A point takes a node next to
+            one you have, or next to where your role starts. Taking points back is free for now.
+          </p>
+          <div id="tree-node" role="status">
+            <h2 id="tree-name"></h2>
+            <p id="tree-gain"></p>
+            <p id="tree-price"></p>
+            <p id="tree-warning"></p>
+            <p id="tree-why"></p>
+          </div>
+          <button id="tree-action" type="button"></button>
+          <div id="tree-sum">
+            <h3>Your tree</h3>
+            <ul id="tree-list"><template><li></li></template></ul>
+          </div>
+        </div>
+        <div class="line">
+          <button id="tree-close" type="button">Done</button>
+          <button id="tree-clear" type="button" class="plain">Take all back</button>
+        </div>
+      </aside>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

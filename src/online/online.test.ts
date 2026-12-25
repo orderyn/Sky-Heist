@@ -756,7 +756,7 @@ describe('the end of a fight', () => {
     network.run(1);
     expect(outcome(team[0]!)).toBe(ended);
     expect(team[0]!.session.waitingFor).toMatchObject([{ name: 'Binh' }]);
-    expect(team[0]!.session.player.health).toBe(fullHealth(team[0]!.session.seat));
+    expect(team[0]!.session.player.health).toBe(team[0]!.session.player.stats.health);
     goToFight(team[1]!.session);
     network.run(0.5);
     for (const player of team) {
@@ -883,15 +883,17 @@ describe('trouble', () => {
       roams: false,
       sentAt: 1e9,
       time: 5,
-      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      build: [1, ''],
+      practice: false,
+      state: [0, 0, 5, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       reports: [],
     };
     // Messages go without the names of their fields.
     const packed = ({ pick, bossPick, reports, ...rest }: Record<string, any>) => {
       const list = Array.isArray(reports) ? reports.map(({ number, report }) => [number, report]) : reports;
-      const { name, room, round, wants, hurry, away, roams, sentAt, time, state } = rest;
+      const { name, room, round, wants, hurry, away, roams, build, practice, sentAt, time, state } = rest;
       const picks = [pick && [pick.number, pick.seat], bossPick && [bossPick.number, BOSSES.indexOf(bossPick.boss)]];
-      return [name, ...picks, room, round, wants, ...[hurry, away, roams].map(Number), sentAt, time, state, list, null];
+      return [name, ...picks, room, round, wants, ...[hurry, away, roams].map(Number), build, Number(practice), sentAt, time, state, list, null];
     };
     expect(readPlayerUpdate(packed(good))).toBeDefined();
     const wrong: Record<string, any>[] = [
@@ -902,6 +904,9 @@ describe('trouble', () => {
       { ...good, bossPick: undefined },
       { ...good, bossPick: { number: 1, boss: 'dragon' } },
       { ...good, wants: -1 },
+      { ...good, build: undefined },
+      { ...good, build: [31, ''] },
+      { ...good, build: [1, 'x'.repeat(30)] },
       { ...good, wants: '1' },
       { ...good, sentAt: Infinity },
       { ...good, state: undefined },

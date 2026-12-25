@@ -256,7 +256,7 @@ describe('someone who is down', () => {
     const duel = new Duel(5, 'healer').calm();
     const down = duel.addTeammate('dps', -8, 0);
     down.health = 0;
-    duel.fight.circles.push({ id: 1, x: -8, z: 0, endsAt: 1e9 });
+    duel.fight.circles.push({ id: 1, by: 3, follows: false, x: -8, z: 0, endsAt: 1e9 });
     duel.run(steps(2), () => ({ attack: true }));
     expect(down.health).toBe(0);
     duel.fight.settle(down, hit);

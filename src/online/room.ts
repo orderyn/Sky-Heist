@@ -1,9 +1,12 @@
-import { startingPlace } from '../sim/arena';
+import { type Build, PLAIN } from '../hero/hero';
+import { fromBoss, fromMonster } from '../hero/levels';
+import { type Stats, statsOf } from '../hero/stats';
+import { apart, startingPlace } from '../sim/arena';
 import type { Boss } from '../sim/bosses';
 import { Fight, type Fighter } from '../sim/fight';
 import { Hunt, type Hunter } from '../sim/hunt';
-import { createPlayer } from '../sim/player';
-import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
+import { createPlayer, dress } from '../sim/player';
+import { type Role, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
 import { StandIn } from '../sim/stand-in';
 import { createWarden } from '../sim/warden';
 import { isInArena, SITES, toArena, toWorld, villagePlace } from '../sim/world';
@@ -39,6 +42,11 @@ interface Member {
   /** Out in the world, and how they are there. */
   roams: boolean;
   life: Hunter;
+  /** How strong their hero is in the role they have, unless a fight is for practice. */
+  build: Build;
+  practice: boolean;
+  /** All the experience that they have gained in this room. */
+  earned: number;
   /** Up and about there, and not on the way back from a fall. */
   isAbout: boolean;
   /** Their computer has gone quiet. */
@@ -60,6 +68,15 @@ interface Member {
 interface TeamFighter extends Fighter {
   /** The step at which they were in their current state. */
   time: number;
+  /** What their `stats` come from. */
+  build: Build;
+}
+
+/** Where a room looks up the heroes of its players, if it does not have to take their word for them. */
+export interface HeroBook {
+  buildOf(player: string, role: Role): Build | undefined;
+  /** A player has gained some experience, maybe from beating a boss. */
+  learned(player: string, experience: number, boss?: Boss): void;
 }
 
 const { cutOffAfter, standInAfter, goneAfter } = tuning.online;
@@ -67,17 +84,20 @@ const { cutOffAfter, standInAfter, goneAfter } = tuning.online;
 const MOST_CATCH_UP = steps(10);
 
 /** Someone fresh at the start of a fight. */
-const atStart = (seat: number) => ({
-  ...createPlayer(startingPlace(seat), roleIn(seat)),
+const atStart = (seat: number, stats: Stats) => ({
+  ...createPlayer(startingPlace(seat), roleIn(seat), stats),
   revival: 0,
   guardUntil: 0,
 });
 
 /** Somebody in good health out in the world. */
-const freshLife = (seat: number): Hunter => ({
-  ...{ seat, position: villagePlace(seat), health: fullHealth(seat), guard: 0, guardUntil: 0 },
-  ...{ isPrey: false, busyAt: -Infinity },
-});
+const freshLife = (seat: number, build: Build): Hunter => {
+  const stats = statsOf(roleIn(seat), build);
+  return {
+    ...{ seat, stats, position: villagePlace(seat), health: stats.health, guard: 0, guardUntil: 0 },
+    ...{ isPrey: false, busyAt: -Infinity },
+  };
+};
 
 /**
  * Up to four players and the fight they share. It also runs the small monsters
@@ -96,10 +116,11 @@ export class Room {
   private nextBoss: Boss = 'warden';
   /** The four who fight, in the order of their seats. */
   private readonly fighters: TeamFighter[] = ROLES.map((_, seat) => ({
-    ...atStart(seat),
+    ...atStart(seat, statsOf(roleIn(seat))),
     seat,
     playedBy: 'standIn',
     time: 0,
+    build: PLAIN,
   }));
   private fight!: Fight;
   private standIns: (StandIn | undefined)[] = [];
@@ -110,6 +131,7 @@ export class Room {
     /** When the shared clock was at step 0, in ms on this computer's clock. */
     private readonly began: number,
     private readonly random: () => number,
+    private readonly book?: HeroBook,
   ) {
     this.id = 1 + Math.floor(random() * 2 ** 32);
     this.fight = this.nextFight(0);
@@ -122,14 +144,16 @@ export class Room {
     room.round = update.round;
     room.nextBoss = update.boss;
     for (const [seat, { state, ...rest }] of update.fighters.entries()) {
-      Object.assign(room.fighters[seat]!, rest, state, { position: { ...state.position, ...toArena(update.boss, state.position) } });
+      const stats = statsOf(roleIn(seat), rest.build);
+      Object.assign(room.fighters[seat]!, rest, state, { stats }, { position: { ...state.position, ...toArena(update.boss, state.position) } });
     }
     for (const member of update.members) {
       const gone = update.fighters[member.seat]!.playedBy === 'standIn';
       const playedAt = gone ? -Infinity : now;
       const { health, guard } = member;
-      const life = { ...freshLife(member.seat), health, guard, guardUntil: update.time + steps(tuning.barrier.duration) };
-      room.members.push({ ...member, hurry: false, roams: false, life, isAbout: false, cameAt: now, seenAt: now, playedAt });
+      const { build } = update.fighters[member.seat]!;
+      const life = { ...freshLife(member.seat, build), health, guard, guardUntil: update.time + steps(tuning.barrier.duration) };
+      room.members.push({ ...member, build, practice: false, hurry: false, roams: false, life, isAbout: false, cameAt: now, seenAt: now, playedAt });
     }
     const { gone, circles: healing, spells: cast, weakSpot: laidBare } = update.hunt;
     room.hunt.time = Math.floor(update.time);
@@ -174,8 +198,11 @@ export class Room {
     // Someone who has not heard from this room yet does not know its clock and its rounds.
     if (update.room !== this.id) return;
     member.hurry = update.hurry;
+    if (update.pick.seat === member.seat || this.book) member.build = this.buildFor(member, update.build);
+    member.practice = update.practice;
     // Whoever has just come out into the world is in good health.
-    if (!update.roams || !member.roams) member.life = { ...freshLife(member.seat), position: member.life.position };
+    if (!update.roams || !member.roams) this.renew(member);
+    else dress(member.life, statsOf(roleIn(member.seat), member.build));
     member.roams = update.roams;
     member.ping = update.ping;
     this.givePick(member, update.pick);
@@ -282,15 +309,15 @@ export class Room {
       ...(lastBreak && { lastBreak }),
       ...(weakSpot && { weakSpot }),
       spells,
-      members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, life, isAbout, ...member }) => {
+      members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, life, isAbout, build, practice, ...member }) => {
         const isShown = ping && isFresh(ping, this.clock(now));
         const { health, guard } = life;
         return { ...member, health, guard, held: now - cameAt, ...(isShown && { ping }) };
       }),
       fighters: fighters.map((fighter) => {
-        const { health, guard, guardUntil, revival, playedBy, time } = fighter;
+        const { health, guard, guardUntil, revival, lastStand, build, playedBy, time } = fighter;
         const position = { ...fighter.position, ...toWorld(warden.boss, fighter.position) };
-        return { health, guard, guardUntil, revival, playedBy, time, state: { ...fighter, position } };
+        return { health, guard, guardUntil, revival, lastStand, build, playedBy, time, state: { ...fighter, position } };
       }),
       hunt: huntUpdateOf(this.hunt, Number(this.clock(now).toFixed(2))),
     });
@@ -322,11 +349,61 @@ export class Room {
       ({ playedBy }) => playedBy === 'standIn' && fight.outcome !== 'waiting' && !fight.paused,
     );
     for (const { seat } of scripted) (this.standIns[seat] ??= new StandIn(fight, seat)).step();
+    const { outcome } = fight;
     fight.step();
+    if (outcome === 'fighting' && fight.outcome === 'won') this.praise();
     for (const fighter of scripted) fighter.time = fight.time;
     this.hunt.step(fight.time, hunters);
+    this.teach();
     if (fight.outcome === 'fighting') return;
     for (const { seat, health, guard } of hunters) Object.assign(fighters[seat]!, { health, guard });
+  }
+
+  /** Everyone who was in the fight to the end learns from the win, unless it was for practice. */
+  private praise(): void {
+    const { boss } = this;
+    for (const member of this.members) {
+      const isThere = this.isIn(member) && !member.cutOff && this.fighters[member.seat]!.playedBy !== 'standIn';
+      if (isThere && !member.practice) this.reward(member, fromBoss(member.build.level, boss), boss);
+    }
+  }
+
+  /** Everyone close to a monster that has been beaten learns from it, whoever did that. */
+  private teach(): void {
+    if (this.hunt.fallen.length === 0) return;
+    const { hunters } = this;
+    for (const monster of this.hunt.fallen.splice(0)) {
+      for (const member of this.members) {
+        const isNear = hunters.includes(member.life) && apart(member.life.position, monster) <= tuning.levels.near;
+        if (isNear) this.reward(member, fromMonster(member.build.level, monster.level));
+      }
+    }
+  }
+
+  private reward(member: Member, experience: number, boss?: Boss): void {
+    member.earned += experience;
+    if (experience > 0 || boss) this.book?.learned(member.id, experience, boss);
+  }
+
+  /** How strong a member is. Where there is a book, it does not matter what they say. */
+  private buildFor({ id, seat }: Member, claimed: Build): Build {
+    return this.book ? (this.book.buildOf(id, roleIn(seat)) ?? PLAIN) : claimed;
+  }
+
+  /** Puts somebody in good health out in the world, right where they are. */
+  private renew(member: Member): void {
+    member.life = { ...freshLife(member.seat, member.build), position: member.life.position };
+  }
+
+  /** What a member can do in a fight, or on the way to one. */
+  private fightingBuild({ practice, roams, build }: Member): Build {
+    return practice && (!roams || this.fight.outcome === 'fighting') ? PLAIN : build;
+  }
+
+  /** Stand-ins have the average level of the players, and nothing from the skill tree. */
+  private get standInBuild(): Build {
+    const all = this.members.map((one) => this.fightingBuild(one).level);
+    return all.length === 0 ? PLAIN : { level: Math.round(all.reduce((sum, one) => sum + one, 0) / all.length), tree: '' };
   }
 
   /** Decides who plays one of the four right now. */
@@ -337,10 +414,12 @@ export class Room {
     const plays = isHere && now - member.playedAt <= standInAfter * 1000;
     fighter.playedBy = !plays ? 'standIn' : member.away ? 'nobody' : 'person';
     if (plays) this.standIns[seat] = undefined;
+    fighter.build = plays ? this.fightingBuild(member) : this.standInBuild;
+    dress(fighter, statsOf(roleIn(seat), fighter.build));
   }
 
   /** Finds a role for someone new. When the team is full, they take over from a player who is cut off. */
-  private admit(id: string, { pick, bossPick }: PlayerUpdate, now: number): Member | undefined {
+  private admit(id: string, { pick, bossPick, build }: PlayerUpdate, now: number): Member | undefined {
     const { members } = this;
     if (members.length >= TEAM_SIZE) {
       const quietest = [...members].sort((a, b) => a.cameAt - b.cameAt)[0]!;
@@ -359,7 +438,10 @@ export class Room {
       hurry: false,
       away: true,
       roams: false,
-      life: freshLife(given),
+      life: freshLife(given, build),
+      build,
+      practice: false,
+      earned: 0,
       isAbout: false,
       cutOff: false,
       heard: 0,
@@ -370,6 +452,8 @@ export class Room {
     };
     // The first to come says who it is, such as after the server has started again.
     if (members.length === 0 && bossPick.number > 0) this.prepareFor(bossPick.boss);
+    member.build = this.buildFor(member, build);
+    this.renew(member);
     members.push(member);
     return member;
   }
@@ -387,7 +471,11 @@ export class Room {
     if (fighting && (this.isIn(member) || (holder && this.isIn(holder)))) return;
     if (holder) holder.seat = member.seat;
     member.seat = seat;
-    for (const one of holder ? [holder, member] : [member]) one.life = { ...freshLife(one.seat), position: one.life.position };
+    for (const one of holder ? [holder, member] : [member]) {
+      // Until they say how good they are in it, only their level counts.
+      one.build = this.buildFor(one, { ...one.build, tree: '' });
+      this.renew(one);
+    }
     if (member.wants > this.round) this.refresh(seat);
   }
 
@@ -415,7 +503,9 @@ export class Room {
   }
 
   private refresh(seat: number): void {
-    Object.assign(this.fighters[seat]!, { health: fullHealth(seat), guard: 0, revival: 0 });
+    const fighter = this.fighters[seat]!;
+    const { health, lastStand } = fighter.stats;
+    Object.assign(fighter, { health, lastStand, guard: 0, revival: 0 });
   }
 
   private hear(member: Member, { round, roams, reports }: PlayerUpdate): void {
@@ -437,8 +527,8 @@ export class Room {
       const { seat } = fighter;
       this.cast(fighter, now);
       // People may already be walking about on the island. Everyone else is brought there.
-      if (fighter.playedBy === 'standIn' || !isInArena(fighter.position)) Object.assign(fighter, atStart(seat));
-      else this.refresh(seat);
+      if (fighter.playedBy === 'standIn' || !isInArena(fighter.position)) Object.assign(fighter, atStart(seat, fighter.stats));
+      this.refresh(seat);
     }
   }
 

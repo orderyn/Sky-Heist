@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { newHero } from '../hero/hero';
+import { experienceFor, fromBoss, fromMonster } from '../hero/levels';
+import { statsOf } from '../hero/stats';
+import { NODES, wayTo } from '../hero/tree';
 import { scatter } from '../random';
 import { apart, type Point } from '../sim/arena';
-import type { Role } from '../sim/roles';
+import { type Role, roleIn } from '../sim/roles';
 import { type Camp, CAMPS, groundAt, POSTS, toArena, villagePlace } from '../sim/world';
 import { steps, tuning } from '../tuning';
 import type { BeastFigure } from './beasts';
@@ -214,5 +218,80 @@ describe('hunting online', () => {
     while (player.session.leftIn(0) > 0) network.run(0.2);
     network.run(0.1);
     expect(player.sees('slain')).toHaveLength(4);
+  });
+});
+
+describe('learning', () => {
+  /** A hero of some level who has all points left. */
+  const grown = (level: number) => {
+    const hero = newHero();
+    for (let one = 1; one < level; one++) hero.experience += experienceFor(one);
+    return hero;
+  };
+  const inFight = (network: Network, seat: number) => statsOf(roleIn(seat), inRoom(network).fighters[seat]!.build);
+
+  it('comes from every monster within 40 m, for everybody there and in full', () => {
+    const network = new Network();
+    const near = visit(network, 'An', 'dps', { lag: 80 });
+    const helper = visit(network, 'Binh', 'tank', {}, FIRST, 14);
+    const far = visit(network, 'Chi', 'healer', {}, LAST, 60);
+    near.act = fight(true);
+    helper.act = onlyParry;
+    let clears = 0;
+    while (near.session.leftIn(0) > 0 && clears++ < 60) network.run(0.5);
+    network.run(1);
+    const all = 4 * fromMonster(1, 1);
+    expect([near, helper, far].map(({ session }) => session.hero.experience)).toEqual([all, all, 0]);
+    expect(near.sees('learned').reduce((sum, { experience }) => sum + experience, 0)).toBe(all);
+    expect(near.sees('leveled')).toEqual([]);
+  });
+
+  it('gets somebody to the next level, which everybody sees', () => {
+    const network = new Network();
+    const hero = grown(2);
+    hero.experience -= 5;
+    const player = visit(network, 'An', 'dps');
+    Object.assign(player.session.hero, hero);
+    const friend = visit(network, 'Binh', 'tank', {}, FIRST, 12);
+    network.run(0.5);
+    player.act = fight(true);
+    network.run(8);
+    expect(player.sees('leveled')).toMatchObject([{ level: 2 }]);
+    expect(friend.sees('leveled')).toMatchObject([{ seat: player.session.seat, level: 2 }]);
+    expect(player.session.me.stats.health).toBe(102);
+  });
+
+  it('counts a win for everyone who walked there, and gives a point for the first one', () => {
+    const { health } = tuning.bosses.warden;
+    tuning.bosses.warden.health = 1500;
+    const network = new Network();
+    const [walks, practices] = [network.join('An', { role: 'dps' }), network.join('Binh', { role: 'subDps' }, false)];
+    practices.session.enter('warden');
+    practices.session.challenge();
+    network.run(1);
+    for (const player of [walks, practices]) player.act = () => ({ attack: true, aim: { x: -1, z: 0 } });
+    for (let i = 0; i < 180 && walks.sees('won').length === 0; i++) network.run(1);
+    network.run(1);
+    tuning.bosses.warden.health = health;
+    expect(walks.session.hero).toMatchObject({ experience: fromBoss(1, 'warden'), beaten: ['warden'] });
+    expect(walks.sees('mastered')).toMatchObject([{ boss: 'warden' }]);
+    expect(practices.session.hero).toEqual(newHero());
+  });
+
+  it('makes no difference in a fight for practice', () => {
+    for (const isPractice of [false, true]) {
+      const network = new Network();
+      const hero = grown(20);
+      hero.trees.dps = wayTo('dps', [], NODES.find(({ gives }) => gives === 'glassBlade')!.id);
+      const player = network.join('An', { role: 'dps', hero }, false);
+      player.session.enter(isPractice ? 'warden' : undefined);
+      player.session.challenge();
+      network.run(2);
+      const stats = inFight(network, player.session.seat);
+      expect(stats.damage > 1.4).toBe(!isPractice);
+      expect(player.session.player.stats).toBe(stats);
+      // The stand-ins are as good as the players are on average, without a tree.
+      expect(inFight(network, 0).health).toBe(isPractice ? 200 : 200 * (1 + 19 * 0.02));
+    }
   });
 });

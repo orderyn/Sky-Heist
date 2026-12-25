@@ -1,3 +1,4 @@
+import { type Stats, statsOf } from '../hero/stats';
 import { STEP, steps, tuning } from '../tuning';
 import type { Arena, Point } from './arena';
 import type { Role } from './roles';
@@ -61,37 +62,47 @@ export interface PlayerState {
 /** A player as their own computer knows them. */
 export interface Player extends PlayerState {
   readonly role: Role;
+  /** What their level and their skill tree make of them. */
+  stats: Stats;
   /** A player at 0 is down and cannot act. */
   health: number;
   /** Damage that a Barrier still takes for them. */
   guard: number;
+  /** The next hit that would take them down leaves them at 1. */
+  lastStand: boolean;
   jumpPressLeft: number;
   edgeGraceLeft: number;
   dashDirection: Point;
+  /** Steps until every dash is back. */
   dashCooldown: number;
+  /** Steps since the last one began. */
+  sinceDash: number;
   /** Steps since something last hurt the player. */
   sinceHurt: number;
   spawn: Point;
 }
 
 /** Starts a player at `spawn`, looking at the middle of the island. */
-export function createPlayer(spawn: Point, role: Role): Player {
+export function createPlayer(spawn: Point, role: Role, stats = statsOf(role)): Player {
   const distance = Math.hypot(spawn.x, spawn.z);
   const facing =
     distance > 0 ? { x: -spawn.x / distance, z: -spawn.z / distance } : { x: 1, z: 0 };
   return {
     role,
+    stats,
     position: { x: spawn.x, y: 0, z: spawn.z },
     velocity: { x: 0, y: 0, z: 0 },
     facing,
     grounded: true,
-    health: tuning.roles[role].health,
+    health: stats.health,
     guard: 0,
+    lastStand: false,
     jumpPressLeft: 0,
     edgeGraceLeft: 0,
     dashLeft: 0,
     dashDirection: facing,
     dashCooldown: 0,
+    sinceDash: Infinity,
     attackCooldown: 0,
     skillCooldown: 0,
     secondCooldown: 0,
@@ -111,16 +122,32 @@ export function createPlayer(spawn: Point, role: Role): Player {
 
 /** Puts a player who fell off back on the ground. */
 export function returnToIsland(player: Player, place: Point): void {
-  const { spawn, role, health, guard, skillCooldown, secondCooldown, charge } = player;
-  const kept = { spawn, health, guard, skillCooldown, secondCooldown, charge };
-  Object.assign(player, createPlayer(place, role), kept);
+  const { spawn, role, stats, health, guard, lastStand, skillCooldown, secondCooldown, charge } = player;
+  const kept = { spawn, health, guard, lastStand, skillCooldown, secondCooldown, charge };
+  Object.assign(player, createPlayer(place, role, stats), kept);
 }
 
 /** Takes health away, but first whatever is left of a Barrier. */
-export function lose(one: { health: number; guard: number }, damage: number): void {
+export function drain(one: { health: number; guard: number }, damage: number): void {
   const held = Math.min(one.guard, damage);
   one.guard -= held;
   one.health = Math.max(0, one.health - (damage - held));
+}
+
+/** The same for a single hit, which somebody can stand up to once. */
+export function lose(one: { health: number; guard: number; lastStand?: boolean }, damage: number): void {
+  const wasUp = one.health > 0;
+  drain(one, damage);
+  if (one.health > 0 || !wasUp || !one.lastStand) return;
+  one.health = 1;
+  one.lastStand = false;
+}
+
+/** Gives somebody other stats. They keep the share of their health that they have. */
+export function dress(one: { stats: Stats; health: number }, stats: Stats): void {
+  if (one.stats === stats) return;
+  one.health = Math.min(stats.health, (one.health * stats.health) / one.stats.health);
+  one.stats = stats;
 }
 
 /** Sends a player over the edge of the island, from wherever they are. */
@@ -168,7 +195,7 @@ export const jumpSpeed = () => Math.sqrt(2 * tuning.jump.gravity * tuning.jump.h
 export function movePlayer(player: Player, actions: Actions, arena: Arena, wind: Point = { x: 0, z: 0 }): void {
   const { position, velocity } = player;
 
-  player.dashCooldown = countDown(player.dashCooldown);
+  restDash(player);
   if (player.heldLeft > 0) {
     player.facing = actions.aim;
     return;
@@ -206,6 +233,16 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena, wind:
   }
 }
 
+/** Lets the next dash come back. */
+export function restDash(player: Player): void {
+  player.dashCooldown = countDown(player.dashCooldown);
+  player.sinceDash += 1;
+}
+
+/** Steps until a player can dash again. */
+export const untilDash = ({ dashCooldown, stats: { dashes, dashWait } }: Player) =>
+  Math.max(0, dashCooldown - (dashes - 1) * steps(dashWait));
+
 /** Turns what a player asks for into speed. */
 export function steer(player: Player, actions: Actions, speed: number = tuning.run.speed): void {
   const { velocity } = player;
@@ -215,9 +252,10 @@ export function steer(player: Player, actions: Actions, speed: number = tuning.r
   const scale = length > 1 ? 1 / length : 1;
   const move = { x: actions.move.x * scale, z: actions.move.z * scale };
 
-  if (actions.dash && player.dashCooldown === 0) {
+  if (actions.dash && player.dashLeft === 0 && untilDash(player) === 0) {
     player.dashLeft = steps(tuning.dash.duration);
-    player.dashCooldown = steps(tuning.dash.cooldown);
+    player.dashCooldown += steps(player.stats.dashWait);
+    player.sinceDash = 0;
     // Without a movement key held, a dash goes where the player looks.
     player.dashDirection =
       length > 0

@@ -58,7 +58,7 @@ export function wayOut({ me, team, fighting, strikes, arena }: Situation): Way |
     }
   };
   if (isRight(here)) return undefined;
-  const isSheltered = [me, ...team].some((one) => shelters({ ...one.state, position: one.at }, at));
+  const isSheltered = [me, ...team].some((one) => shelters({ ...one.state, stats: one.stats, position: one.at }, at));
   const isBlocked = strike?.kind === 'pillars' || strike?.kind === 'breath';
   if (isBlocked && isSheltered && !isBreaking(here) && !arena.isBurning(here)) return undefined;
 

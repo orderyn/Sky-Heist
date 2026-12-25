@@ -2,7 +2,7 @@
 
 Boss fights in a small open world in the sky, for four players online, on computers, phones and tablets. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
 
-The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. Small monsters live in camps along the first road. A win takes two to four minutes, depending on the boss. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. Small monsters live in camps along the first road, and beating them makes your hero stronger. A win takes two to four minutes, depending on the boss. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
@@ -46,7 +46,7 @@ A player at zero health is down. A teammate who stays inside the ring around the
 
 ## Small monsters
 
-Eight camps lie along the road to the Warden, with four to seven monsters in each. Smoke and a tent on the small map show where they are, and the road and the village are safe. For now there is nothing to win there but practice and a filled meter.
+Eight camps lie along the road to the Warden, with four to seven monsters in each. Smoke and a tent on the small map show where they are, and the road and the village are safe. Each one gives experience.
 
 | Monster | Health | What it does | What it is good for |
 | --- | --- | --- | --- |
@@ -62,15 +62,31 @@ Eight camps lie along the road to the Warden, with four to seven monsters in eac
 
 The numbers are in `src/tuning.ts` under `hunt`.
 
+## Levels and the skill tree
+
+Every player has one hero with one level, whichever role they pick.
+
+- There are 30 levels. Each one after the first adds 2% to health, damage and healing, and gives a point for the skill tree.
+- A small monster gives its experience in full to everyone within 40 metres. The camps go from level 1 near the village to level 6 near the Warden, and monsters five levels below you give half as much, ten levels below nothing.
+- A win over a boss that you walked to counts as much as ten minutes among monsters. The first win over each boss gives one more point.
+- A boss picked in the menu is for practice: no level, no skill tree and no experience.
+- Stand-ins get the average level of the players.
+
+The skill tree has 120 nodes, and all four roles share it. Each role starts at its own corner, has the same number of points and keeps its own choice, so changing roles costs nothing. A point takes a node next to one you have. Small nodes add a few percent, the 24 large ones change a skill, and the eight keystones, such as Glass Blade, give a lot and take something for it. Taking points back is free. It opens from the menu, but not during a fight.
+
+The rules are in `src/hero`, and the numbers in `src/tuning.ts` under `levels`, `large` and `keystones`.
+
+A server keeps the heroes in one small database file. There is no sign-up: the browser remembers its hero, and a code of four words opens the same hero on another device. The server decides what a hero has learned. Without a server that can keep heroes, such as on a Claude page, a hero lives only in that browser.
+
 ## The three bosses
 
 Follow a road from the village to a bridge, or pick a boss in the menu to start right in front of it. Whoever presses F near a boss calls the whole team to that fight, wherever they are, and the others press F to go along. The Ember King is the hardest of the three for now. The Storm Herald attacks fastest, but it has less health and hits a little less hard than the Ember King.
 
 | Boss | Health | Damage | What it is about |
 | --- | --- | --- | --- |
-| The Warden, level 1 | 42,000 | As in the table below | The one to start with. The tank parries its Slam, and the island splits in three at the end |
-| The Ember King, level 2 | 70,000 | 45% more | Fire that only a Bulwark stops, burning rocks that need one player under each, and ground that burns. The edge of the island falls at the end |
-| The Storm Herald, level 3 | 50,000 | 39% more | Waves to jump over and a wind that blows everyone toward the edge, next to a Slam and a Grasp. The island splits in three at the end |
+| The Warden | 42,000 | As in the table below | The one to start with. The tank parries its Slam, and the island splits in three at the end |
+| The Ember King | 70,000 | 45% more | Fire that only a Bulwark stops, burning rocks that need one player under each, and ground that burns. The edge of the island falls at the end |
+| The Storm Herald | 50,000 | 39% more | Waves to jump over and a wind that blows everyone toward the edge, next to a Slam and a Grasp. The island splits in three at the end |
 
 Their phases and the order of their big attacks are in `src/tuning.ts` under `bosses`.
 
@@ -120,7 +136,7 @@ npm run build
 npm start
 ```
 
-This serves the game and its rooms on port 8080, or on the one in `PORT`. Put it behind HTTPS like any website, and let WebSocket connections through. A room lasts for as long as somebody is in it, and nothing is stored.
+This serves the game and its rooms on port 8080, or on the one in `PORT`. Put it behind HTTPS like any website, and let WebSocket connections through. A room lasts for as long as somebody is in it. The heroes of the players go into the folder in `HEROES`. Without one, the server forgets them when it stops.
 
 The files in `dist` also work as a Claude artifact that declares the `room` capability. Everyone who has the page open can then play together without a server, because one player's computer runs the fight for the others. When that player leaves, the next one takes over.
 
@@ -180,8 +196,9 @@ The start menu has a switch that adds 150 ms of lag, to try this out alone.
 - `src/tuning.ts` holds every speed, timer, distance and damage number, and the order of the big attacks in each phase. Change the feel of the game here.
 - `src/sim` holds the rules. It runs at 60 steps a second and uses neither Three.js nor the browser, so the server runs the same code.
 - `src/sim/world.ts` is the open world: the shape of the land, the roads, and where every house and tree is.
+- `src/hero` holds the levels, the skill tree, and how strong they make a hero.
 - `src/online` holds the room that a team shares, and each player's side of it. `line.ts`, `socket-line.ts` and `page-line.ts` are the ways to reach a room: in the same page, on a server, or on a Claude page.
-- `server` serves the game and runs the rooms.
+- `server` serves the game, runs the rooms and keeps the heroes.
 - `src/input` turns the mouse, the keyboard and touches into actions.
 - `src/view` draws the game and its menus. It reads the game state and never changes it. The special skills are in `specials.ts`, made of the parts in `spell-parts.ts`.
 - `src/sound` makes every sound and plays the music. Both are made while the game runs, so there are no sound files.

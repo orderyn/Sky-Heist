@@ -190,6 +190,10 @@ export class Sound {
       case 'slain':
         this.play('beastDown', { at: event.at });
         return event.isLast ? this.play('cleared', { later: 0.25, gain: 0.9 }) : undefined;
+      case 'leveled':
+        return this.play('leveled', { gain: isMine ? 1 : 0.4 });
+      case 'mastered':
+        return this.play('leveled', { later: 0.6 });
       case 'woke':
         return this.play('revived', { gain: isMine ? 0.7 : 0.4 });
       case 'landed': {

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { PACKED_TREE } from '../hero/tree';
 import { distanceBetween } from '../math';
 import { scatter } from '../random';
 import { apart, type Point } from '../sim/arena';
@@ -15,7 +16,7 @@ import {
   type RoomUpdate,
 } from './messages';
 import { Network, goToFight } from './network';
-import { PageLine, type PageRoom, type Peer } from './page-line';
+import { PageLine, type PageRoom, type Peer, shortName } from './page-line';
 import { Room } from './room';
 import { Session } from './session';
 
@@ -64,7 +65,7 @@ class Page implements PageRoom {
     readonly name: string,
     readonly clockAhead: number,
   ) {
-    this.session = new Session(name, new PageLine(this, name));
+    this.session = new Session(shortName(name), new PageLine(this, name));
     this.session.name = name;
   }
 
@@ -363,6 +364,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
   const time = 999_999;
   const at = { q: -6, r: -6 };
   const name = '\u{1f98a}'.repeat(16);
+  const BIG = { level: 30, tree: '_'.repeat(PACKED_TREE) };
   const state = createPlayer({ x: -10.123, z: -10.123 }, 'dps');
   Object.assign(state.velocity, { x: -12.34, y: -12.34, z: -12.34 });
   Object.assign(state, { attackCooldown: 24, skillCooldown: 600, secondCooldown: 1200, bulwarkLeft: 300, respawnLeft: 180 });
@@ -377,7 +379,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
     phase: 2,
     clock: time,
     changesUntil: time,
-    warden: { health: 49_999.5, fullHealth: 50_000, cracks: 5, heading: -12.3456, reelsUntil: time },
+    warden: { health: 49_999.5, fullHealth: 50_000, cracks: 7, heading: -12.3456, reelsUntil: time },
     attacks: Array(5).fill({ id: 9999, kind: 'swipe', target: 3, startsAt: time, landsAt: time, result: 'avoided' }),
     strikes: Array(4).fill({
       ...{ id: 9999, kind: 'skyfall', ...at, follows: 3, startsAt: time, landsAt: time, share: 80 },
@@ -387,27 +389,30 @@ it('has space for the busiest moment there can be, with the longest names', () =
     losses: Array(4).fill({ island: 2, fallsAt: time }),
     fires: Array(6).fill({ id: 9999, ...at, startsAt: time, endsAt: time }),
     stones: Array(4).fill({
-      ...{ id: 9999, kind: 'pillar', ...at, risesAt: time, health: 499.5, cracks: 5, goneAt: time, holds: 3 },
+      ...{ id: 9999, kind: 'pillar', ...at, risesAt: time, health: 499.5, cracks: 7, goneAt: time, holds: 3 },
     }),
     openings: { won: 99, total: 99 },
-    circles: Array(2).fill({ id: 99, x: -12.34, z: -12.34, endsAt: time }),
+    circles: Array(2).fill({ id: 99, by: 3, follows: false, x: -12.34, z: -12.34, endsAt: time }),
     lastBreak: { id: 99, seat: 1, target: 9999, damage: 1350 },
     weakSpot: { target: 9999, until: time },
     spells: Array(4).fill({ id: 99, kind: 'crimsonDomain', seat: 3, startsAt: time, dealt: 1234.5 }),
     members: Array(4).fill({
-      ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, bossPicked: 99, wants: 99 },
-      ...{ away: false, roams: false, cutOff: false, health: 199.9, guard: 39.9, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
+      ...{ id: shortName('01234567-89ab-cdef-0123-456789abcdef'), name, seat: 3, picked: 99, bossPicked: 99, wants: 99 },
+      ...{ away: false, roams: false, cutOff: false, health: 499.9, guard: 139.9, earned: 999_999, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
       ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
     }),
-    fighters: Array(4).fill({ health: 199.99, guard: 39.9, guardUntil: time, revival: 0.123, playedBy: 'standIn', time, state }),
+    fighters: Array(4).fill({
+      ...{ health: 499.99, guard: 139.9, guardUntil: time, revival: 0.12, lastStand: false, build: BIG },
+      ...{ playedBy: 'standIn', time, state },
+    }),
     // As many small monsters as can be awake, while some of the team hunt and the others fight.
     hunt: {
       gone: Array(8).fill(127),
       monsters: Array.from({ length: tuning.hunt.mostAwake }, (_, i) => ({
-        ...{ id: 24 + i, x: -123.4, z: -123.4, heading: -3.1, health: 120, cracks: 5, target: 3, isStunned: false },
+        ...{ id: 24 + i, x: -123.4, z: -123.4, heading: -3.1, health: 120, cracks: 7, target: 3, isStunned: false },
         blow: { id: 9999, target: 3, landsIn: -66, result: 'avoided' },
       })),
-      circles: [{ id: 9999, x: -123.45, z: -123.45, endsAt: time }],
+      circles: [{ id: 9999, by: 3, follows: false, x: -123.45, z: -123.45, endsAt: time }],
       spells: [],
       weakSpot: { target: 1_000_043, until: time },
     },
@@ -415,7 +420,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
   const spot = { x: -1.2345678901234567, z: -1.2345678901234567 };
   const player: PlayerUpdate = {
     ...{ name, pick: { number: 99, seat: 3 }, bossPick: { number: 99, boss: 'warden' as const } },
-    ...{ room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false, roams: false },
+    ...{ room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false, roams: false, build: BIG, practice: false },
     ...{ sentAt: 12_345_678.9, time, state },
     // A skill that hits a whole camp and all that has been told of it, and a few hits after it.
     reports: [

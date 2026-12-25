@@ -1,3 +1,5 @@
+import type { Build } from '../hero/hero';
+import { statsOf } from '../hero/stats';
 import { scatter } from '../random';
 import { steps, tuning } from '../tuning';
 import { startingPlace } from './arena';
@@ -17,13 +19,16 @@ export interface Drill {
   seed?: number;
   /** What the Warden starts with, for a drill that has to last a while. */
   health?: number;
+  /** What some of them have made of their hero. The others have just begun. */
+  builds?: Partial<Record<Role, Build>>;
 }
 
 /** For tests: a fight with nobody but stand-ins on the team. */
-export function drill({ boss = 'warden', phase, without, seed = 1, health }: Drill = {}) {
+export function drill({ boss = 'warden', phase, without, seed = 1, health, builds = {} }: Drill = {}) {
   const fighters = ROLES.map(
-    (role, seat): Fighter => ({
-      ...createPlayer(startingPlace(seat), role),
+    (role, seat, _, stats = statsOf(role, builds[role])): Fighter => ({
+      ...createPlayer(startingPlace(seat), role, stats),
+      lastStand: stats.lastStand,
       seat,
       revival: 0,
       guardUntil: 0,

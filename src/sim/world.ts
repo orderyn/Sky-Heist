@@ -207,18 +207,18 @@ export const CLEARING = 7;
 
 /**
  * Where the camps are, all of them well off the road to the Warden, and how
- * many of each kind live there. They come in the order in which somebody from
- * the village gets to them.
+ * many of each kind live there, and of which level. They come in the order in
+ * which somebody from the village gets to them.
  */
-const PLACES: { x: number; z: number; mosslings: number; slingers: number }[] = [
-  { x: -54, z: -25, mosslings: 4, slingers: 0 },
-  { x: -58, z: 26, mosslings: 3, slingers: 1 },
-  { x: -70, z: -46, mosslings: 3, slingers: 2 },
-  { x: -80, z: -18, mosslings: 4, slingers: 1 },
-  { x: -82, z: 33, mosslings: 4, slingers: 2 },
-  { x: -94, z: -48, mosslings: 3, slingers: 3 },
-  { x: -106, z: -25, mosslings: 5, slingers: 2 },
-  { x: -105, z: 25, mosslings: 4, slingers: 3 },
+const PLACES: { x: number; z: number; mosslings: number; slingers: number; level: number }[] = [
+  { x: -54, z: -25, mosslings: 4, slingers: 0, level: 1 },
+  { x: -58, z: 26, mosslings: 3, slingers: 1, level: 1 },
+  { x: -70, z: -46, mosslings: 3, slingers: 2, level: 2 },
+  { x: -80, z: -18, mosslings: 4, slingers: 1, level: 2 },
+  { x: -82, z: 33, mosslings: 4, slingers: 2, level: 3 },
+  { x: -94, z: -48, mosslings: 3, slingers: 3, level: 4 },
+  { x: -106, z: -25, mosslings: 5, slingers: 2, level: 5 },
+  { x: -105, z: 25, mosslings: 4, slingers: 3, level: 6 },
 ];
 
 /** Where one monster sits while nobody is near. Its number is its place in the list of all of them. */
@@ -228,18 +228,20 @@ export interface Post extends Point {
   /** Its place in the camp. */
   place: number;
   kind: MonsterKind;
+  level: number;
   /** Where it looks: at the fire. */
   heading: number;
 }
 
 export interface Camp extends Point {
   id: number;
+  level: number;
   posts: Post[];
 }
 
 export const CAMPS: readonly Camp[] = (() => {
   let next = 0;
-  return PLACES.map(({ x, z, mosslings, slingers }, id): Camp => {
+  return PLACES.map(({ x, z, mosslings, slingers, level }, id): Camp => {
     const count = mosslings + slingers;
     const posts = Array.from({ length: count }, (_, place): Post => {
       // The Slingers sit between the others, a little farther out.
@@ -247,9 +249,9 @@ export const CAMPS: readonly Camp[] = (() => {
       const angle = (place / count) * TAU + id * 1.7;
       const far = isSlinger ? 4.4 : 3;
       const at = { x: x + Math.cos(angle) * far, z: z + Math.sin(angle) * far };
-      return { id: next++, camp: id, place, kind: isSlinger ? 'slinger' : 'mossling', heading: angle - Math.PI, ...at };
+      return { id: next++, camp: id, place, kind: isSlinger ? 'slinger' : 'mossling', level, heading: angle - Math.PI, ...at };
     });
-    return { id, x, z, posts };
+    return { id, x, z, level, posts };
   });
 })();
 export const POSTS: readonly Post[] = CAMPS.flatMap(({ posts }) => posts);

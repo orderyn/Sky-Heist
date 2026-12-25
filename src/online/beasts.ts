@@ -1,6 +1,6 @@
 import { mixAngle } from '../math';
 import { apart, type Point } from '../sim/arena';
-import { type Hunt, type Monster, strengthOf, type WildSpell } from '../sim/hunt';
+import { fullHealthOf, type Hunt, type Monster, strengthOf, type WildSpell } from '../sim/hunt';
 import type { Attack } from '../sim/warden';
 import { CAMPS, landAt, type MonsterKind, type Post, POSTS } from '../sim/world';
 import { steps } from '../tuning';
@@ -8,7 +8,7 @@ import type { HuntUpdate, MonsterUpdate } from './messages';
 import { Playback } from './playback';
 
 /** A small monster at the moment it is drawn. Its place counts from the village. */
-export interface BeastFigure extends Pick<Monster, 'id' | 'kind' | 'x' | 'z' | 'heading' | 'health' | 'cracks'> {
+export interface BeastFigure extends Pick<Monster, 'id' | 'kind' | 'level' | 'x' | 'z' | 'heading' | 'health' | 'cracks'> {
   /** How high the ground is there. */
   y: number;
   fullHealth: number;
@@ -38,9 +38,9 @@ export interface Loss {
 /** A monster that moves farther than this in one go was put there. */
 const LEAP = 3;
 
-const sitting = ({ id, kind, x, z, heading }: Post): BeastFigure => {
-  const { health } = strengthOf(kind);
-  return { ...{ id, kind, x, z, heading, health }, y: landAt(x, z), fullHealth: health, cracks: 0, isAwake: false, isDazed: false };
+const sitting = ({ id, kind, level, x, z, heading }: Post): BeastFigure => {
+  const health = fullHealthOf({ kind, level });
+  return { ...{ id, kind, level, x, z, heading, health }, y: landAt(x, z), fullHealth: health, cracks: 0, isAwake: false, isDazed: false };
 };
 
 /** The small monsters as one player sees them, a little in the past, like everything that comes from the room. */

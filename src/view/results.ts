@@ -6,6 +6,8 @@ import { find, setText } from './dom';
 /** Lag shorter than this is not worth a mention, in ms. */
 export const LEAST_LAG = 5;
 
+const number = new Intl.NumberFormat('en');
+
 export const phaseOf = (phase: number, boss: Boss) => `${phase + 1} of ${tuning.bosses[boss].phases.length}`;
 
 const withShare = (count: number, total: number) =>
@@ -18,7 +20,7 @@ export function drawLag(table: HTMLElement, lag: number): void {
 }
 
 /** Fills in the table at the end of a fight. */
-export function drawResults({ room, tally, lag }: Session): void {
+export function drawResults({ room, tally, lag, gained, practice }: Session): void {
   if (!room) return;
   const seconds = Math.round(room.duration * STEP);
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -29,6 +31,7 @@ export function drawResults({ room, tally, lag }: Session): void {
   setText(find('result-openings'), withShare(room.openings.won, room.openings.total));
   setText(find('result-phase'), phaseOf(room.phase, room.boss));
   setText(find('result-warden'), `${Math.max(1, Math.round(left))}%`);
+  setText(find('result-experience'), practice ? 'None, for practice' : `+${number.format(gained)}`);
   const table = find('results');
   table.classList.toggle('with-warden', left > 0);
   drawLag(table, lag);

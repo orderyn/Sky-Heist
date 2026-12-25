@@ -43,6 +43,8 @@ interface Words {
 /** The end of a fight ignores clicks for this long, so that a player who is still attacking does not skip it. */
 const SETTLE_TIME = 600;
 
+const FOR_PRACTICE = 'Going straight there is for practice, without your level and without experience. Walk there for the real fight.';
+
 /** The menus before, between and after fights. */
 export class Screens {
   current: ScreenName | undefined;
@@ -137,7 +139,9 @@ export class Screens {
       setText(part(button, 'name'), name);
       setText(part(button, 'level'), level);
     });
-    setText(find('place-about'), chosen ? PLACE_TEXTS[chosen].about : 'You go on from where you are.');
+    const about = chosen ? PLACE_TEXTS[chosen].about : 'You go on from where you are.';
+    const isPractice = chosen !== undefined && chosen !== 'village' && !isFighting;
+    setText(find('place-about'), isPractice ? `${about} ${FOR_PRACTICE}` : about);
   }
 
   private get nameField(): HTMLInputElement {
@@ -212,13 +216,16 @@ function describe(screen: ScreenName, situation: Situation): Words {
     case 'team':
       return withFriends
         ? { title: 'Your team', other, ...describeTeam(situation) }
-        : {
-            title: 'Pick your role',
-            summary: 'The computer plays the other three once a fight begins.',
-            main: 'Enter the world',
-            other,
-          };
+        : describeAlone(situation, other);
   }
+}
+
+function describeAlone({ route, session: { room, standing } }: Situation, other: string): Words {
+  const words = { title: 'Pick your role', main: 'Enter the world', other };
+  // A server that keeps the hero takes a moment to answer.
+  if (route === 'looking' || !room) return { ...words, summary: 'Connecting…', blocked: true };
+  if (standing === 'lost') return { ...words, summary: 'Connection lost. Trying again…', blocked: true };
+  return { ...words, summary: 'The computer plays the other three once a fight begins.' };
 }
 
 function describeTeam({ session, route }: Situation): Omit<Words, 'title' | 'other'> {

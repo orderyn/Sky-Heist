@@ -1,3 +1,4 @@
+import type { Hero } from '../hero/hero';
 import { scatter } from '../random';
 import { type Actions, standStill } from '../sim/player';
 import { type Role, ROLES } from '../sim/roles';
@@ -22,6 +23,8 @@ export interface Connection {
 interface Joining extends Connection {
   /** The role they ask for. */
   role?: Role;
+  /** What they have learned before. */
+  hero?: Hero;
 }
 
 export type Act = (visitor: Visitor) => Partial<Actions>;
@@ -44,8 +47,9 @@ export class Visitor {
     line: Line,
     /** Clocks on two computers never show the same time. */
     readonly clockAhead: number,
+    hero?: Hero,
   ) {
-    this.session = new Session(id, line);
+    this.session = new Session(id, line, hero);
     this.session.name = id;
   }
 
@@ -83,7 +87,7 @@ export class Network {
   }
 
   /** Connects someone new. They go straight to the next fight unless told to wait. */
-  join(id: string, { lag = 0, jitter = 0, loss = 0, role }: Joining = {}, enter = true): Visitor {
+  join(id: string, { lag = 0, jitter = 0, loss = 0, role, hero }: Joining = {}, enter = true): Visitor {
     let visitor: Visitor;
     // Messages on one connection never overtake each other.
     const latest = { up: 0, down: 0 };
@@ -112,7 +116,7 @@ export class Network {
       rest: () => {},
       close: () => {},
     };
-    visitor = new Visitor(id, line, 5000 + this.random() * 1e6);
+    visitor = new Visitor(id, line, 5000 + this.random() * 1e6, hero);
     this.visitors.push(visitor);
     this.lines.push(line);
     if (role) visitor.session.pickRole(ROLES.indexOf(role));

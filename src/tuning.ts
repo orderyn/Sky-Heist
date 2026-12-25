@@ -71,7 +71,7 @@ export const tuning = {
   /** The DPS does this much more damage from behind, which is within `arc` of straight behind the target. */
   behind: { bonus: 0.5, arc: 60 },
 
-  /** A target can have this many cracks at once. */
+  /** A target can have this many cracks at once, unless the skill tree says otherwise. */
   mostCracks: 5,
 
   /** The tank's skill: a wide shield that blocks everything but Shockmarks, Grasp and Skyfall for the people behind it. */
@@ -209,6 +209,66 @@ export const tuning = {
       returnTime: 0.4,
       returnDamage: 70,
     },
+  },
+
+  /** How a hero grows, whichever role they play. */
+  levels: {
+    most: 30,
+    /** What each level adds to everything it touches, compared to the first one. */
+    growth: {
+      /** Health, damage and healing of a hero. */
+      hero: 0.02,
+      /** Small monsters also have to stand up to the skill tree, so they gain more. */
+      monster: { health: 0.04, damage: 0.03 },
+      /** What beating a monster of the first level is worth, and how much more it is with each level. */
+      experience: { first: 10, more: 0.1 },
+    },
+    /** The minutes that the first level takes among monsters, how many more each one after it does, and how many monsters that is a minute. */
+    hunting: { first: 4, more: 2, perMinute: 8 },
+    /** Everybody this close to a monster learns from it, in metres. */
+    near: 40,
+    /** From this many levels below, a monster or a boss is only worth half as much, and then nothing. */
+    far: { half: 5, none: 10 },
+    /** A win over a boss is worth as much as this many minutes among monsters of its level. */
+    bossMinutes: 10,
+    bosses: { warden: 5, ember: 12, storm: 20 } as Record<Boss, number>,
+  },
+
+  /** What the large nodes of the skill tree do. Those that only add one crack are not in here. */
+  large: {
+    wideBulwark: 6,
+    thickSkin: 0.08,
+    steadyHands: 0.6,
+    heavyShield: 0.5,
+    riposte: 0.04,
+    backstab: 0.25,
+    quickFeet: 0.8,
+    longFrenzy: 5.5,
+    headStart: 0.3,
+    longArm: 0.2,
+    stonebreaker: 0.4,
+    longWeakSpot: 8,
+    opportunist: 0.12,
+    helpingHand: 2,
+    openHeart: 0.25,
+    strongBarrier: 60,
+    coolFeet: 0.5,
+    swift: 0.08,
+    rhythm: 0.5,
+    grit: 0.1,
+    focus: 0.15,
+  },
+
+  /** What the keystones give, and what they take. */
+  keystones: {
+    unmoved: { reeling: 6, missed: 2 },
+    glassBlade: { damage: 1.4, health: 0.7 },
+    deepCracks: { most: 7, hits: 0.75 },
+    borrowedLight: { orbs: 2 },
+    twoSteps: { wait: 3 },
+    perfectTiming: { parry: 2 },
+    lastStand: { revival: 2 },
+    quietHeart: { health: 1.3, meter: 0.5 },
   },
 
   parry: {

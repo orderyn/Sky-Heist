@@ -198,6 +198,12 @@ export const EFFECTS = {
     notes(synth, [523, 659, 784, 1047], 0.09, 0.6, 0.14, 'triangle');
     ring(synth.moved({ later: 0.27 }), 1047, 0.9, 0.07);
   },
+  /** The next level: a chord that climbs, with a bright ring at the end. */
+  leveled(synth) {
+    notes(synth, [392, 523, 659, 784, 1047, 1319], 0.075, 0.9, 0.16, 'triangle');
+    notes(synth.moved({ later: 0.45 }), [523, 784, 1047], 0.01, 1.6, 0.09, 'sine');
+    ring(synth.moved({ later: 0.45 }), 1568, 1.4, 0.08);
+  },
   hitShield(synth) {
     ring(synth, 1250 + 200 * Math.random(), 0.22, 0.24);
     synth.noise({ from: 5200, time: 0.05, gain: 0.206 });

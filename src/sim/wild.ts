@@ -1,9 +1,11 @@
+import { type Build, PLAIN } from '../hero/hero';
+import { statsOf } from '../hero/stats';
 import { steps, tuning } from '../tuning';
 import { apart, type Point } from './arena';
 import type { PlayerEvent } from './combat';
 import { Hunt, type Hunter, type Monster } from './hunt';
 import { type Actions, createPlayer, inPlay, type Player, standStill } from './player';
-import { fullHealth, type Role, ROLES } from './roles';
+import { type Role, ROLES } from './roles';
 import { stepTraveler, type Trail, wildReport } from './travel';
 import { type Camp, groundAt, POSTS, SITES } from './world';
 
@@ -22,13 +24,15 @@ export class Wanderer {
     readonly wild: Wild,
     readonly role: Role,
     at: Point,
+    build: Build = PLAIN,
   ) {
     const seat = ROLES.indexOf(role);
     const { x, z } = SITES[HOME];
-    this.player = createPlayer({ x: at.x - x, z: at.z - z }, role);
+    const stats = statsOf(role, build);
+    this.player = createPlayer({ x: at.x - x, z: at.z - z }, role, stats);
     this.player.position.y = groundAt(at.x, at.z) ?? 0;
     this.trail = { safe: at };
-    this.hunter = { seat, position: at, health: fullHealth(seat), guard: 0, guardUntil: 0, isPrey: true, busyAt: -Infinity };
+    this.hunter = { seat, stats, position: at, health: stats.health, guard: 0, guardUntil: 0, isPrey: true, busyAt: -Infinity };
   }
 
   /** Where they are, counted from the village. */
@@ -90,8 +94,8 @@ export class Wild {
     return this.wanderers.map(({ hunter }) => hunter);
   }
 
-  add(role: Role, at: Point): Wanderer {
-    const wanderer = new Wanderer(this, role, at);
+  add(role: Role, at: Point, build?: Build): Wanderer {
+    const wanderer = new Wanderer(this, role, at, build);
     this.wanderers.push(wanderer);
     return wanderer;
   }
@@ -118,7 +122,7 @@ export function fighter({ x, z, id: camp }: Camp, parries: number, random: () =>
     const nearest = wanderer.around.find(({ id }) => POSTS[id]!.camp === camp);
     if (!nearest) return {};
     const { time } = wild.hunt;
-    const reach = tuning.roles[player.role].reach;
+    const { reach } = player.stats;
     const aim = wanderer.toward(nearest);
     const far = apart(nearest, wanderer.place) - tuning.hunt[nearest.kind].radius;
     const press = wild.hunt.monsters.some(({ attack }) => {

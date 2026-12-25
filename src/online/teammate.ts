@@ -1,8 +1,9 @@
+import { type Stats, statsOf } from '../hero/stats';
 import { distanceBetween, mix, mixPlaces, type Place } from '../math';
 import { paceOf } from '../sim/combat';
 import type { PlayerState } from '../sim/player';
 import { roleIn } from '../sim/roles';
-import { STEP, steps, tuning } from '../tuning';
+import { STEP, steps } from '../tuning';
 import type { FighterUpdate } from './messages';
 import { Playback } from './playback';
 
@@ -12,6 +13,8 @@ export interface Figure {
   seat: number;
   /** Empty for a role that nobody picked. */
   name: string;
+  /** What their level and their skill tree make of them. */
+  stats: Stats;
   health: number;
   /** Damage that a Barrier still takes for them. */
   guard: number;
@@ -52,10 +55,11 @@ export class Teammate {
   /** The state that was last looked at for new attacks. */
   private checkedAt = Infinity;
 
-  constructor(seat: number, { state, time }: FighterUpdate) {
+  constructor(seat: number, { state, time, build }: FighterUpdate) {
     this.figure = {
       seat,
       name: '',
+      stats: statsOf(roleIn(seat), build),
       health: 0,
       guard: 0,
       revival: 0,
@@ -71,9 +75,10 @@ export class Teammate {
   }
 
   hear(name: string, fighter: FighterUpdate, clock: number): void {
-    const { health, guard, revival, playedBy, time, state } = fighter;
+    const { health, guard, revival, playedBy, time, state, build } = fighter;
+    const stats = statsOf(roleIn(this.figure.seat), build);
     const [away, standIn] = [playedBy === 'nobody', playedBy === 'standIn'];
-    Object.assign(this.figure, { name, health, guard, revival, away, standIn });
+    Object.assign(this.figure, { name, stats, health, guard, revival, away, standIn });
     this.playback.add(time, state, clock);
   }
 
@@ -83,7 +88,7 @@ export class Teammate {
     if (!shown) return { attacked: false, usedSkill: false, usedSecond: false };
     const { time, from, to, fromTime, portion } = shown;
     const { facing, attackCooldown, skillCooldown, secondCooldown } = from;
-    const { interval, skillWait, secondWait } = tuning.roles[roleIn(this.figure.seat)];
+    const { interval, skillWait, secondWait } = this.figure.stats;
     const pace = paceOf(from);
     const attackAt = beganAt(fromTime, attackCooldown, interval, pace);
     const skillAt = beganAt(fromTime, skillCooldown, skillWait);

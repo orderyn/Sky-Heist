@@ -250,7 +250,7 @@ function underAStrike(situation: Situation): Call | undefined {
     }
     case 'pillars': {
       const isSafe =
-        !onRed || [me, ...team].some(({ state, at }) => shelters({ ...state, position: at }, me.at));
+        !onRed || [me, ...team].some(({ state, stats, at }) => shelters({ ...state, stats, position: at }, me.at));
       const cover = role === 'tank' ? 'Get behind a pillar, or raise Bulwark' : 'Get behind a pillar';
       const blast = title.replace(NAMES.pillars, 'Blast');
       return isSafe
@@ -272,7 +272,7 @@ function underAStrike(situation: Situation): Call | undefined {
       if (canBlockFire(me)) {
         return { mood: 'urgent', title, job: onRed ? 'Stay, and raise Bulwark against it' : 'Get in front of it with Bulwark' };
       }
-      const isSafe = !onRed || team.some(({ state, at }) => shelters({ ...state, position: at }, me.at));
+      const isSafe = !onRed || team.some(({ state, stats, at }) => shelters({ ...state, stats, position: at }, me.at));
       return { mood: isSafe ? 'calm' : 'urgent', title, job: `${isSafe ? 'Stay' : 'Get'} out of the fire` };
     }
     case 'meteor': {
@@ -302,7 +302,7 @@ function inTheWind({ me, team }: Situation, { landsAt }: Strike): Call {
     const job = BEFORE.gale[roleIn(me.seat)];
     return { mood: 'calm', title: `${NAMES.gale} in ${secondsTo(blowsAt, me.time)}`, job };
   }
-  const isSheltered = [me, ...team].some(({ state, at }) => shelters({ ...state, position: at }, me.at));
+  const isSheltered = [me, ...team].some(({ state, stats, at }) => shelters({ ...state, stats, position: at }, me.at));
   if (isSheltered) return { mood: 'calm', title: NAMES.gale, job: 'Stay behind the shield' };
   const mood = Math.hypot(me.at.x, me.at.z) > FAR_OUT ? 'urgent' : 'calm';
   const job = roleIn(me.seat) === 'tank' && me.state.skillCooldown === 0 ? 'Raise Bulwark against it' : 'Run toward the boss';

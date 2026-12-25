@@ -1,9 +1,12 @@
+import { type Build, buildOf, type Hero, learn, newHero, noteWin, PLAIN } from '../hero/hero';
+import { type Stats, statsOf } from '../hero/stats';
 import { clamp01, mixAngle, type Place } from '../math';
-import { createArena, type Point, startingPlace, type Stone } from '../sim/arena';
+import { apart, createArena, type Point, startingPlace, type Stone } from '../sim/arena';
 import {
   arenaField,
   type Field,
   helpedAim,
+  type Mate,
   paceOf,
   type PlayerEvent,
   secondTargets,
@@ -11,23 +14,23 @@ import {
   spotOf,
   stepPlayer,
 } from '../sim/combat';
-import type { Boss } from '../sim/bosses';
-import { wildField, type WildSpell } from '../sim/hunt';
+import { type Boss, BOSSES } from '../sim/bosses';
+import { powerOf, wildField, type WildSpell } from '../sim/hunt';
 import { comeBack, stepTraveler, type Trail, wildReport } from '../sim/travel';
-import { bossNear, gatePlace, isInArena, SITES, toArena, toWorld, villagePlace } from '../sim/world';
+import { bossNear, gatePlace, isInArena, LANDMARKS, POSTS, SITES, toArena, toWorld, villagePlace } from '../sim/world';
 import { type Circle, middleOf } from '../sim/fight';
 import {
   type Actions,
   createPlayer,
+  dress,
   inPlay,
   isFree,
   lose,
   type Player,
-  type PlayerState,
   standStill,
 } from '../sim/player';
 import { costOf, type Report, reportOf } from '../sim/report';
-import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
+import { ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
 import { isStopped, type Spell, type SpellKind } from '../sim/specials';
 import {
   type Attack,
@@ -89,6 +92,11 @@ export type SessionEvent =
   | { type: 'pinged'; seat: number; ping: Ping }
   /** This player has come to another place in the world. */
   | { type: 'arrived'; seat: number }
+  /** This player has gained experience, or beaten a boss for the first time. */
+  | { type: 'learned'; seat: number; experience: number }
+  | { type: 'mastered'; seat: number; boss: Boss }
+  /** Somebody has got to the next level. */
+  | { type: 'leveled'; seat: number; level: number }
   | { type: 'down'; seat: number }
   | { type: 'revived'; seat: number }
   | { type: 'began' }
@@ -125,6 +133,8 @@ const LONG_STALL = steps(0.25);
 const AROUND = 45;
 /** Whoever comes this close to one, in metres, gets their weapon ready, and keeps it so for this long after, in seconds. */
 const HUNT_WITHIN = 22;
+/** A player who came to a boss from the menu has left it again when they are this far away, in metres. */
+const PRACTICE_WITHIN = 60;
 const HUNT_LASTS = 2.5;
 /** An attack that lag hides for longer than this does nothing, because nobody could be ready for it. */
 const LEAST_WARNING = steps(tuning.warden.warning / 2);
@@ -151,6 +161,13 @@ export class Session {
   wants = 0;
   /** Set this to start the next round without waiting for the others. */
   hurry = false;
+  /**
+   * They came to a boss from the menu instead of walking there. A fight there
+   * is for practice: their level and their tree do not count, and there is nothing to gain.
+   */
+  practice = false;
+  /** How much experience has come since the last fight began. */
+  gained = 0;
   /** The last word from the room. */
   room: RoomUpdate | undefined;
 
@@ -196,6 +213,9 @@ export class Session {
   private reports: NumberedReport[] = [];
   private lastReport = 0;
 
+  /** How much experience the room had given this player when it last said so. */
+  private earned: number | undefined;
+
   /** Everyone on the island by their seat. This player is only drawn from here while they watch a stand-in. */
   private readonly figures = new Map<number, Teammate>();
   private turning = new Playback<number>();
@@ -214,9 +234,30 @@ export class Session {
     /** What the room knows this player by. */
     readonly id: string,
     private readonly line: Line,
+    /** What this player has learned so far, which grows as they play. */
+    readonly hero: Hero = newHero(),
   ) {
     line.onMessage = (message, now) => this.receive(message, now);
     this.me = this.lookAtMyself(0);
+  }
+
+  /** How strong this player is right now, in the role that they have. */
+  get build(): Build {
+    return this.isPractice ? PLAIN : buildOf(this.hero, roleIn(this.seat));
+  }
+
+  /** Whether this player's level does not count where they are now. */
+  get isPractice(): boolean {
+    return this.practice && !this.roams;
+  }
+
+  private get stats(): Stats {
+    return statsOf(roleIn(this.seat), this.build);
+  }
+
+  /** How many cracks a target can have, which one of the team can raise for everybody. */
+  get mostCracks(): number {
+    return Math.max(...[this.me, ...this.team].map(({ stats }) => stats.mostCracks));
   }
 
   /** The lag: how long a message takes to reach the room and come back, in ms. */
@@ -271,8 +312,14 @@ export class Session {
 
   /** The healer's circles on the ground. */
   get circles(): Circle[] {
-    if (this.roams) return this.wild.circles.map((circle) => ({ ...circle, ...toArena(this.home, circle) }));
-    return this.room?.circles ?? [];
+    if (this.roams) return this.wild.circles.map((circle) => this.withHealer({ ...circle, ...toArena(this.home, circle) }));
+    return (this.room?.circles ?? []).map((circle) => this.withHealer(circle));
+  }
+
+  /** A circle that follows somebody is where they are drawn. */
+  private withHealer(circle: Circle): Circle {
+    const healer = circle.follows ? [this.me, ...this.team].find(({ seat }) => seat === circle.by) : undefined;
+    return healer && healer.health > 0 ? { ...circle, x: healer.at.x, z: healer.at.z } : circle;
   }
 
   /** The special skills that are under way. Those out in the world are not at the boss, but in a place of their own. */
@@ -423,7 +470,7 @@ export class Session {
   targetAhead({ aim }: Actions): Point | undefined {
     const { player, fighting, hunting, field } = this;
     if (!(fighting || hunting) || !isFree(player)) return undefined;
-    return helpedAim(player.position, aim, player.role, field);
+    return helpedAim(player.position, aim, player.stats, field);
   }
 
   /** Points something out to the team: whatever the player aims at. */
@@ -478,6 +525,7 @@ export class Session {
     this.away = false;
     const fighting = this.room?.outcome === 'fighting';
     if (!fighting) {
+      if (place) this.practice = place !== 'village';
       this.watching = false;
       this.roam(place);
       return;
@@ -511,7 +559,7 @@ export class Session {
   }
 
   private heal(): void {
-    Object.assign(this.player, { health: fullHealth(this.seat), guard: 0 });
+    Object.assign(this.player, { health: this.player.stats.health, guard: 0 });
   }
 
   /** The places of a fight count from its boss. When that is another one, everybody stays where they are in the world. */
@@ -532,7 +580,7 @@ export class Session {
     this.seat = seat;
     if (!this.roams) return this.goToStart();
     const { position, facing } = this.player;
-    this.player = createPlayer(position, roleIn(seat));
+    this.player = createPlayer(position, roleIn(seat), this.stats);
     Object.assign(this.player, { position, facing });
   }
 
@@ -564,12 +612,13 @@ export class Session {
   }
 
   private send(now: number): void {
-    const { name, pick, bossPick, round, wants, hurry, roams, time, player, reports, ping, home } = this;
+    const { name, pick, bossPick, round, wants, hurry, roams, practice, time, player, reports, ping, home } = this;
+    const build = buildOf(this.hero, roleIn(this.seat));
     const room = this.room?.room ?? 0;
     // Without word from the room, this player cannot know what goes on, so a stand-in had better play.
     const away = this.away || this.quiet;
     const state = { ...player, position: { ...player.position, ...toWorld(home, player.position) } };
-    const update = { name, pick, bossPick, room, round, wants, hurry, away, roams, sentAt: now, time, state, reports };
+    const update = { name, pick, bossPick, room, round, wants, hurry, away, roams, build, practice, sentAt: now, time, state, reports };
     const isShown = ping && isFresh(ping, time);
     this.line.send(packPlayerUpdate({ ...update, ...(isShown && { ping: { ...ping, ...toWorld(home, ping) } }) }), now);
   }
@@ -598,15 +647,18 @@ export class Session {
     if (update.round !== this.round) this.beginRound(update.round);
     else if (before) this.compare(before, update);
 
+    this.learnFrom(mine.earned);
     this.reports = this.reports.filter(({ number }) => number > mine.heard);
     // What the room has not heard of yet still counts here.
-    const { health, guard, playedBy } = update.fighters[this.seat]!;
+    const { health, guard, lastStand, playedBy } = update.fighters[this.seat]!;
     const ready = this.wants > this.round;
-    if (this.roams) Object.assign(this.player, { health: mine.health, guard: mine.guard });
-    else Object.assign(this.player, ready ? { health: fullHealth(this.seat), guard: 0 } : { health, guard });
+    dress(this.player, this.stats);
+    if (this.roams) Object.assign(this.player, { health: mine.health, guard: mine.guard, lastStand: false });
+    else if (ready) Object.assign(this.player, { health: this.player.stats.health, guard: 0 });
+    else Object.assign(this.player, { health, guard, lastStand });
     for (const { report } of this.reports) {
       if (report.type === 'woke') this.heal();
-      else if (this.roams || !ready) lose(this.player, costOf(report, this.power));
+      else if (this.roams || !ready) lose(this.player, costOf(report, this.powerBehind(report), this.player.stats));
     }
 
     this.turning.add(update.time, update.warden.heading, clock);
@@ -622,6 +674,25 @@ export class Session {
     else if (wasSilent) this.takeOver();
   }
 
+  /** How strong whatever a report is about is. */
+  private powerBehind(report: Report): number {
+    if (!this.roams) return this.power;
+    const blow = report.type === 'answer' && this.wild.attacks.find(({ id }) => id === report.attack);
+    return blow ? powerOf(POSTS[blow.by]!.level) : 1;
+  }
+
+  /** Takes in what the room has given this player so far. A new room starts from nothing. */
+  private learnFrom(earned: number): void {
+    const news = earned - (this.earned ?? earned);
+    this.earned = earned;
+    if (news <= 0) return;
+    const { seat, hero } = this;
+    const levels = learn(hero, news);
+    this.gained += news;
+    this.events.push({ type: 'learned', seat, experience: news });
+    if (levels > 0) this.events.push({ type: 'leveled', seat, level: buildOf(hero, roleIn(seat)).level });
+  }
+
   /** Finds out what has happened since the last update. */
   private compare(before: RoomUpdate, { time, outcome, phase, lastBreak, fighters, spells, hunt }: RoomUpdate): void {
     const [now, then] = this.roams ? [hunt.spells, before.hunt.spells] : [spells, before.spells];
@@ -635,12 +706,20 @@ export class Session {
       ([seat, { health }]) => health === 0 && before.fighters[seat]!.health > 0 && !(this.roams && seat === this.seat),
     );
     for (const [seat] of down) this.events.push({ type: 'down', seat });
+    for (const [seat, { build, playedBy }] of fighters.entries()) {
+      const then = before.fighters[seat]!;
+      const isSame = playedBy === 'person' && then.playedBy === 'person' && this.nameIn(seat) === this.nameIn(seat, before);
+      if (seat === this.seat || !isSame || build.level !== then.build.level + 1) continue;
+      this.events.push({ type: 'leveled', seat, level: build.level });
+    }
     if (before.outcome !== 'fighting') return;
     if (phase !== before.phase) {
       this.reelsUntil = -Infinity;
       this.events.push({ type: 'phase', phase });
     }
     if (outcome === 'won' || outcome === 'lost') this.events.push({ type: outcome });
+    const isWinner = outcome === 'won' && this.wants === this.round && !this.practice && fighters[this.seat]!.playedBy !== 'standIn';
+    if (isWinner && noteWin(this.hero, this.boss)) this.events.push({ type: 'mastered', seat: this.seat, boss: this.boss });
     if (lastBreak && lastBreak.id !== before.lastBreak?.id) {
       const { seat, target, damage } = lastBreak;
       this.broke = { time, seat, target, damage };
@@ -651,11 +730,16 @@ export class Session {
     }
   }
 
+  private nameIn(seat: number, update = this.room): string | undefined {
+    return update?.members.find((member) => member.seat === seat)?.id;
+  }
+
   /** This is a new room, which knows nothing of what went on in the old one. */
   private startOver(): void {
     // Whoever was in the fight goes on in the next one.
     this.wants = !this.roams && this.wants > 0 && this.wants >= this.round ? 1 : 0;
     this.round = 0;
+    this.earned = undefined;
     this.forgetAttacks();
     this.figures.clear();
     this.wild = new Beasts();
@@ -678,10 +762,12 @@ export class Session {
     this.events.push({ type: 'began' });
     if (!comes) return;
     this.watching = false;
-    // Everyone begins a fight with an empty meter, wherever they come from.
-    this.player.charge = 0;
+    this.gained = 0;
     if (isInArena(this.player.position) && inPlay(this.player)) this.player.position.y = Math.max(0, this.player.position.y);
     else this.goToStart();
+    dress(this.player, this.stats);
+    // Everyone begins a fight with an empty meter, or nearly so, wherever they come from.
+    this.player.charge = this.player.stats.headStart;
   }
 
   private forgetAttacks(): void {
@@ -794,6 +880,7 @@ export class Session {
     this.arena.time = this.time;
     const teammates = this.standingTeammates();
     const beasts = this.roams ? this.around() : [];
+    dress(this.player, this.stats);
 
     while (this.time < present) {
       this.time += 1;
@@ -817,6 +904,9 @@ export class Session {
         // In front of a boss, the keys are for the challenge until a monster comes.
         const isBusy = this.engaged || (!bossNear(place) && this.wild.near(place, HUNT_WITHIN).length > 0);
         if (isBusy) this.huntedAt = time;
+        const isHome = apart(place, LANDMARKS.village) < LANDMARKS.village.radius;
+        const isFar = BOSSES.every((boss) => apart(place, SITES[boss]) > PRACTICE_WITHIN);
+        if (isBusy || isHome || isFar) this.practice = false;
         continue;
       }
       const around = { time, arena, heading, attacks, teammates, fighting, power, shielded, freed };
@@ -825,10 +915,10 @@ export class Session {
   }
 
   /** The others who can be bumped into, sheltered behind or healed, where this player sees them. */
-  private standingTeammates(): PlayerState[] {
+  private standingTeammates(): Mate[] {
     return this.team
       .filter(({ health, away, state }) => !away && inPlay({ ...state, health }))
-      .map(({ state, at }) => ({ ...state, position: at }));
+      .map(({ state, at, stats }) => ({ ...state, position: at, stats }));
   }
 
   /** Whether no hand holds this player any more. The room has to hear first that one did. */
@@ -853,7 +943,7 @@ export class Session {
     (attack as ShownAttack).ended = true;
     if (kind !== 'swipe' && kind !== 'rock') {
       // The room says the same a moment later.
-      if (isOpening(kind, event.type) && this.seat === TANK) this.reelsUntil = this.time + steps(tuning.warden.reeling.duration);
+      if (isOpening(kind, event.type) && this.seat === TANK) this.reelsUntil = this.time + steps(this.player.stats.reeling);
       return;
     }
     if (event.type === 'blocked') return;
@@ -868,7 +958,7 @@ export class Session {
   }
 
   private goToStart(): void {
-    this.player = createPlayer(startingPlace(this.seat), roleIn(this.seat));
+    this.player = createPlayer(startingPlace(this.seat), roleIn(this.seat), this.stats);
     this.before = this.player.position;
     this.events.push({ type: 'returned', seat: this.seat });
   }
@@ -919,38 +1009,38 @@ export class Session {
   }
 
   /** Works out what a teammate's attack hits from where they are drawn. */
-  private showAttack({ seat, state: { position, facing } }: Figure): void {
+  private showAttack({ seat, stats, state: { position, facing } }: Figure): void {
     const { field } = this;
-    const role = roleIn(seat);
-    const ahead = field.ahead(position, facing, tuning.roles[role].reach);
+    const ahead = field.ahead(position, facing, stats.reach);
     const target = this.roams || this.room?.outcome === 'fighting' ? ahead[0] : undefined;
-    const behind = role === 'dps' && target !== undefined && field.isBehind(position, target);
+    const behind = stats.behind > 0 && target !== undefined && field.isBehind(position, target);
     this.events.push({ type: 'attacked', seat, ...(target !== undefined && { target }), behind });
   }
 
-  private showSkill({ seat, state: { position, facing } }: Figure): void {
+  private showSkill({ seat, stats, state: { position, facing } }: Figure): void {
     const { field } = this;
     const role = roleIn(seat);
-    const targets = skillTargets(role, position, facing, field) ?? [];
+    const targets = skillTargets({ role, stats }, position, facing, field) ?? [];
     const behind = role === 'dps' && targets[0] !== undefined && field.isBehind(position, targets[0]);
     this.events.push({ type: 'skill', seat, targets, behind, spot: position });
   }
 
-  private showSecond({ seat, state: { position, facing } }: Figure): void {
-    const targets = secondTargets(roleIn(seat), position, facing, this.field) ?? [];
+  private showSecond({ seat, stats, state: { position, facing } }: Figure): void {
+    const targets = secondTargets({ role: roleIn(seat), stats }, position, facing, this.field) ?? [];
     this.events.push({ type: 'second', seat, targets });
   }
 
   /** `portion` is how far the moment to draw is between the last two steps. */
   private lookAtMyself(portion: number): Figure {
     const { seat, name, player, before, time } = this;
-    const { position, health, guard, attackCooldown, skillCooldown, secondCooldown, role } = player;
-    const { interval, skillWait, secondWait } = tuning.roles[role];
+    const { position, health, guard, attackCooldown, skillCooldown, secondCooldown, stats } = player;
+    const { interval, skillWait, secondWait } = stats;
     const since = (left: number, wait: number, pace = 1) =>
       left > 0 ? Math.max(0, steps(wait) - left - pace * (1 - portion)) * STEP : Infinity;
     return {
       seat,
       name,
+      stats,
       health,
       guard,
       revival: this.room?.fighters[seat]?.revival ?? 0,

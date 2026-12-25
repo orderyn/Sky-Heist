@@ -401,7 +401,7 @@ export class SceneView {
         const struck = this.placeOn(event.target, figure.at);
         const out = new Vector3(x - struck.x, 0, z - struck.z).normalize();
         // Every hundred beyond the first was a crack.
-        const cracks = Math.min(tuning.mostCracks, Math.floor(event.damage / 150));
+        const cracks = Math.min(tuning.keystones.deepCracks.most, Math.floor(event.damage / 150));
         this.showStruck(event.target);
         spectacle.breaker(struck, out.clone().multiplyScalar(4).setY(3), cracks);
         chips.burst(struck, GLOW, 12 + cracks * 9, out.clone().multiplyScalar(5).setY(3), 0.17);
@@ -416,6 +416,7 @@ export class SceneView {
         shake(0.1);
         break;
       case 'revived':
+      case 'leveled':
         this.bursts[figure.seat]!.start({ x, y: y + 0.9, z });
         spectacle.revive(figure.at);
         break;
@@ -576,7 +577,7 @@ export class SceneView {
   }
 
   /** An attack from close by lands at once. An arrow or an orb takes a moment to get there. */
-  private showAttack({ seat, at, state: { facing } }: Figure, target: number | undefined): void {
+  private showAttack({ seat, at, stats, state: { facing } }: Figure, target: number | undefined): void {
     const { chips, shots } = this;
     const role = roleIn(seat);
     const land = (struck: Vector3, color: number, count: number) => {
@@ -594,7 +595,7 @@ export class SceneView {
     }
 
     const from = this.heroes[seat]!.muzzle();
-    if (target === undefined) return this.shootPast(role, from, Math.atan2(facing.z, facing.x));
+    if (target === undefined) return this.shootPast(role, stats.reach, from, Math.atan2(facing.z, facing.x));
     const struck = this.markOn(target, at);
     if (role === 'subDps') {
       const onArrive = () => land(struck, GLOW, 7);
@@ -615,12 +616,12 @@ export class SceneView {
   }
 
   /** A fan of arrows: one into every target for each crack, and a few that go past. */
-  private showVolley({ seat, at, state: { facing } }: Figure, targets: number[]): void {
+  private showVolley({ seat, at, stats, state: { facing } }: Figure, targets: number[]): void {
     const { chips, shots } = this;
     const from = this.heroes[seat]!.muzzle();
     for (const target of targets) {
       // One arrow is enough for a small monster.
-      for (let i = 0; i < (monsterIn(target) === undefined ? tuning.volley.cracks : 1); i++) {
+      for (let i = 0; i < (monsterIn(target) === undefined ? stats.volleyCracks : 1); i++) {
         const struck = this.markOn(target, at);
         const onArrive = () => {
           this.showStruck(target);
@@ -631,7 +632,7 @@ export class SceneView {
       }
     }
     const aim = Math.atan2(facing.z, facing.x);
-    for (const aside of STRAY) this.shootPast('subDps', from, aim + radians(aside));
+    for (const aside of STRAY) this.shootPast('subDps', stats.reach, from, aim + radians(aside));
   }
 
   private showSecond({ seat, at }: Figure, [target]: number[]): void {
@@ -673,8 +674,7 @@ export class SceneView {
   }
 
   /** Something that hits nothing flies on to the end of its reach. */
-  private shootPast(role: Role, from: Vector3, aim: number): void {
-    const { reach } = tuning.roles[role];
+  private shootPast(role: Role, reach: number, from: Vector3, aim: number): void {
     const end = new Vector3(Math.cos(aim), -0.05, Math.sin(aim)).multiplyScalar(reach).add(from);
     const kind = role === 'healer' ? 'orb' : 'arrow';
     this.shots.send(kind, from, () => end, SPEED[kind]);

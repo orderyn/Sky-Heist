@@ -1,3 +1,4 @@
+import type { Stats } from '../hero/stats';
 import { radians, steps, tuning } from '../tuning';
 import {
   apart,
@@ -75,6 +76,9 @@ export interface Field {
   castFrom(from: Point, aim: Point, kind: SpellKind): { facing: Point; spot?: Point } | 'shielded' | 'outOfReach';
 }
 
+/** Somebody else on the team, as far as they matter to a player. */
+export type Mate = PlayerState & { stats: Stats };
+
 /** What is around a player as they act. */
 export interface Surroundings {
   /** The step on the fight's clock. */
@@ -85,7 +89,7 @@ export interface Surroundings {
   /** The attacks on this player. */
   attacks: Attack[];
   /** Everyone else who is standing. */
-  teammates: PlayerState[];
+  teammates: Mate[];
   /** False before a fight and after it, when nothing can be hurt. */
   fighting: boolean;
   /** How strong the boss is, which multiplies its damage. */
@@ -102,8 +106,8 @@ const LATE = steps(0.3);
 const ROOM = 1.5;
 
 /** How long a parry works after the button press, in seconds. */
-export const parryWindowOf = (role: Role, helped = false) =>
-  tuning.roles[role].parryWindow + (helped ? tuning.touch.parryBonus : 0);
+export const parryWindowOf = ({ parryWindow }: Stats, helped = false) =>
+  parryWindow + (helped ? tuning.touch.parryBonus : 0);
 
 /** The island of a boss, which faces along `heading`. */
 export const arenaField = (arena: Arena, shielded: boolean, heading = 0): Field => ({
@@ -118,10 +122,10 @@ export const arenaField = (arena: Arena, shielded: boolean, heading = 0): Field 
 });
 
 /** Straight at whatever somebody on a touchscreen nearly aims at, or nothing if that is nothing. */
-export function helpedAim(from: Point, aim: Point, role: Role, field: Field): Point | undefined {
+export function helpedAim(from: Point, aim: Point, stats: Stats, field: Field): Point | undefined {
   const { lockOn } = tuning.touch;
   // What they can reach comes first.
-  const [target] = [tuning.roles[role].reach, Infinity].flatMap((reach) => field.ahead(from, aim, reach, lockOn));
+  const [target] = [stats.reach, Infinity].flatMap((reach) => field.ahead(from, aim, reach, lockOn));
   if (target === undefined) return undefined;
   const at = field.placeOf(target);
   const far = Math.hypot(at.x - from.x, at.z - from.z);
@@ -129,15 +133,15 @@ export function helpedAim(from: Point, aim: Point, role: Role, field: Field): Po
 }
 
 /** A healer's circle goes where they really point, which `spotOf` helps with. */
-export function withHelp({ role, position }: Player, asked: Actions, field: Field): Actions {
+export function withHelp({ role, position, stats }: Player, asked: Actions, field: Field): Actions {
   if (!asked.helped || (role === 'healer' && asked.skill)) return asked;
-  return { ...asked, aim: helpedAim(position, asked.aim, role, field) ?? asked.aim };
+  return { ...asked, aim: helpedAim(position, asked.aim, stats, field) ?? asked.aim };
 }
 
 /** A player presses parry, if they ask for it and can. */
 export function raiseParry(player: Player, { parry, helped }: Actions): PlayerEvent[] {
   if (!parry || player.parryLeft > 0) return [];
-  player.parryLeft = steps(parryWindowOf(player.role, helped));
+  player.parryLeft = steps(parryWindowOf(player.stats, helped));
   player.bulwarkLeft = 0;
   return player.sinceHurt <= LATE ? [{ type: 'late' }] : [];
 }
@@ -147,8 +151,8 @@ export function lowerParry(player: Player, helped?: boolean): PlayerEvent[] {
   if (player.parryLeft === 0) return [];
   player.parryLeft -= 1;
   if (player.parryLeft > 0) return [];
-  player.stuckLeft = steps(tuning.parry.missPenalty);
-  return player.sinceHurt > LATE + steps(parryWindowOf(player.role, helped)) ? [{ type: 'missed' }] : [];
+  player.stuckLeft = steps(player.stats.missPenalty);
+  return player.sinceHurt > LATE + steps(parryWindowOf(player.stats, helped)) ? [{ type: 'missed' }] : [];
 }
 
 /**
@@ -195,7 +199,7 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
 
   events.push(...land(player, around));
   if (!inPlay(player)) player.bulwarkLeft = player.frenzyLeft = player.castLeft = 0;
-  if (around.fighting) player.charge = Math.min(1, player.charge + chargeFrom(events, player.role));
+  if (around.fighting) player.charge = Math.min(1, player.charge + chargeFrom(events, player.stats));
   return [...events, ...lowerParry(player, asked.helped)];
 }
 
@@ -231,7 +235,7 @@ function windOn({ position, health, ...state }: Player, { attacks, teammates, ti
 interface Chances {
   field: Field;
   /** Everyone else who is standing, and the ground that is broken. */
-  teammates: PlayerState[];
+  teammates: Mate[];
   holes: Hole[];
   /** Whether there is anything to hurt. */
   fighting: boolean;
@@ -239,10 +243,10 @@ interface Chances {
 
 /** Uses the attack and the skills of the player's role, if they ask for it and can. */
 export function strike(player: Player, actions: Actions, { field, teammates, holes, fighting }: Chances): PlayerEvent[] {
-  const { role, position } = player;
-  const { interval, reach, skillWait, secondWait } = tuning.roles[role];
+  const { role, position, stats } = player;
+  const { interval, reach, skillWait, secondWait } = stats;
   const events: PlayerEvent[] = [];
-  const isAtBack = (target: number | undefined) => role === 'dps' && target !== undefined && field.isBehind(position, target);
+  const isAtBack = (target: number | undefined) => stats.behind > 0 && target !== undefined && field.isBehind(position, target);
   // In a Frenzy, the wait for the next attack runs down faster.
   player.attackCooldown = Math.max(0, player.attackCooldown - paceOf(player));
   player.bulwarkLeft = countDown(player.bulwarkLeft);
@@ -262,7 +266,7 @@ export function strike(player: Player, actions: Actions, { field, teammates, hol
   if (actions.skill && player.bulwarkLeft > 0) {
     player.bulwarkLeft = 0;
   } else if (actions.skill && player.skillCooldown === 0 && fighting) {
-    const targets = skillTargets(role, position, actions.aim, field);
+    const targets = skillTargets(player, position, actions.aim, field);
     if (targets?.length === 0) {
       events.push({ type: 'outOfReach' });
     } else {
@@ -279,12 +283,12 @@ export function strike(player: Player, actions: Actions, { field, teammates, hol
 
   // The tank holds the Bulwark with both hands.
   if (actions.second && player.secondCooldown === 0 && player.bulwarkLeft === 0 && fighting) {
-    const targets = secondTargets(role, position, actions.aim, field);
+    const targets = secondTargets(player, position, actions.aim, field);
     if (targets?.length === 0) {
       events.push({ type: 'outOfReach' });
     } else {
       player.secondCooldown = steps(secondWait);
-      if (role === 'dps') player.frenzyLeft = steps(tuning.frenzy.duration);
+      if (role === 'dps') player.frenzyLeft = steps(stats.frenzy);
       events.push({ type: 'second', targets: targets ?? [] });
     }
   }
@@ -356,13 +360,14 @@ function land(player: Player, { attacks, teammates, arena, time, power }: Surrou
   const landing = attacks.filter((attack) => !attack.result && attack.landsAt >= time && hasArrived(attack, player.position, time));
   const isHit = (attack: Attack) =>
     attack.kind === 'quake' ? isInWave(attack, player, time) : hits(attack, player.position, arena);
-  return settleBlows(player, landing, { arena, teammates, power, isHit });
+  return settleBlows(player, landing, { arena, teammates, power: () => power, isHit });
 }
 
 /** Everything about a blow that depends on where it comes from. */
 interface Blows {
-  teammates: PlayerState[];
-  power: number;
+  teammates: Mate[];
+  /** How strong whoever strikes is. */
+  power(attack: Attack): number;
   /** Whether it gets the player where they are. */
   isHit(attack: Attack): boolean;
   /** For a hand, which comes up from the ground. */
@@ -391,7 +396,7 @@ export function settleBlows(player: Player, landing: Attack[], { teammates, powe
     }
     attack.result = 'hurt';
     if (kind === 'grasp') hold(player, attack);
-    lose(player, damageOf(kind, power));
+    lose(player, damageOf(kind, power(attack)) * player.stats.taken);
     player.sinceHurt = 0;
     return { type: 'hurt', attack, early: canParry(kind) && player.stuckLeft > 0 };
   });
@@ -402,8 +407,8 @@ const isInWave = ({ landsAt }: Attack, { grounded, position: { x, z } }: Player,
   grounded && waveAt(landsAt, time) - Math.hypot(x, z) < 1;
 
 /** The hand follows a player who runs or jumps, but not one who has just dashed off. It needs ground to come up from. */
-const dodges = ({ dashCooldown, position }: Player, arena: Arena) =>
-  dashCooldown > steps(tuning.dash.cooldown) - steps(tuning.warden.grasp.dodge) ||
+const dodges = ({ sinceDash, position }: Player, arena: Arena) =>
+  sinceDash < steps(tuning.warden.grasp.dodge) ||
   !arena.tileAt(position.x, position.z);
 
 /** The hand closes around a player, in the middle of the tile under them. */
@@ -431,17 +436,17 @@ export const breakerDamage = (cracks: number) =>
 
 /** Health that a hit takes from the player at once. The share of a Skyfall depends on how many there are. */
 export function damageOf(kind: AttackKind, power: number): number {
-  if (kind === 'claw') return tuning.hunt.mossling.damage;
-  if (kind === 'sling') return tuning.hunt.slinger.damage;
+  if (kind === 'claw') return tuning.hunt.mossling.damage * power;
+  if (kind === 'sling') return tuning.hunt.slinger.damage * power;
   const attack = tuning.warden[kind];
   return 'damage' in attack ? attack.damage * power : 0;
 }
 
 /** How much of the meter all of this fills. */
-export function chargeFrom(events: PlayerEvent[], role: Role): number {
-  const { hit, parry, block, skill } = tuning.charge;
+export function chargeFrom(events: PlayerEvent[], stats: Stats): number {
+  const { hit, parry, block, skill } = stats.charge;
   const parts = events.map((event) => {
-    if (event.type === 'attacked') return event.target === undefined ? 0 : hit[role];
+    if (event.type === 'attacked') return event.target === undefined ? 0 : hit;
     if (event.type === 'skill' || event.type === 'second') return skill;
     return event.type === 'parried' ? parry : event.type === 'blocked' ? block : 0;
   });
@@ -455,12 +460,12 @@ function inward({ x, z }: Point): Point {
 }
 
 /** Whether the Bulwark of `tank` stands between the Warden and someone at `position`, or between that person and a blow `from` another place. */
-export function shelters(tank: PlayerState, person: Point, from: Point = { x: 0, z: 0 }): boolean {
+export function shelters(tank: Mate, person: Point, from: Point = { x: 0, z: 0 }): boolean {
   const { facing, bulwarkLeft } = tank;
   if (bulwarkLeft === 0) return false;
   const at = { x: tank.position.x - from.x, z: tank.position.z - from.z };
   const position = { x: person.x - from.x, z: person.z - from.z };
-  const { ahead, width } = tuning.bulwark;
+  const { ahead } = tuning.bulwark;
   const shield = { x: at.x + facing.x * ahead, z: at.z + facing.z * ahead };
   // How far it is through the shield from the Warden, in the middle, and from there on to the person.
   const toShield = shield.x * facing.x + shield.z * facing.z;
@@ -469,7 +474,7 @@ export function shelters(tank: PlayerState, person: Point, from: Point = { x: 0,
   const portion = toShield / toPerson;
   const aside =
     (position.z * portion - shield.z) * facing.x - (position.x * portion - shield.x) * facing.z;
-  return Math.abs(aside) <= width / 2;
+  return Math.abs(aside) <= tank.stats.bulwarkWidth / 2;
 }
 
 /** Players are solid: two that overlap each give way by half. */
@@ -539,10 +544,15 @@ export function targetsAhead(
 /** A skill can hit all pillars, the hand and the Warden, or a whole camp and some of the next. */
 export const MOST_TARGETS = 14;
 
+/** Whoever uses a skill. */
+interface Hitter {
+  role: Role;
+  stats: Stats;
+}
+
 /** What a skill would hit, or nothing for one that needs no target. It would be wasted on a shielded Warden. */
-export function skillTargets(role: Role, position: Point, aim: Point, field: Field): number[] | undefined {
+export function skillTargets({ role, stats: { reach } }: Hitter, position: Point, aim: Point, field: Field): number[] | undefined {
   if (role !== 'dps' && role !== 'subDps') return undefined;
-  const { reach } = tuning.roles[role];
   const arc = role === 'subDps' ? tuning.volley.arc : undefined;
   const useful = field.ahead(position, aim, reach, arc).filter((target) => !field.isUseless(target));
   // Breaker is a single blow, and Volley a lot of arrows.
@@ -550,8 +560,8 @@ export function skillTargets(role: Role, position: Point, aim: Point, field: Fie
 }
 
 /** The same for the second skill. A shield and the arrow for a weak spot hit one target. */
-export function secondTargets(role: Role, position: Point, aim: Point, field: Field): number[] | undefined {
+export function secondTargets({ role, stats }: Hitter, position: Point, aim: Point, field: Field): number[] | undefined {
   if (role !== 'tank' && role !== 'subDps') return undefined;
-  const { reach } = role === 'tank' ? tuning.shieldThrow : tuning.roles.subDps;
+  const { reach } = role === 'tank' ? tuning.shieldThrow : stats;
   return field.ahead(position, aim, reach).filter((target) => !field.isUseless(target)).slice(0, 1);
 }

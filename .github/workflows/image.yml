@@ -53,6 +53,22 @@ jobs:
           labels: |
             org.opencontainers.image.title=Sky Warden
             org.opencontainers.image.description=A co-op boss fight for four players, with its game server
+      # Starts it the way that servers do, before anybody gets it.
+      - uses: docker/build-push-action@v7
+        with:
+          load: true
+          tags: ghcr.io/orderyn/sky-heist:latest
+          cache-from: type=gha
+      - name: Check that a hero survives a new container
+        env:
+          DOMAIN: localhost
+        run: |
+          docker compose up -d --wait --pull never game
+          curl -fsS localhost:9000/status | tee /dev/stderr | grep -q '"heroesAreKept":true'
+          key=$(curl -fsS -X POST localhost:9000/hero -d '{}' | jq -r .key)
+          docker compose up -d --wait --pull never --force-recreate game
+          curl -fsS localhost:9000/hero -H "Authorization: Bearer $key" | tee /dev/stderr | grep -q experience
+          docker compose down --volumes
       - uses: docker/build-push-action@v7
         with:
           platforms: linux/amd64,linux/arm64

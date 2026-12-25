@@ -63,7 +63,7 @@ export class PageLine implements Line {
 
   send(message: object, now: number): void {
     this.tell({ player: message });
-    this.room?.receive(this.me, message, now);
+    this.room?.receive(shortName(this.me), message, now);
   }
 
   tick(now: number): void {
@@ -143,10 +143,10 @@ export class PageLine implements Line {
   private run(others: Other[], now: number): void {
     const room = (this.room ??= this.openRoom(now));
     for (const { peer, presence, fresh } of others) {
-      if (fresh) room.receive(peer, presence.player, now);
+      if (fresh) room.receive(shortName(peer), presence.player, now);
     }
-    const connected = new Set(this.page.peers().map(({ peer }) => peer));
-    for (const peer of connected) room.keep(peer, now);
+    const connected = new Set(this.page.peers().map(({ peer }) => shortName(peer)));
+    for (const id of connected) room.keep(id, now);
     room.advance(now);
     room.keepOnly(connected);
     if (!this.pace.due(now)) return;
@@ -161,6 +161,22 @@ export class PageLine implements Line {
     if (!update) return new Room(now, chance());
     return Room.resume(update, now - this.lastUpdate!.cameAt, now, chance());
   }
+}
+
+/**
+ * A page is known by a long number, which would take up room in every message.
+ * This makes a short name out of it, the same on every page.
+ */
+export function shortName(peer: string): string {
+  let [high, low] = [0xdeadbeef, 0x41c6ce57];
+  for (const letter of peer) {
+    const code = letter.codePointAt(0)!;
+    high = Math.imul(high ^ code, 2654435761);
+    low = Math.imul(low ^ code, 1597334677);
+  }
+  high = Math.imul(high ^ (high >>> 16), 2246822507) ^ Math.imul(low ^ (low >>> 13), 3266489909);
+  low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
+  return (4294967296 * (2097151 & low) + (high >>> 0)).toString(36);
 }
 
 type Place = Pick<Other, 'peer' | 'ticket'>;

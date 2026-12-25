@@ -1,4 +1,5 @@
 import type { Session } from '../online/session';
+import { untilDash } from '../sim/player';
 import { SPECIALS } from '../sim/specials';
 import { STEP } from '../tuning';
 import { find, setIcon, setText } from './dom';
@@ -22,7 +23,7 @@ export class Pad {
     const waits: Record<string, number> = {
       skill: player.skillCooldown,
       second: player.secondCooldown,
-      dash: player.dashCooldown,
+      dash: untilDash(player),
     };
     setIcon(find('pad-attack'), role);
     this.pad.dataset.seat = find('player').dataset.seat!;

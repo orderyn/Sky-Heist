@@ -66,12 +66,13 @@ export class Bulwark {
     this.flash = 1;
   }
 
-  draw(up: boolean, elapsed: number): void {
+  /** `width` is in metres. */
+  draw(up: boolean, width: number, elapsed: number): void {
     this.raised = mix(this.raised, up ? 1 : 0, 1 - Math.exp(-(up ? 26 : 16) * elapsed));
     this.flash *= Math.exp(-6 * elapsed);
     this.time += elapsed;
     this.group.visible = this.raised > 0.02;
-    this.group.scale.set(1, this.raised, 0.4 + 0.6 * this.raised);
+    this.group.scale.set(1, this.raised, (0.4 + 0.6 * this.raised) * (width / tuning.bulwark.width));
     this.pane.uniforms.flash!.value = this.flash;
     this.pane.uniforms.time!.value = this.time;
   }

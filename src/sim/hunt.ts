@@ -1,10 +1,11 @@
+import type { Stats } from '../hero/stats';
 import { STEP, steps, tuning } from '../tuning';
 import { apart, type Point } from './arena';
 import { breakerDamage, type Field, marksAhead } from './combat';
-import { type Circle, mostHurt, type WeakSpot } from './fight';
+import { backed, type Circle, heal, mostHurt, type WeakSpot } from './fight';
 import { lose } from './player';
 import { costOf, type Report } from './report';
-import { fullHealth, roleIn } from './roles';
+import { roleIn } from './roles';
 import { blowsOf, goneAt, isHarmful, type Spell, type SpellKind } from './specials';
 import type { Attack } from './warden';
 import { CAMPS, isDry, LANDMARKS, type MonsterKind, type Post, POSTS, thingsNear, wayOutOf } from './world';
@@ -21,6 +22,7 @@ export interface Monster extends Point {
   /** Its number in the list of all posts. */
   readonly id: number;
   readonly kind: MonsterKind;
+  readonly level: number;
   /** The direction it looks, as an angle from +x toward +z. */
   heading: number;
   health: number;
@@ -35,6 +37,8 @@ export interface Monster extends Point {
   dazedUntil: number;
   /** The step on which its own rock comes back at it. */
   rockBackAt?: number | undefined;
+  /** How hard that hits. */
+  rockPower?: number;
   /** What it is doing to someone, or has just done. */
   attack?: Attack | undefined;
   /** Steps since it set off for its post. */
@@ -44,6 +48,7 @@ export interface Monster extends Point {
 /** A player who is out in the world. */
 export interface Hunter {
   seat: number;
+  stats: Stats;
   /** Counts from the village. */
   position: Point;
   health: number;
@@ -73,6 +78,12 @@ const LOST = steps(15);
 const HOME = LANDMARKS.village.radius;
 
 export const strengthOf = (kind: MonsterKind) => tuning.hunt[kind];
+/** Monsters gain health and damage with each level. */
+const grown = (level: number, more: number) => 1 + more * (level - 1);
+export const fullHealthOf = ({ kind, level }: Pick<Post, 'kind' | 'level'>) =>
+  Math.round(strengthOf(kind).health * grown(level, tuning.levels.growth.monster.health));
+/** What multiplies the damage that a monster does. */
+export const powerOf = (level: number) => grown(level, tuning.levels.growth.monster.damage);
 /** The last blow of a special skill, in steps from its start. */
 const lastBlow = (kind: SpellKind) => Math.max(0, ...blowsOf(kind).map(({ at }) => at));
 
@@ -82,9 +93,9 @@ function holdsUntil({ kind, startsAt }: Spell): number {
   return isHarmful(kind) ? startsAt + lastBlow(kind) : -Infinity;
 }
 
-const atPost = ({ id, kind, x, z, heading }: Post): Monster => ({
-  ...{ id, kind, x, z, heading },
-  health: strengthOf(kind).health,
+const atPost = ({ id, kind, level, x, z, heading }: Post): Monster => ({
+  ...{ id, kind, level, x, z, heading },
+  health: fullHealthOf({ kind, level }),
   cracks: 0,
   mood: 'rests',
   wait: 0,
@@ -102,6 +113,10 @@ export class Hunt {
   circles: Circle[] = [];
   spells: WildSpell[] = [];
   weakSpot: WeakSpot | undefined;
+  /** Those that have been beaten and that nobody has learned from yet. */
+  fallen: Monster[] = [];
+  /** The most cracks that a monster can have right now. */
+  private mostCracks = tuning.mostCracks;
   /** The step on which each camp last lost a monster. */
   private readonly lostAt = CAMPS.map(() => -Infinity);
   /** When the last attack on each seat lands. */
@@ -137,27 +152,32 @@ export class Hunt {
   /** `hunters` are all the players who are out in the world. */
   step(time: number, hunters: Hunter[]): void {
     this.time = time;
+    this.mostCracks = Math.max(tuning.mostCracks, ...hunters.map(({ stats }) => stats.mostCracks));
     this.circles = this.circles.filter(({ endsAt }) => endsAt > time);
+    for (const circle of this.circles) {
+      const healer = circle.follows ? hunters.find(({ seat }) => seat === circle.by) : undefined;
+      if (healer?.isPrey) Object.assign(circle, { x: healer.position.x, z: healer.position.z });
+    }
     this.spells = this.spells.filter((spell) => time <= goneAt(spell));
     if (this.weakSpot && this.weakSpot.until < time) this.weakSpot = undefined;
     this.castOn(hunters);
     this.look(hunters);
     for (const monster of this.monsters) if (monster.mood !== 'gone') this.act(monster, hunters);
     this.refill(hunters);
-    for (const hunter of hunters) this.rest(hunter);
+    for (const hunter of hunters) this.rest(hunter, hunters);
   }
 
   /** Takes in what the computer of a player out in the world decided. */
   settle(hunter: Hunter, report: Report, hunters: Hunter[]): void {
-    const { seat } = hunter;
+    const { seat, stats } = hunter;
     if (report.type === 'woke') {
-      Object.assign(hunter, { health: fullHealth(seat), guard: 0 });
+      Object.assign(hunter, { health: stats.health, guard: 0 });
       return;
     }
     const attacker =
       report.type === 'answer' ? this.monsters.find(({ attack }) => attack?.id === report.attack && attack.target === seat) : undefined;
     if (report.type === 'answer' && (!attacker || attacker.attack!.result)) return;
-    lose(hunter, costOf(report, 1));
+    lose(hunter, costOf(report, powerOf(attacker?.level ?? 1), stats));
     switch (report.type) {
       case 'hit':
         return this.hit(hunter, report, hunters);
@@ -182,9 +202,12 @@ export class Hunt {
     attack.result = result;
     if (result === 'hurt') hunter.busyAt = this.time;
     if (result !== 'parried') return;
+    if (hunter.health > 0) heal(hunter, hunter.stats.parryHeals * hunter.stats.health);
     monster.dazedUntil = this.time + steps(strengthOf(monster.kind).dazed);
     const { returnTime } = tuning.hunt.slinger;
-    if (attack.kind === 'sling') monster.rockBackAt = Math.max(attack.landsAt + steps(returnTime), this.time + 1);
+    if (attack.kind !== 'sling') return;
+    monster.rockBackAt = Math.max(attack.landsAt + steps(returnTime), this.time + 1);
+    monster.rockPower = hunter.stats.damage;
   }
 
   /** The monster that somebody hits, unless it is gone by now. */
@@ -195,19 +218,21 @@ export class Hunt {
 
   private hit(hunter: Hunter, { target, behind }: Extract<Report, { type: 'hit' }>, hunters: Hunter[]): void {
     const role = roleIn(hunter.seat);
+    const { stats } = hunter;
     const monster = this.find(target);
     if (role === 'healer') {
-      const hurt = mostHurt(hunters.filter((one) => apart(one.position, hunter.position) <= tuning.hunt.near));
-      if (hurt) heal(hurt, tuning.orbHealing);
+      const hurt = mostHurt(hunters.filter((one) => !(stats.selfless && one === hunter) && apart(one.position, hunter.position) <= tuning.hunt.near));
+      if (hurt) heal(hurt, tuning.orbHealing * stats.healing * stats.orbs);
     }
     if (!monster) return;
-    if (role === 'subDps') crack(monster, 1);
-    this.hurt(monster, tuning.roles[role].damage * (behind ? 1 + tuning.behind.bonus : 1), hunter);
+    if (role === 'subDps') this.crack(monster, 1);
+    this.hurt(monster, tuning.roles[role].damage * stats.hits * backed(stats, behind), hunter);
     if (role === 'tank') monster.target = hunter.seat;
   }
 
   private useSkill(hunter: Hunter, { targets, behind, spot }: Extract<Report, { type: 'skill' }>): void {
     const { taunt, volley } = tuning.hunt;
+    const { stats } = hunter;
     switch (roleIn(hunter.seat)) {
       case 'tank':
         for (const monster of this.monsters) {
@@ -217,31 +242,35 @@ export class Hunt {
       case 'dps': {
         const monster = this.find(targets[0]);
         if (!monster) return;
-        const damage = breakerDamage(monster.cracks) * (behind ? 1 + tuning.behind.bonus : 1);
-        monster.cracks = 0;
+        const damage = breakerDamage(monster.cracks) * stats.skills * backed(stats, behind);
+        monster.cracks = Math.min(monster.cracks, stats.keptCracks);
         return this.hurt(monster, damage, hunter);
       }
       case 'subDps':
         for (const target of targets) {
           const monster = this.find(target);
           if (!monster) continue;
-          crack(monster, tuning.volley.cracks);
-          this.hurt(monster, tuning.roles.subDps.damage * volley, hunter);
+          this.crack(monster, stats.volleyCracks);
+          this.hurt(monster, tuning.roles.subDps.damage * volley * stats.skills, hunter);
         }
         return;
       case 'healer':
-        this.circles.push({ id: this.nextId++, ...spot, endsAt: this.time + steps(tuning.mend.duration) });
+        this.circles.push({
+          ...{ id: this.nextId++, by: hunter.seat, follows: stats.mendFollows, ...spot },
+          endsAt: this.time + steps(tuning.mend.duration),
+        });
     }
   }
 
   private useSecond(hunter: Hunter, [target]: number[], hunters: Hunter[]): void {
     const { time } = this;
+    const { stats } = hunter;
     const monster = this.find(target);
     switch (roleIn(hunter.seat)) {
       case 'tank':
         if (!monster) return;
-        crack(monster, tuning.shieldThrow.cracks);
-        this.hurt(monster, tuning.shieldThrow.damage, hunter);
+        this.crack(monster, stats.throwCracks);
+        this.hurt(monster, tuning.shieldThrow.damage * stats.skills, hunter);
         monster.target = hunter.seat;
         return;
       case 'dps':
@@ -249,20 +278,21 @@ export class Hunt {
         return;
       case 'subDps':
         if (!monster) return;
-        this.weakSpot = { target: target!, until: time + steps(tuning.weakSpot.duration) };
+        this.weakSpot = { target: target!, until: time + steps(stats.weakSpot) };
         return this.wake(monster, hunter.seat);
       case 'healer':
         for (const one of hunters) {
           if (one.health === 0 || apart(one.position, hunter.position) > tuning.hunt.near) continue;
-          Object.assign(one, { guard: tuning.barrier.amount, guardUntil: time + steps(tuning.barrier.duration) });
+          Object.assign(one, { guard: stats.barrier, guardUntil: time + steps(tuning.barrier.duration) });
         }
     }
   }
 
   /** Does the damage of a role to a monster, and wakes its whole camp. */
-  private hurt(monster: Monster, damage: number, { seat }: Hunter): void {
+  private hurt(monster: Monster, damage: number, { seat, stats }: Hunter): void {
     const isWeak = monsterIn(this.weakSpot?.target) === monster.id;
-    this.wound(monster, damage * tuning.hunt.might[roleIn(seat)] * (isWeak ? 1 + tuning.weakSpot.bonus : 1));
+    const chance = (isWeak ? 1 + tuning.weakSpot.bonus : 1) * (this.time <= monster.dazedUntil ? stats.openings : 1);
+    this.wound(monster, damage * stats.damage * tuning.hunt.might[roleIn(seat)] * chance);
     if (monster.mood !== 'gone') this.wake(monster, monster.mood === 'hunts' ? monster.target : seat);
     for (const { id } of CAMPS[campOf(monster)]!.posts) {
       const one = this.monsters[id]!;
@@ -270,9 +300,15 @@ export class Hunt {
     }
   }
 
+  private crack(monster: Monster, count: number): void {
+    monster.cracks = Math.min(Math.max(monster.cracks, this.mostCracks), monster.cracks + count);
+  }
+
   private wound(monster: Monster, damage: number): void {
+    if (monster.mood === 'gone') return;
     monster.health = Math.max(0, monster.health - damage);
     if (monster.health > 0) return;
+    this.fallen.push({ ...monster });
     Object.assign(monster, { mood: 'gone', attack: undefined, target: undefined, rockBackAt: undefined });
     this.lostAt[campOf(monster)] = this.time;
   }
@@ -288,21 +324,24 @@ export class Hunt {
     const { zenith, lifewind } = tuning.specials;
     for (const spell of this.spells) {
       const { kind, startsAt, seat } = spell;
+      const caster = hunters.find((one) => one.seat === seat);
+      const { damage: might = 1, specials = 1, healing = 1, selfless = false } = caster?.stats ?? {};
       const around = monsters.filter((one) => one.mood !== 'gone' && this.isAround(one, spell));
       if (time === startsAt + 1 && isHarmful(kind)) for (const one of around) this.wake(one, seat);
-      for (const { at, damage } of blowsOf(kind)) {
+      for (const { at, damage: usual } of blowsOf(kind)) {
         if (time !== startsAt + at) continue;
+        const damage = usual * might * specials;
         for (const monster of around) {
           spell.dealt += Math.min(damage, monster.health);
           this.wound(monster, damage);
         }
       }
-      const isNear = ({ position }: Hunter) => apart(position, spell) <= tuning.hunt.near;
+      const isNear = (one: Hunter) => apart(one.position, spell) <= tuning.hunt.near && !(selfless && one === caster);
       if (kind === 'zenith' && time === startsAt + steps(zenith.at)) {
-        for (const one of hunters.filter(isNear)) if (one.health > 0) heal(one, zenith.healing);
+        for (const one of hunters.filter(isNear)) if (one.health > 0) heal(one, zenith.healing * healing);
       }
       if (kind === 'lifewind' && time === startsAt + steps(lifewind.at)) {
-        for (const one of hunters.filter(isNear)) one.health = fullHealth(one.seat);
+        for (const one of hunters.filter(isNear)) one.health = one.stats.health;
       }
     }
   }
@@ -336,7 +375,7 @@ export class Hunt {
     if (attack && time > attack.landsAt + AFTERMATH) monster.attack = undefined;
     if (monster.rockBackAt !== undefined && time >= monster.rockBackAt) {
       monster.rockBackAt = undefined;
-      this.wound(monster, tuning.hunt.slinger.returnDamage);
+      this.wound(monster, tuning.hunt.slinger.returnDamage * (monster.rockPower ?? 1));
       if (monster.health === 0) return;
     }
     if (monster.mood === 'rests') return;
@@ -433,27 +472,23 @@ export class Hunt {
   }
 
   /** Does what circles and a rest do for a player. */
-  private rest(hunter: Hunter): void {
+  private rest(hunter: Hunter, hunters: Hunter[]): void {
     const { time } = this;
     if (time >= hunter.guardUntil || hunter.health === 0) hunter.guard = 0;
     if (hunter.health === 0) return;
     const { radius, healingPerSecond } = tuning.mend;
-    if (this.circles.some((circle) => apart(circle, hunter.position) <= radius)) heal(hunter, healingPerSecond * STEP);
+    const strengths = this.circles.flatMap(({ by, ...circle }) => {
+      const { healing = 1, selfless = false } = hunters.find(({ seat }) => seat === by)?.stats ?? {};
+      return apart(circle, hunter.position) <= radius && !(selfless && by === hunter.seat) ? [healing] : [];
+    });
+    if (strengths.length > 0) heal(hunter, healingPerSecond * Math.max(...strengths) * STEP);
     const { after, share } = tuning.hunt.rest;
     const isHome = Math.hypot(hunter.position.x, hunter.position.z) < HOME;
-    if (isHome || time > hunter.busyAt + steps(after)) heal(hunter, fullHealth(hunter.seat) * share * STEP);
+    if (isHome || time > hunter.busyAt + steps(after)) heal(hunter, hunter.stats.health * share * STEP);
   }
 }
 
 const campOf = ({ id }: { id: number }) => POSTS[id]!.camp;
-
-function crack(monster: Monster, count: number): void {
-  monster.cracks = Math.min(tuning.mostCracks, monster.cracks + count);
-}
-
-function heal(hunter: Hunter, amount: number): void {
-  hunter.health = Math.min(fullHealth(hunter.seat), hunter.health + amount);
-}
 
 /** Whether a blow gets somebody at this place. A rock finds them anywhere. */
 export const blowReaches = (kind: MonsterKind, monster: Point, position: Point) =>

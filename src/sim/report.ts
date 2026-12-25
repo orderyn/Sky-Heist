@@ -1,3 +1,4 @@
+import type { Stats } from '../hero/stats';
 import { tuning } from '../tuning';
 import type { Cell, Point } from './arena';
 import { damageOf, type PlayerEvent } from './combat';
@@ -50,9 +51,9 @@ export function reportOf(event: PlayerEvent): Report | undefined {
   }
 }
 
-/** Health that a player loses by what they report, in a fight with a boss of this strength. */
-export function costOf(report: Report, power: number): number {
+/** Health that a player loses by what they report, in a fight with a boss or a monster of this strength. */
+export function costOf(report: Report, power: number, { taken }: Stats): number {
   if (report.type === 'fell') return tuning.fall.damage;
-  if (report.type === 'answer' && report.result === 'hurt') return damageOf(report.kind, power);
+  if (report.type === 'answer' && report.result === 'hurt') return damageOf(report.kind, power) * taken;
   return 0;
 }

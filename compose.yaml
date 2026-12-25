@@ -9,6 +9,9 @@ services:
     # and GAME_PORT=127.0.0.1:9000 keeps it to this server, for one that adds HTTPS itself.
     ports:
       - "${GAME_PORT:-9000}:8080"
+    # The heroes of the players, with a copy for each of the last seven days.
+    volumes:
+      - heroes:/data
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -31,4 +34,5 @@ services:
     logging: *logging
 
 volumes:
+  heroes:
   certificates:

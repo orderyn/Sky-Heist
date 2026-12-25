@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && vite build --ssr server/main.ts --outDir dist-server",
-    "start": "node dist-server/main.js",
+    "start": "node --disable-warning=ExperimentalWarning dist-server/main.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

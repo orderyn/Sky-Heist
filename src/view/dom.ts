@@ -15,6 +15,12 @@ export function setBar(bar: HTMLElement, value: number, full: number, guard = 0)
   bar.setAttribute('aria-valuenow', String(Math.ceil(portion * 100)));
 }
 
+/** Shows how full a meter is, from 0 to 1. */
+export function setMeter(meter: HTMLElement, share: number): void {
+  meter.style.setProperty('--left', String(share));
+  meter.setAttribute('aria-valuenow', String(Math.floor(share * 100)));
+}
+
 /** Shows one copy of a list's template for each item, and fills it in. */
 export function fillList<T>(
   list: HTMLElement,

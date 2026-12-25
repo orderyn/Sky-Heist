@@ -181,7 +181,7 @@ describe('the split', () => {
       expect(player, `at ${along} m`).toMatchObject({ grounded: true, health: 200 });
       expect(islandUnder(), `at ${along} m`).toBe(1);
     }
-    duel.fight.circles.push({ id: 1, x: 3, z: 3 * Math.sqrt(3), endsAt: 1e9 });
+    duel.fight.circles.push({ id: 1, by: 3, follows: false, x: 3, z: 3 * Math.sqrt(3), endsAt: 1e9 });
     duel.run(10);
     expect(arena.standing(0, 3)).toBeUndefined();
     expect(arena.losses).toEqual([loss]);

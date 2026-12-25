@@ -2,11 +2,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, relative, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { answerHero } from './api';
+import { Heroes } from './heroes';
 import { Rooms } from './rooms';
 
 /**
  * Serves the game and its rooms. Run `npm run build` first, then `npm start`.
- * The port comes from PORT, or is 8080.
+ * The port comes from PORT, or is 8080. The heroes of the players are kept in the
+ * folder that HEROES names.
  */
 
 const FOLDER = join(import.meta.dirname, '..', 'dist');
@@ -30,16 +33,18 @@ const files = new Map(
 );
 
 /** A page that was opened before an update runs a script that is not here any more. */
-const rooms = new Rooms((script) => files.has(`/assets/${script}`));
+const heroes = new Heroes(process.env.HEROES);
+const rooms = new Rooms((script) => files.has(`/assets/${script}`), heroes);
 
 const server = createServer((request, response) => {
   const path = (request.url ?? '/').split('?')[0]!;
   // An update waits for the fights to end.
   if (path === '/status') {
     response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    response.end(JSON.stringify({ fights: rooms.fights }));
+    response.end(JSON.stringify({ fights: rooms.fights, heroesAreKept: heroes.areKept }));
     return;
   }
+  if (answerHero(heroes, request, response)) return;
   const address = path === '/' ? '/index.html' : path;
   const file = files.get(address);
   if (!file || (request.method !== 'GET' && request.method !== 'HEAD')) {
@@ -67,4 +72,9 @@ server.on('upgrade', (request, stream, head) => {
 
 const port = Number(process.env.PORT ?? 8080);
 server.listen(port, () => console.log(`Sky Warden is running at http://localhost:${port}/`));
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit());
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    heroes.close();
+    process.exit();
+  });
+}

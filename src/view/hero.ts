@@ -184,7 +184,7 @@ export class Hero {
     this.gear.pose(doing);
     this.moveArms(doing.casting);
     this.trails?.draw(doing);
-    this.wall?.draw(doing.shielding, elapsed);
+    this.wall?.draw(doing.shielding, figure.stats.bulwarkWidth, elapsed);
     this.bubble.draw(figure.guard, elapsed);
 
     this.flash *= Math.exp(-9 * elapsed);

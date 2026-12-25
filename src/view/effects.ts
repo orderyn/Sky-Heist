@@ -23,7 +23,6 @@ import { type Arena, gridToWorld, type Point, stoneRadius } from '../sim/arena';
 import { canParry, parryWindowOf } from '../sim/combat';
 import type { Circle } from '../sim/fight';
 import { blowReaches } from '../sim/hunt';
-import { roleIn } from '../sim/roles';
 import { type Attack, hits, type Strike, type StrikeKind, waveAt } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 
@@ -111,9 +110,9 @@ export class Warnings {
   }
 
   /** The group's place and turn put it on the ground. */
-  draw(all: Coming[], { time, seat }: Figure, helped: boolean): void {
+  draw(all: Coming[], { time, stats }: Figure, helped: boolean): void {
     const { cue } = tuning.parry;
-    const parryWindow = parryWindowOf(roleIn(seat), helped);
+    const parryWindow = parryWindowOf(stats, helped);
     const coming = all.filter(({ attack, warning }) => attack.landsAt - time <= steps(warning));
     let strongest = 0;
     this.closing.forEach(({ line, edge }, index) => {

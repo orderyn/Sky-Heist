@@ -2,24 +2,30 @@ import { Controls } from './input/controls';
 import { device, fillScreen, isPhone, watchDevice } from './input/device';
 import { capturePointer } from './input/pointer';
 import { onTap, TouchPad } from './input/touch';
+import { Keeper } from './online/keeper';
 import { type Line, LocalLine, SlowLine } from './online/line';
-import { findRoute, forgetRoom, isInvited } from './online/route';
+import { findRoute, forgetRoom, isInvited, onClaude, wayAlone } from './online/route';
 import { type Destination, Session } from './online/session';
+import type { SocketLine } from './online/socket-line';
 import { BOSSES } from './sim/bosses';
 import { ROLES } from './sim/roles';
 import { Sound } from './sound/sound';
 import { tuning } from './tuning';
 import { wayOut } from './view/danger';
 import { find, recall, remember, store } from './view/dom';
+import { HeroPanel } from './view/hero-panel';
 import { Hud } from './view/hud';
 import { Moves } from './view/moves';
 import { SceneView } from './view/scene';
 import { type ScreenName, Screens, type Situation } from './view/screens';
+import { TreeScreen } from './view/tree';
 
 /** How long the end of a fight stays in view before the results, in seconds. */
 const RESULTS_AFTER = { won: 3, lost: 1.5 };
 /** For trying out the game on a slow connection, in ms there and back. */
 const TEST_LAG = 150;
+/** Whoever plays alone does not wait longer than this for the server that keeps their hero, in ms. */
+const PATIENCE = 5000;
 
 watchDevice();
 const canvas = find<HTMLCanvasElement>('game');
@@ -31,6 +37,19 @@ const moves = new Moves();
 const controls = new Controls();
 const touchPad = new TouchPad(find('touch'), find('stick'), controls);
 const screens = new Screens(mainAction, otherAction, pickRole, pickPlace);
+/** The hero that this player goes on with, from the server if it keeps them. */
+const keeper = new Keeper({ recall, store }, onClaude ? undefined : new URL('hero', location.href).href);
+const heroIsHere = keeper.start();
+const heroPanel = new HeroPanel(keeper, openTree, () => {
+  // A room only knows the hero that somebody came with.
+  if (screens.current !== 'start') location.reload();
+});
+const tree = new TreeScreen({
+  hero: keeper.hero,
+  change: (role, nodes) => void keeper.changeTree(role, nodes).then((isDone) => isDone || tree.refresh()),
+  blocked: () => (now.session.fighting ? 'You can change your tree once the fight is over.' : undefined),
+  close: () => {},
+});
 const tagSpot: SceneView['tagSpot'] = (at, height) => scene.tagSpot(at, height);
 
 /** The role the player picked last, also on earlier visits. */
@@ -43,6 +62,9 @@ const now: Situation = {
 };
 /** The clock for playing alone, in ms. It stops while the menu is open. */
 let ownTime = 0;
+/** The way to the server for whoever plays alone there, and how much time they have spent in the menu since, in ms. */
+let aloneLine: SocketLine | undefined;
+let rested = 0;
 /** True while no menu is open. */
 let playing = false;
 let overFor = 0;
@@ -67,7 +89,7 @@ function withTestLag(line: Line): Line {
 }
 
 function openSession(id: string, line: Line): Session {
-  const session = new Session(id, withTestLag(line));
+  const session = new Session(id, withTestLag(line), keeper.hero);
   session.pickRole(favorite);
   return session;
 }
@@ -93,6 +115,7 @@ function pickPlace(place: Destination): void {
 
 function use(session: Session, withFriends: boolean): void {
   now.session.leave();
+  aloneLine = undefined;
   now.session = session;
   now.withFriends = withFriends;
   resultsSeen = false;
@@ -117,8 +140,7 @@ function mainAction(): void {
 
 function otherAction(): void {
   if (screens.current === 'start') {
-    use(alone(), false);
-    screens.show('team');
+    void playAlone();
     return;
   }
   if (now.withFriends) forgetRoom();
@@ -127,12 +149,53 @@ function otherAction(): void {
   screens.show('start');
 }
 
+/** Where a server keeps the hero, it also runs the room, because it decides what the hero learns. */
+async function playAlone(): Promise<void> {
+  use(alone(), false);
+  now.route = 'looking';
+  screens.show('team');
+  const { session: waiting } = now;
+  await heroIsHere;
+  // The player may have gone back in the meantime.
+  if (now.session !== waiting) return;
+  now.route = 'found';
+  if (!keeper.hasServer || !keeper.key) return;
+  const { id, line } = wayAlone(keeper.key, () => performance.now() - rested);
+  const session = openSession(id, line);
+  use(session, false);
+  aloneLine = line;
+  rested = 0;
+  setTimeout(() => {
+    if (now.session !== session || session.room) return;
+    // The game goes on without the server, but what happens now does not count.
+    keeper.isLost = true;
+    use(alone(), false);
+  }, PATIENCE);
+}
+
+/** Stops the time in a fight for whoever plays alone, while a menu is open. */
+function restIfAlone(): boolean {
+  const rests = !now.withFriends && !playing && now.session.fighting;
+  aloneLine?.pause(rests);
+  return rests;
+}
+
+/** The time that the session goes by, in ms. */
+const timeOf = (time: number) => (now.withFriends ? time : aloneLine ? time - rested : ownTime);
+
+function openTree(): void {
+  // What the server says counts, also after playing on another device.
+  void keeper.refresh().then(() => tree.refresh());
+  tree.open(ROLES[now.session.seat]!);
+}
+
 async function meetFriends(): Promise<void> {
   use(alone(), true);
   now.route = 'looking';
   screens.show('team');
   const { session } = now;
-  const route = await findRoute().catch(() => undefined);
+  await heroIsHere;
+  const route = now.session === session ? await findRoute(keeper.key).catch(() => undefined) : undefined;
   // The player may have gone back in the meantime.
   if (now.session !== session) {
     route?.line.close();
@@ -200,11 +263,12 @@ document.addEventListener('visibilitychange', () => {
   sound.hush(document.hidden);
   if (!document.hidden) return;
   pause();
-  now.session.stepOut(now.withFriends ? performance.now() : ownTime);
+  restIfAlone();
+  now.session.stepOut(timeOf(performance.now()));
 });
 addEventListener('keydown', ({ code, repeat }) => {
   // With the mouse captured, the browser handles Esc itself.
-  if (code === 'Escape') pause();
+  if (code === 'Escape' && !tree.isOpen) pause();
   if (code === 'Enter' && playing && now.session.waitingFor.length > 0) now.session.hurry = true;
   if (code === 'KeyF' && playing && !repeat) answerByKey();
   if (code === 'KeyQ' && playing && !repeat) now.session.pointOut(controls.read());
@@ -271,6 +335,7 @@ addEventListener('keydown', ({ code, repeat, target, ctrlKey, metaKey, altKey })
 let lastFrame = performance.now();
 
 function frame(time: number): void {
+  if (restIfAlone()) rested += Math.max(0, time - lastFrame);
   // A long stall is dropped rather than played back at speed. The first frame can carry an older time.
   const elapsed = Math.max(0, Math.min(time - lastFrame, 100)) / 1000;
   lastFrame = time;
@@ -278,7 +343,11 @@ function frame(time: number): void {
   if (playing || !session.fighting) ownTime += elapsed * 1000;
 
   session.name = screens.name;
-  const events = session.advance(withFriends ? time : ownTime, playing ? readControls : undefined);
+  const events = session.advance(timeOf(time), playing ? readControls : undefined);
+  if (events.some(({ type }) => type === 'learned' || type === 'mastered')) {
+    keeper.save();
+    tree.refresh();
+  }
   for (const event of events) {
     if (event.type === 'began') resultsSeen = false;
     const mine = 'seat' in event && event.seat === session.me.seat;
@@ -311,6 +380,7 @@ function frame(time: number): void {
   hud.show(playing);
   if (playing) hud.draw(session, controls.look.turn, tagSpot, elapsed);
   screens.draw(now);
+  if (screens.current) heroPanel.draw(session.seat);
   followRounds(elapsed);
   requestAnimationFrame(frame);
 }

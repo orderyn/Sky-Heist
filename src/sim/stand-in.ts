@@ -6,7 +6,7 @@ import { type Fight, type Fighter, middleOf, mostHurt } from './fight';
 import { chooseGoal, type Goal, goalsOf, isTimeToFinish, isWorthHitting } from './goals';
 import { findWay, reachFrom, type Way } from './paths';
 import { type Actions, createPlayer, inPlay, isFree, type Player, standStill } from './player';
-import { fullHealth, type Role, roleIn } from './roles';
+import { type Role, roleIn } from './roles';
 import { isHarmful, SPECIALS, type SpellKind } from './specials';
 import {
   type Attack,
@@ -112,8 +112,10 @@ export class StandIn {
     private readonly fight: Fight,
     private readonly seat: number,
   ) {
-    const { health, guard, guardUntil, seat: _, revival, playedBy, ...state } = structuredClone(this.fighter);
-    this.player = { ...createPlayer(startingPlace(seat), roleIn(seat)), ...state, health };
+    const { stats, health, position, velocity, facing } = this.fighter;
+    const { guard, guardUntil, seat: _, revival, playedBy, ...state } = this.fighter;
+    const own = { position: { ...position }, velocity: { ...velocity }, facing: { ...facing } };
+    this.player = { ...createPlayer(startingPlace(seat), roleIn(seat), stats), ...state, ...own, health };
   }
 
   /** Call just before the fight's own step. */
@@ -133,7 +135,7 @@ export class StandIn {
 
     const goal = chooseGoal(fight, role, position);
     const aim = directionTo(position, goal.at);
-    const [first] = targetsAhead(position, aim, tuning.roles[role].reach, fight.arena, fight.isShielded);
+    const [first] = targetsAhead(position, aim, player.stats.reach, fight.arena, fight.isShielded);
     const ahead = goalsOf(fight).find(({ id }) => id === first);
     const canHit = ahead !== undefined && isWorthHitting(fight, ahead);
     const walk = this.walk(goal, canHit);
@@ -366,7 +368,7 @@ export class StandIn {
     const { role, skillCooldown } = this.player;
     if (role !== 'healer' || skillCooldown > 0) return undefined;
     const hurt = mostHurt(fighters);
-    if (hurt && hurt.health <= HURT * fullHealth(hurt.seat)) {
+    if (hurt && hurt.health <= HURT * hurt.stats.health) {
       const under = arena.tileAt(hurt.position.x, hurt.position.z);
       // Someone who has to leave would get nothing out of it.
       if (under && !arena.isFalling(under)) return hurt.position;
@@ -448,7 +450,7 @@ export class StandIn {
     const { fight, player } = this;
     const { position, role } = player;
     if (player.secondCooldown > 0 || fight.duration < GET_GOING) return {};
-    const [first] = secondTargets(role, position, aim, arenaField(fight.arena, fight.isShielded)) ?? [];
+    const [first] = secondTargets(player, position, aim, arenaField(fight.arena, fight.isShielded)) ?? [];
     const target = goalsOf(fight).find(({ id }) => id === first);
     switch (role) {
       case 'tank':
@@ -481,7 +483,7 @@ export class StandIn {
   private chooseSpecial(): SpellKind {
     const { warden, fighters, spells } = this.fight;
     const { role } = this.player;
-    const low = fighters.filter(({ seat, health }) => health < BADLY_HURT * fullHealth(seat)).length;
+    const low = fighters.filter(({ stats, health }) => health < BADLY_HURT * stats.health).length;
     switch (role) {
       case 'tank':
         // Time to breathe, for a team that needs it.
@@ -499,19 +501,19 @@ export class StandIn {
   private isTimeForThrow(goal: Goal): boolean {
     const { damage, cracks } = tuning.shieldThrow;
     if (goal.kind !== 'warden') return isWorthHitting(this.fight, goal, damage);
-    return this.fight.warden.eyesOn !== this.seat || goal.cracks <= tuning.mostCracks - cracks;
+    return this.fight.warden.eyesOn !== this.seat || goal.cracks <= this.fight.mostCracks - cracks;
   }
 
   private isTimeForFrenzy({ kind }: Goal): boolean {
     if (kind === 'hand') return true;
     if (kind === 'pillar') return !this.fight.isBlastDue;
-    return this.isOpening || !this.isOpeningNear(tuning.roles.dps.secondWait);
+    return this.isOpening || !this.isOpeningNear(this.player.stats.secondWait);
   }
 
   private isTimeForWeakSpot({ kind, cracks }: Goal): boolean {
     if (kind === 'pillar') return false;
     if (kind === 'hand') return this.isThere('dps');
-    return this.isOpening || (cracks >= ENOUGH_CRACKS && !this.isOpeningNear(tuning.roles.subDps.secondWait));
+    return this.isOpening || (cracks >= ENOUGH_CRACKS && !this.isOpeningNear(this.player.stats.secondWait));
   }
 
   private isTimeForBarrier(): boolean {
@@ -520,7 +522,7 @@ export class StandIn {
       ({ kind, landsAt }) =>
         (kind === 'mark' || kind === 'skyfall' || kind === 'meteor') && time < landsAt && landsAt - time <= SHELTER,
     );
-    return isComing || fighters.some((one) => inPlay(one) && one.health < BADLY_HURT * fullHealth(one.seat));
+    return isComing || fighters.some((one) => inPlay(one) && one.health < BADLY_HURT * one.stats.health);
   }
 
   private isTimeForBulwark(): boolean {
@@ -539,7 +541,7 @@ export class StandIn {
     if (warden.strikes.some((one) => one.kind === 'gale' && isSoon(blowsAt(one)))) return true;
 
     // Fire or a wind that is not far off is worth more than a swipe.
-    const wait = steps(tuning.roles.tank.skillWait);
+    const wait = steps(this.player.stats.skillWait);
     const isNeeded =
       this.fight.untilBigAttack('breath') + steps(breath.warning) <= wait ||
       this.fight.untilBigAttack('gale') + steps(gale.warning - gale.blows) <= wait ||
@@ -558,7 +560,7 @@ export class StandIn {
 
     const isWorthIt = cracks >= (this.isThere('subDps') ? ENOUGH_CRACKS : 0);
     if (this.isOpening) return isWorthIt || !isReeling(warden, time + LAST_CHANCE);
-    return isWorthIt && !this.isOpeningNear(tuning.roles.dps.skillWait);
+    return isWorthIt && !this.isOpeningNear(this.player.stats.skillWait);
   }
 
   /** Whether the tank may make the Warden reel within `seconds` from now. */

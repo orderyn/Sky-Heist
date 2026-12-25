@@ -1,3 +1,5 @@
+import { type Build, PLAIN } from '../hero/hero';
+import { forgetStats, statsOf } from '../hero/stats';
 import { tuning } from '../tuning';
 import type { Cell } from './arena';
 import { stepBeside } from './beside';
@@ -16,7 +18,11 @@ export const NOTHING: Phase = { until: 0, round: 1, bigAttacks: [] };
 export function withoutSpecials(): () => void {
   const { charge } = tuning;
   tuning.charge = { hit: { tank: 0, dps: 0, subDps: 0, healer: 0 }, parry: 0, block: 0, skill: 0 };
-  return () => void (tuning.charge = charge);
+  forgetStats();
+  return () => {
+    tuning.charge = charge;
+    forgetStats();
+  };
 }
 
 type DuelEvent = (PlayerEvent | { type: Outcome }) & { at: number };
@@ -33,9 +39,10 @@ export class Duel {
   private readonly fighter: Fighter;
   private readonly seat: number;
 
-  constructor(distance: number, role: Role = 'dps') {
+  constructor(distance: number, role: Role = 'dps', build: Build = PLAIN) {
     this.seat = ROLES.indexOf(role);
-    this.player = createPlayer({ x: tuning.warden.radius + distance, z: 0 }, role);
+    this.player = createPlayer({ x: tuning.warden.radius + distance, z: 0 }, role, statsOf(role, build));
+    this.player.lastStand = this.player.stats.lastStand;
     this.warden.heading = 0;
     this.fighter = { ...this.player, seat: this.seat, revival: 0, guardUntil: 0, playedBy: 'person' };
     this.fight = new Fight(0, this.warden, [this.fighter]);
@@ -55,9 +62,9 @@ export class Duel {
   }
 
   /** Puts someone else on the team, who does nothing by themselves. */
-  addTeammate(role: Role, x: number, z: number): Fighter {
+  addTeammate(role: Role, x: number, z: number, build: Build = PLAIN): Fighter {
     const seat = ROLES.indexOf(role);
-    const fighter: Fighter = { ...createPlayer({ x, z }, role), seat, revival: 0, guardUntil: 0, playedBy: 'person' };
+    const fighter: Fighter = { ...createPlayer({ x, z }, role, statsOf(role, build)), seat, revival: 0, guardUntil: 0, playedBy: 'person' };
     this.fight.fighters.push(fighter);
     return fighter;
   }
@@ -96,7 +103,7 @@ export class Duel {
       const before = fight.outcome;
       const events = stepBeside(fight, seat, player, { ...standStill(TO_WARDEN), ...act(i) });
       fight.step();
-      Object.assign(player, { health: fighter.health, guard: fighter.guard });
+      Object.assign(player, { health: fighter.health, guard: fighter.guard, lastStand: fighter.lastStand });
       all.push(...events.map((event) => ({ ...event, at: fight.time })));
       if (fight.outcome !== before) all.push({ type: fight.outcome, at: fight.time });
     }

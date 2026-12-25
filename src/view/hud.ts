@@ -1,3 +1,5 @@
+import { levelOf, pointsLeft } from '../hero/hero';
+import { progressAt } from '../hero/levels';
 import type { Place } from '../math';
 import { type Ping, placeOf } from '../online/pings';
 import type { Session, SessionEvent } from '../online/session';
@@ -6,12 +8,13 @@ import type { Stone } from '../sim/arena';
 import type { Boss } from '../sim/bosses';
 import { WARDEN } from '../sim/combat';
 import { middleOf } from '../sim/fight';
-import { fullHealth, roleIn } from '../sim/roles';
+import { untilDash } from '../sim/player';
+import { roleIn } from '../sim/roles';
 import type { StrikeKind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import { device } from '../input/device';
 import { callFor } from './calls';
-import { fillList, find, part, setBar, setIcon, setText } from './dom';
+import { fillList, find, part, setBar, setIcon, setMeter, setText } from './dom';
 import { comingAt } from './effects';
 import { Hints } from './hints';
 import { SmallMap } from './map';
@@ -72,6 +75,8 @@ export class Hud {
   private boss: Boss | undefined;
   /** The place that the player has been told they are in. */
   private region: string | undefined;
+  /** What has been gained since the sign for it came up, and when that was. */
+  private gain = { sum: 0, at: -Infinity };
 
   constructor() {
     setText(find('weak'), `+${tuning.weakSpot.bonus * 100}% damage`);
@@ -108,14 +113,17 @@ export class Hud {
     setBar(find('warden-health'), health, full);
     find('warden').classList.toggle('shielded', isShielded);
     find('warden').classList.toggle('weak', weakSpot === WARDEN);
-    drawCracks(find('cracks'), cracks);
+    drawCracks(find('cracks'), cracks, session.mostCracks);
     setText(find('phase'), `Phase ${phaseOf(phase, boss)}`);
 
-    const { role } = player;
-    const most = fullHealth(seat);
+    const { role, stats } = player;
+    const most = stats.health;
     find('player').dataset.seat = String(seat);
     setIcon(find('player-icon'), role);
     setText(find('player-name'), ROLE_NAMES[role]);
+    setText(find('player-level'), session.isPractice ? 'Practice' : `Level ${levelOf(session.hero)}`);
+    const { done, needed } = progressAt(session.hero.experience);
+    setMeter(find('learning'), needed === 0 ? 1 : done / needed);
     const guard = Math.ceil(player.guard);
     setText(find('player-number'), `${Math.ceil(player.health)}${guard > 0 ? ` + ${guard}` : ''} / ${most}`);
     setBar(find('player-health'), player.health, most, player.guard);
@@ -126,10 +134,9 @@ export class Hud {
     drawSlot(find('skill'), player.skillCooldown, SKILL_KEYS[0], isDown);
     drawSlot(find('second'), player.secondCooldown, SKILL_KEYS[1], isDown);
     find('second').classList.toggle('on', player.frenzyLeft > 0);
-    drawSlot(find('dash'), player.dashCooldown, 'Shift', isDown);
+    drawSlot(find('dash'), untilDash(player), 'Shift', isDown);
     const { charge } = player;
-    find('charge').style.setProperty('--left', String(charge));
-    find('charge').setAttribute('aria-valuenow', String(Math.floor(charge * 100)));
+    setMeter(find('charge'), charge);
     find('specials').classList.toggle('full', charge >= 1 && !isDown);
     fillList(find('special-slots'), [...SPECIALS[role]], (item, kind) => {
       setText(item.firstElementChild!, SPECIAL_KEYS[SPECIALS[role].indexOf(kind)]!);
@@ -142,16 +149,17 @@ export class Hud {
     setText(find('hud-lag'), `Lag ${Math.round(lag)} ms`);
 
     fillList(find('team'), team, (row, figure) => {
-      const { seat: place, away, standIn, state } = figure;
+      const { seat: place, away, standIn, state, stats } = figure;
       row.dataset.seat = String(place);
       row.classList.toggle('away', away);
       row.classList.toggle('down', needsHelp(figure));
       setIcon(part(row, 'icon'), roleIn(place));
       setText(part(row, 'name'), nameOf(figure));
+      setText(part(row, 'level'), standIn ? '' : String(stats.level));
       const trouble = figure.health === 0 ? 'Down' : state.heldLeft > 0 ? 'Caught' : '';
       setText(part(row, 'status'), trouble || (away ? 'Away' : standIn ? 'Stand-in' : ''));
       part(row, 'eye').toggleAttribute('hidden', eyesOn !== place);
-      setBar(part(row, 'bar'), figure.health, fullHealth(place), figure.guard);
+      setBar(part(row, 'bar'), figure.health, stats.health, figure.guard);
       const meter = part(row, 'meter');
       meter.style.setProperty('--left', String(state.charge));
       meter.classList.toggle('full', state.charge >= 1);
@@ -204,10 +212,10 @@ export class Hud {
     }
     const far = roams ? BOSSES.filter((boss) => apart(place, SITES[boss]) > 45) : [];
     fillList(find('landmarks'), far, (sign, boss) => {
-      const { name, level } = BOSS_TEXTS[boss];
+      const { name } = BOSS_TEXTS[boss];
       const isOn = room?.outcome === 'fighting' && boss === home;
       setText(sign.firstElementChild!, `${BOSSES.indexOf(boss) + 1}. ${name}`);
-      setText(sign.lastElementChild!, isOn ? 'Fight in progress' : `${level}, ${Math.round(apart(place, SITES[boss]))} m`);
+      setText(sign.lastElementChild!, isOn ? 'Fight in progress' : `${Math.round(apart(place, SITES[boss]))} m`);
       putAbove(sign, tagSpot({ ...toArena(home, SITES[boss]), y: 0 }, OVER_BOSS), 24);
     });
 
@@ -250,7 +258,17 @@ export class Hud {
       if (event.seats.length === 0 && player.health > 0) this.flashRed();
     }
     if (mine || event.type === 'began') this.hints.react(event);
+    if (event.type === 'leveled' && !mine) {
+      const one = session.team.find((figure) => figure.seat === event.seat);
+      if (one) this.say(`${nameOf(one)} is level ${event.level} now`, 'good', 1800);
+    }
     if (!mine) return;
+    if (event.type === 'learned') this.showGain(event.experience);
+    if (event.type === 'leveled' || event.type === 'mastered') {
+      const left = pointsLeft(session.hero, player.role);
+      const title = event.type === 'leveled' ? `Level ${event.level}` : `Your first win over the ${BOSS_TEXTS[event.boss].name}`;
+      this.say(`${title}\n${left === 1 ? '1 point' : `${left} points`} for your skill tree in the menu`, 'level', 4200);
+    }
     if (event.type === 'parried') this.say('Parried', 'good');
     if (event.type === 'blocked') this.say('Blocked', 'good');
     if (event.type === 'missed') this.say('Missed', '');
@@ -265,8 +283,23 @@ export class Hud {
     }
   }
 
+  /** Several at once make one sign. */
+  private showGain(experience: number): void {
+    const { gain } = this;
+    const now = performance.now();
+    if (now - gain.at > 900) gain.sum = 0;
+    gain.sum += experience;
+    gain.at = now;
+    const sign = find('gain');
+    sign.textContent = `+${gain.sum} experience`;
+    sign.animate(
+      [{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0', offset: 0.1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }],
+      { duration: 2000, easing: 'ease-out' },
+    );
+  }
+
   /** The health and the cracks of the pillars and the hand, above each of them. */
-  private drawStones({ arena, me, team }: Session, tagSpot: TagSpot): void {
+  private drawStones({ arena, me, team, mostCracks }: Session, tagSpot: TagSpot): void {
     const { hasPillar, stones } = arena;
     const shown = stones.filter(({ kind, risesAt, goneAt }) => {
       return risesAt <= me.time && (goneAt === undefined || (kind === 'pillar' && hasPillar));
@@ -279,21 +312,24 @@ export class Hud {
       const left = growsAt && Math.max(1, Math.ceil((growsAt - me.time) * STEP));
       setText(part(sign, 'label'), left ? `Back in ${left}` : caught ? `${nameOf(caught)} is caught` : '');
       setBar(part(sign, 'bar'), health, tuning.warden[kind === 'pillar' ? 'pillars' : 'grasp'].health);
-      drawCracks(part(sign, 'cracks'), cracks);
+      drawCracks(part(sign, 'cracks'), cracks, mostCracks);
       const spot = tagSpot({ ...middleOf(stone), y: 0 }, growsAt ? 1.6 : ABOVE[kind]);
       putAbove(sign, spot, calloutEnds());
     });
   }
 
   /** The health of the small monsters that are after somebody, or hurt. */
-  private drawBeasts({ beasts, roams, place, boss }: Session, tagSpot: TagSpot): void {
+  private drawBeasts({ beasts, roams, place, boss, hero, mostCracks }: Session, tagSpot: TagSpot): void {
     const shown = beasts.filter((one) => {
       return roams && (one.isAwake || one.health < one.fullHealth) && apart(one, place) < BEASTS_WITHIN;
     });
     fillList(find('beasts'), shown, (sign, beast) => {
-      const { kind, y, health, fullHealth: most, cracks } = beast;
+      const { kind, level, y, health, fullHealth: most, cracks } = beast;
+      const label = part(sign, 'label');
+      setText(label, `Level ${level}`);
+      label.classList.toggle('dull', levelOf(hero) - level >= tuning.levels.far.half);
       setBar(part(sign, 'bar'), health, most);
-      drawCracks(part(sign, 'cracks'), cracks);
+      drawCracks(part(sign, 'cracks'), cracks, mostCracks);
       part(sign, 'cracks').toggleAttribute('hidden', cracks === 0);
       putAbove(sign, tagSpot({ ...toArena(boss, beast), y }, tuning.hunt[kind].height + ABOVE_HEAD));
     });
@@ -453,7 +489,10 @@ function meaningOf({ target, about }: Ping, figures: Figure[], stone: Stone | un
 /** Down, or in the grip of the hand. */
 const needsHelp = ({ health, state }: Figure) => health === 0 || state.heldLeft > 0;
 
-function drawCracks(row: HTMLElement, cracks: number): void {
+function drawCracks(row: HTMLElement, cracks: number, most: number): void {
+  while (row.children.length < most) row.append(document.createElement('i'));
+  while (row.children.length > most) row.lastElementChild!.remove();
+  row.setAttribute('aria-valuemax', String(most));
   [...row.children].forEach((pip, index) => pip.classList.toggle('open', index < cracks));
   row.setAttribute('aria-valuenow', String(cracks));
 }
@@ -481,7 +520,7 @@ const isBeside = (one: Place, other: Place) =>
   Math.hypot(one.x - other.x, one.z - other.z) <= tuning.revive.reach;
 
 /** What F does out in the world right now, if anything. */
-function offerFor({ room, boss, callers, waitingFor, near, nextBoss }: Session): { title: string; job: string } | undefined {
+function offerFor({ practice, room, boss, callers, waitingFor, near, nextBoss }: Session): { title: string; job: string } | undefined {
   if (room?.outcome === 'fighting') return { title: `Your team is fighting the ${BOSS_TEXTS[boss].name}`, job: 'Join the fight' };
   if (waitingFor.length > 0) return { title: `Waiting for ${namesOf(waitingFor)}`, job: 'Start without them' };
   if (callers.length > 0) {
@@ -490,7 +529,7 @@ function offerFor({ room, boss, callers, waitingFor, near, nextBoss }: Session):
   }
   if (!near) return undefined;
   const { name, level } = BOSS_TEXTS[near];
-  return { title: `The ${name}, ${level.toLowerCase()}`, job: 'Challenge it' };
+  return { title: `The ${name}, the ${level.toLowerCase()}`, job: practice ? 'Practice against it' : 'Challenge it' };
 }
 
 /** Something that the player has to know for as long as it lasts. */

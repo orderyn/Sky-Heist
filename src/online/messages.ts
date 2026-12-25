@@ -1,3 +1,5 @@
+import type { Build } from '../hero/hero';
+import { PACKED_TREE } from '../hero/tree';
 import { type Cell, type Fire, type Hole, ISLANDS, type Loss, type Point, type Stone } from '../sim/arena';
 import { type Boss, BOSSES, mostPhases } from '../sim/bosses';
 import type { Break, Circle, Outcome, PlayedBy, WeakSpot } from '../sim/fight';
@@ -76,6 +78,10 @@ export interface PlayerUpdate {
   away: boolean;
   /** Out in the world. */
   roams: boolean;
+  /** How strong their hero is in the role they have. A server knows that by itself. */
+  build: Build;
+  /** They came to the boss from the menu, so a fight there is for practice, without their level and their tree. */
+  practice: boolean;
   /** When this was sent, in ms on their own clock. The room sends it back, which tells them the lag. */
   sentAt: number;
   /** The step at which they were in this state. Places count from the village. */
@@ -103,6 +109,8 @@ export interface MemberUpdate {
   /** How they are out in the world, where a Barrier can also take damage for them. */
   health: number;
   guard: number;
+  /** All the experience that they have gained in this room. */
+  earned: number;
   /** The number of the last report that arrived. */
   heard: number;
   /** The `sentAt` of their last message, and how long ago it came, in ms. */
@@ -119,6 +127,10 @@ export interface FighterUpdate {
   guard: number;
   guardUntil: number;
   revival: number;
+  /** The next hit that would take them down leaves them at 1. */
+  lastStand: boolean;
+  /** How strong they are. */
+  build: Build;
   playedBy: PlayedBy;
   /** The step at which they were in this state. */
   time: number;
@@ -211,9 +223,10 @@ type PackedState = [
   speedX: number,
   speedY: number,
   speedZ: number,
-  facingX: number,
-  facingZ: number,
-  grounded: number,
+  /** The way they look, as an angle from +x toward +z. */
+  facing: number,
+  /** 1 on the ground, and 2 more for somebody who has been thrown. */
+  flags: number,
   dashLeft: number,
   attackCooldown: number,
   skillCooldown: number,
@@ -223,23 +236,25 @@ type PackedState = [
   parryLeft: number,
   stuckLeft: number,
   heldLeft: number,
-  thrown: number,
   respawnLeft: number,
   charge: number,
   castLeft: number,
 ];
-const PACKED_LENGTH: PackedState['length'] = 22;
+const PACKED_LENGTH: PackedState['length'] = 20;
+
+/** Just under it, so that it stays the same angle however often it is packed. */
+const HALF_TURN = 3.1415;
+const facingAngle = ({ x, z }: Point) => Math.max(-HALF_TURN, Math.min(HALF_TURN, round(Math.atan2(z, x), 4)));
 
 const packState = ({ position, velocity, facing, ...rest }: PlayerState): PackedState => [
-  round(position.x, 3),
-  round(position.y, 3),
-  round(position.z, 3),
-  round(velocity.x, 2),
-  round(velocity.y, 2),
-  round(velocity.z, 2),
-  round(facing.x, 4),
-  round(facing.z, 4),
-  Number(rest.grounded),
+  round(position.x, 2),
+  round(position.y, 2),
+  round(position.z, 2),
+  round(velocity.x, 1),
+  round(velocity.y, 1),
+  round(velocity.z, 1),
+  facingAngle(facing),
+  Number(rest.grounded) + 2 * Number(rest.thrown),
   rest.dashLeft,
   rest.attackCooldown,
   rest.skillCooldown,
@@ -249,7 +264,6 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
   rest.parryLeft,
   rest.stuckLeft,
   rest.heldLeft,
-  Number(rest.thrown),
   rest.respawnLeft,
   round(rest.charge, 2),
   rest.castLeft,
@@ -258,15 +272,15 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
 const readState: Check<PlayerState> = (value) => {
   const numbers = list(number(-10_000, 10_000), PACKED_LENGTH)(value);
   if (numbers.length !== PACKED_LENGTH) throw new TypeError();
-  const [x, y, z, speedX, speedY, speedZ, facingX, facingZ, grounded, ...timers] =
+  const [x, y, z, speedX, speedY, speedZ, facing, flags, ...timers] =
     numbers as PackedState;
   const [dashLeft, attackCooldown, skillCooldown, secondCooldown, bulwarkLeft, ...more] = timers;
-  const [frenzyLeft, parryLeft, stuckLeft, heldLeft, thrown, respawnLeft, charge, castLeft] = more;
+  const [frenzyLeft, parryLeft, stuckLeft, heldLeft, respawnLeft, charge, castLeft] = more;
   return {
     position: { x, y, z },
     velocity: { x: speedX, y: speedY, z: speedZ },
-    facing: { x: facingX, z: facingZ },
-    grounded: grounded === 1,
+    facing: { x: Math.cos(facing), z: Math.sin(facing) },
+    grounded: flags % 2 === 1,
     dashLeft,
     attackCooldown,
     skillCooldown,
@@ -276,7 +290,7 @@ const readState: Check<PlayerState> = (value) => {
     parryLeft,
     stuckLeft,
     heldLeft,
-    thrown: thrown === 1,
+    thrown: flags >= 2,
     respawnLeft,
     charge,
     castLeft,
@@ -343,6 +357,9 @@ const packReport = (report: Report): unknown => {
 /* On Claude, no message can be longer than 4 KiB, and whoever runs the room sends both of these. So they have numbers instead of words. */
 
 const bossCode = coded(...BOSSES);
+const buildRow = row<Build>({ level: whole(1, tuning.levels.most), tree: text(PACKED_TREE) });
+/** What the keystones make of it. */
+const cracks = whole(0, tuning.keystones.deepCracks.most);
 
 const playerRow = row<PlayerUpdate>({
   name: { pack: cleanName, read: text(100) },
@@ -354,7 +371,9 @@ const playerRow = row<PlayerUpdate>({
   hurry: bit,
   away: bit,
   roams: bit,
-  sentAt: rounded(count, 1),
+  build: buildRow,
+  practice: bit,
+  sentAt: rounded(count, 0),
   time: count,
   state: { pack: packState, read: readState },
   reports: many(row<NumberedReport>({ number: count, report: { pack: packReport, read: readReport } }), MOST_REPORTS),
@@ -393,11 +412,11 @@ const stoneRow = row<Stone>({
   ...cell,
   risesAt: count,
   health: rounded(count, 1),
-  cracks: number(0, tuning.mostCracks),
+  cracks,
   goneAt: optional(count),
   holds: optional(seat),
 });
-const circleRow = row<Circle>({ id: count, x: rounded(place, 2), z: rounded(place, 2), endsAt: count });
+const circleRow = row<Circle>({ id: count, by: seat, follows: bit, x: rounded(place, 2), z: rounded(place, 2), endsAt: count });
 const spellFields = { id: count, kind: spellCode, seat, startsAt: count, dealt: rounded(count, 0) };
 const spellRow = row<Spell>(spellFields);
 const health = number(0, 1000);
@@ -413,16 +432,19 @@ const memberRow = row<MemberUpdate>({
   cutOff: bit,
   health: rounded(health, 1),
   guard: rounded(health, 1),
+  earned: count,
   heard: count,
   echo: count,
-  held: rounded(count, 1),
+  held: rounded(count, 0),
   ping: maybe(pingRow),
 });
 const fighterRow = row<FighterUpdate>({
   health: rounded(health, 2),
   guard: rounded(health, 1),
   guardUntil: count,
-  revival: rounded(number(0, 1), 3),
+  revival: rounded(number(0, 1), 2),
+  lastStand: bit,
+  build: buildRow,
   playedBy: coded('person', 'standIn', 'nobody'),
   time: count,
   state: { pack: packState, read: readState },
@@ -452,7 +474,7 @@ const monsterRow = row<MonsterUpdate>({
   z: tenths(place),
   heading: { ...way, pack: (value) => way.pack(Math.atan2(Math.sin(value), Math.cos(value))) },
   health: rounded(health, 0),
-  cracks: number(0, tuning.mostCracks),
+  cracks,
   target: optional(seat),
   isStunned: bit,
   blow: maybe(blowRow),
@@ -479,7 +501,7 @@ const roomRow = row<RoomUpdate>({
   warden: row<RoomUpdate['warden']>({
     health: rounded(count, 1),
     fullHealth: count,
-    cracks: number(0, tuning.mostCracks),
+    cracks,
     heading: rounded(number(-1e6, 1e6), 4),
     eyesOn: optional(seat),
     reelsUntil: optional(count),

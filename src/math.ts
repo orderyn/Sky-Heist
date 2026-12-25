@@ -7,6 +7,8 @@ export const slowDown = (t: number) => 1 - (1 - t) * (1 - t);
 
 export const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
 
+export const clamp = (value: number, least: number, most: number) => Math.max(least, Math.min(most, value));
+
 export const mix = (from: number, to: number, portion: number) => from + (to - from) * portion;
 
 /** How far it is from one angle to another, going the short way round. All angles are in radians. */

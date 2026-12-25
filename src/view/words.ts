@@ -20,17 +20,17 @@ export const ROLE_NAMES: Record<Role, string> = {
 export const BOSS_TEXTS: Record<Boss, { name: string; level: string; about: string }> = {
   warden: {
     name: 'Warden',
-    level: 'Level 1',
+    level: 'First boss',
     about: 'A giant of stone. Its Slam breaks the ground, and only a parry of the tank stops it.',
   },
   ember: {
     name: 'Ember King',
-    level: 'Level 2',
+    level: 'Second boss',
     about: 'Breathes fire that only a Bulwark stops. Burning rocks need one of you under each.',
   },
   storm: {
     name: 'Storm Herald',
-    level: 'Level 3',
+    level: 'Third boss',
     about: 'Sends out waves that you have to jump over, and a wind that blows you off the island.',
   },
 };
