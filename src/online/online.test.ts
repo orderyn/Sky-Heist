@@ -9,7 +9,7 @@ import { readPlayerUpdate, readRoomUpdate } from './messages';
 import { type Act, Network, type Visitor } from './network';
 
 const { cutOffAfter, goneAfter } = tuning.online;
-const WARDEN_HEALTH = tuning.warden.health;
+const WARDEN_HEALTH = tuning.bosses.warden.health;
 
 /** The direction from someone to the Warden. */
 const inward = ({ session }: Visitor) => {
@@ -126,9 +126,9 @@ describe('joining', () => {
 
 describe('sharing a fight', () => {
   // These are about swipes and rocks, so the big attacks stay out of it.
-  const { phases } = tuning;
-  beforeAll(() => void (tuning.phases = [{ until: 0, round: 1, bigAttacks: [] }]));
-  afterAll(() => void (tuning.phases = phases));
+  const { phases } = tuning.bosses.warden;
+  beforeAll(() => void (tuning.bosses.warden.phases = [{ until: 0, round: 1, bigAttacks: [] }]));
+  afterAll(() => void (tuning.bosses.warden.phases = phases));
 
   it('counts every hit once, even when messages get lost', () => {
     const network = new Network();
@@ -375,7 +375,7 @@ describe('sharing a fight', () => {
 describe('big attacks', () => {
   /** When each kind turns the tiles red and when it lands, in seconds since the fight began. */
   const timesOf = (kind: 'slam' | 'mark') => {
-    const { at } = tuning.phases[0]!.bigAttacks.find((one) => one.kind === kind)!;
+    const { at } = tuning.bosses.warden.phases[0]!.bigAttacks.find((one) => one.kind === kind)!;
     return { red: at, lands: at + tuning.warden[kind].warning };
   };
   const [slam, mark] = [timesOf('slam'), timesOf('mark')];
@@ -499,7 +499,7 @@ describe('big attacks', () => {
     }
     expect(fell).toBe(0);
     for (const { session } of team) {
-      expect(session.room!.slams).toEqual({ parried: 1, total: 1 });
+      expect(session.room!.openings).toEqual({ won: 1, total: 1 });
       expect(session.arena.holes).toEqual([]);
       expect(session.player.health).toBe(fullHealth(session.seat));
     }
@@ -598,6 +598,54 @@ describe('roles', () => {
     second.session.enter();
     network.run(0.5);
     expect(playedBy(first)).toEqual(['standIn', 'person', 'standIn', 'person']);
+  });
+});
+
+describe('the boss', () => {
+  afterEach(() => void (tuning.bosses.warden.health = WARDEN_HEALTH));
+  const bossesOf = (...visitors: Visitor[]) => visitors.map(({ session }) => [session.boss, session.nextBoss]);
+
+  it('is the one that the first player likes, until someone picks another, and shows before the fight', () => {
+    const network = new Network();
+    const first = network.join('An', { lag: 80 }, false);
+    first.session.pickBoss('ember');
+    expect(first.session.nextBoss).toBe('ember');
+    network.run(0.5);
+    // What the next one had last time does not count here.
+    const second = network.join('Binh', { lag: 150 }, false);
+    second.session.pickBoss('storm');
+    network.run(0.5);
+    expect(bossesOf(first, second)).toEqual([['ember', 'ember'], ['ember', 'ember']]);
+    second.session.pickBoss('storm');
+    expect(second.session.nextBoss).toBe('storm');
+    network.run(0.5);
+    expect(bossesOf(first, second)).toEqual([['storm', 'storm'], ['storm', 'storm']]);
+    expect(first.session.room!.warden.fullHealth).toBe(tuning.bosses.storm.health);
+  });
+
+  it('stays during a fight, and the one that is picked after it comes next', () => {
+    // One that is over soon.
+    tuning.bosses.warden.health = 1000;
+    const network = new Network();
+    const [player, other] = [network.join('An', { lag: 60 }), network.join('Binh', { lag: 90 })];
+    network.run(1);
+    expect(outcome(player)).toBe('fighting');
+    player.session.pickBoss('ember');
+    network.run(0.5);
+    expect(bossesOf(player, other)).toEqual([['warden', 'warden'], ['warden', 'warden']]);
+
+    for (const visitor of [player, other]) visitor.act = attack;
+    for (let i = 0; i < 60 && outcome(player) === 'fighting'; i++) network.run(1);
+    network.run(0.5);
+    expect(outcome(player)).toBe('won');
+    other.session.pickBoss('ember');
+    network.run(0.5);
+    // The one they have beaten is still there.
+    expect(bossesOf(player, other)).toEqual([['warden', 'ember'], ['warden', 'ember']]);
+    for (const { session } of [player, other]) session.enter();
+    network.run(1);
+    expect(bossesOf(player, other)).toEqual([['ember', 'ember'], ['ember', 'ember']]);
+    expect(outcome(player)).toBe('fighting');
   });
 });
 
@@ -820,6 +868,7 @@ describe('trouble', () => {
     const good = {
       name: 'x',
       pick: { number: 0, seat: 1 },
+      bossPick: { number: 0, boss: 'ember' },
       room: 0,
       round: 0,
       wants: 1,
@@ -842,6 +891,8 @@ describe('trouble', () => {
       { ...good, name: 'x'.repeat(101) },
       { ...good, pick: undefined },
       { ...good, pick: { number: 1, seat: 4 } },
+      { ...good, bossPick: undefined },
+      { ...good, bossPick: { number: 1, boss: 'dragon' } },
       { ...good, wants: -1 },
       { ...good, wants: '1' },
       { ...good, sentAt: Infinity },

@@ -21,7 +21,7 @@ type DuelEvent = (PlayerEvent | { type: Outcome }) & { at: number };
  */
 export class Duel {
   readonly player: Player;
-  readonly warden = createWarden(tuning.warden.health, TO_WARDEN, () => 0);
+  readonly warden = createWarden(tuning.bosses.warden.health, TO_WARDEN, () => 0);
   readonly fight: Fight;
   private readonly fighter: Fighter;
   private readonly seat: number;

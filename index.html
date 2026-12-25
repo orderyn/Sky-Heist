@@ -71,7 +71,7 @@
       </div>
       <p id="blow"></p>
       <div id="warden">
-        <span id="warden-name">The Warden</span>
+        <span id="warden-name"></span>
         <div id="warden-health" class="bar" role="meter" aria-labelledby="warden-name">
           <span id="shield">Shielded</span>
           <span id="weak"></span>
@@ -87,7 +87,7 @@
         <template>
           <li>
             <svg class="icon"><use /></svg>
-            <svg class="eye" aria-label="The Warden is watching"><use href="#eye" /></svg>
+            <svg class="eye" aria-label="The boss is watching"><use href="#eye" /></svg>
             <div>
               <p>
                 <span class="name"></span> <span class="status"></span>
@@ -115,7 +115,7 @@
       </p>
       <div id="player" class="panel">
         <svg id="player-icon" class="icon"><use /></svg>
-        <svg id="watched" class="eye" aria-label="The Warden is watching you" hidden>
+        <svg id="watched" class="eye" aria-label="The boss is watching you" hidden>
           <use href="#eye" />
         </svg>
         <div>
@@ -155,6 +155,17 @@
             Your name
             <input id="name" type="text" maxlength="16" autocomplete="nickname" spellcheck="false" />
           </label>
+          <div id="choice">
+            <div id="bosses" role="group" aria-label="Boss">
+              <template>
+                <button type="button">
+                  <strong class="name"></strong>
+                  <span class="level"></span>
+                </button>
+              </template>
+            </div>
+            <p id="boss-about"></p>
+          </div>
           <ul id="roles" aria-label="Roles">
             <template>
               <li>
@@ -200,14 +211,14 @@
               <h2>Red tiles mean run</h2>
               <p>
                 The hit comes when they are full, and the dark ones then fall. Lead any that follow
-                you to the edge. Only the tank stays, to parry the Slam.
+                you to the edge. Only the tank stays, to parry a Slam or block fire.
               </p>
             </section>
             <section>
               <h2>Arrows mean gather</h2>
               <p>
-                A rock is about to hit that whole island. Everyone there shares the damage, and if
-                nobody is, it hurts all of you.
+                A rock is about to land there. A big one hurts less the more of you share it. Small
+                ones need one of you each. One that nobody catches hurts all of you.
               </p>
             </section>
             <section>
@@ -267,11 +278,11 @@
           <dd id="result-swipes"></dd>
           <dt>Rocks parried</dt>
           <dd id="result-rocks"></dd>
-          <dt>Slams parried by the tank</dt>
-          <dd id="result-slams"></dd>
+          <dt>Stuns by the tank</dt>
+          <dd id="result-openings"></dd>
           <dt class="warden">Phase reached</dt>
           <dd class="warden" id="result-phase"></dd>
-          <dt class="warden">Health the Warden had left</dt>
+          <dt class="warden">Health the boss had left</dt>
           <dd class="warden" id="result-warden"></dd>
           <dt class="lag">Lag</dt>
           <dd class="lag"></dd>

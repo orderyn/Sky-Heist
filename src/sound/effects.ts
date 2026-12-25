@@ -143,6 +143,31 @@ export const EFFECTS = {
     synth.tone({ from: 1500, to: 190, time: 0.25, attack: 1.35, gain: 0.109 });
     synth.noise({ from: 2800, to: 260, time: 0.2, attack: 1.4, gain: 0.294, narrow: 0.8 });
   },
+  /** The Ember King takes a breath, 1.4 seconds before the fire comes. */
+  inhale(synth) {
+    synth.noise({ from: 300, to: 1900, time: 0.12, attack: 1.25, gain: 0.22, narrow: 1.2 });
+    synth.tone({ from: 70, to: 150, time: 0.1, attack: 1.25, gain: 0.09, type: 'sawtooth' });
+  },
+  breath(synth) {
+    synth.noise({ from: 900, to: 260, filter: 'lowpass', time: 1.1, attack: 0.04, gain: 1.2 });
+    synth.noise({ from: 2600, to: 700, time: 0.9, attack: 0.05, gain: 0.5, narrow: 0.6 });
+    synth.tone({ from: 95, to: 50, time: 0.9, attack: 0.05, gain: 0.26, type: 'sawtooth' });
+  },
+  meteor(synth) {
+    boom(synth, 48, 0.6, 0.6);
+    rubble(synth, 7, 0.5, 0.3);
+  },
+  /** Both fists strike the ground, and a wave sets off. */
+  pound(synth) {
+    boom(synth, 38, 0.8, 0.8);
+    synth.noise({ from: 260, to: 1100, time: 1.2, attack: 0.25, gain: 0.32, narrow: 1.1 });
+  },
+  /** It blows for 3.5 seconds. */
+  gale(synth) {
+    synth.noise({ from: 420, to: 1250, time: 1.6, attack: 1.9, gain: 0.4, narrow: 2.2 });
+    synth.noise({ from: 900, to: 480, time: 1.2, attack: 2.2, gain: 0.24, narrow: 3 });
+    synth.noise({ from: 260, to: 420, filter: 'lowpass', time: 1.4, attack: 2, gain: 0.36 });
+  },
   shared(synth) {
     notes(synth, [262, 330, 392], 0.03, 0.5, 0.182, 'triangle');
   },

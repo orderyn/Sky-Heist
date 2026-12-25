@@ -6,7 +6,7 @@ import { createPlayer, lose } from './player';
 import { type Role, ROLES } from './roles';
 
 const { shieldThrow, frenzy, weakSpot, barrier, roles } = tuning;
-const FULL = tuning.warden.health;
+const FULL = tuning.bosses.warden.health;
 const lost = ({ warden }: Duel) => FULL - warden.health;
 
 describe('the second skill', () => {

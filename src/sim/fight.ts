@@ -1,4 +1,4 @@
-import { STEP, steps, tuning } from '../tuning';
+import { radians, STEP, steps, tuning } from '../tuning';
 import {
   apart,
   type Cell,
@@ -7,17 +7,21 @@ import {
   islandOf,
   type Point,
   type Stone,
+  worldToGrid,
 } from './arena';
 import { breakerDamage, WARDEN } from './combat';
 import { inPlay, isFree, lose, type PlayerState } from './player';
 import { costOf, type Report } from './report';
 import { fullHealth, ROLES, roleIn } from './roles';
 import {
+  cellAhead,
   directWarden,
   follow,
   holdAttention,
+  isOpening,
   isReeling,
   nextBigAttack,
+  type Phase,
   startStrike,
   type Strike,
   type StrikeKind,
@@ -82,7 +86,7 @@ export class Fight {
   paused = false;
   /** Steps until the fight was over, or until now. */
   duration = 0;
-  phases = tuning.phases;
+  phases: Phase[];
   /** Which of them it is, from 0, and how many steps its clock has counted. */
   phase = 0;
   clock = 0;
@@ -91,8 +95,8 @@ export class Fight {
   circles: Circle[] = [];
   lastBreak: Break | undefined;
   weakSpot: WeakSpot | undefined;
-  /** How many Slams have landed, and how many of them the tank parried. */
-  slams = { parried: 0, total: 0 };
+  /** How many Slams and breaths there have been, and how many of them the tank stood up to, which makes the Warden reel. */
+  openings = { won: 0, total: 0 };
   readonly arena = createArena();
   /** The steps on which parried rocks hit the Warden. */
   private returningRocks: number[] = [];
@@ -104,6 +108,7 @@ export class Fight {
     readonly fighters: Fighter[],
   ) {
     this.arena.time = time;
+    this.phases = tuning.bosses[warden.boss].phases;
   }
 
   /** The ground changes between two phases. Until that is over, the Warden does nothing and nobody can hurt it. */
@@ -142,6 +147,7 @@ export class Fight {
       for (const { seat } of this.fighters) results[seat] ??= 'avoided';
     }
     arena.holes = arena.holes.filter(({ growsAt }) => time < growsAt);
+    arena.fires = arena.fires.filter(({ endsAt }) => time < endsAt);
     // A broken pillar may still grow back.
     const { hasPillar } = arena;
     arena.stones = arena.stones.filter(
@@ -180,10 +186,12 @@ export class Fight {
   ): void {
     strike.results[seat] = result;
     const { warden, arena, time } = this;
-    if (strike.kind === 'slam' && seat === TANK && result === 'parried') {
+    if (seat === TANK && isOpening(strike.kind, result)) {
+      // The ground stays whole too.
       arena.holes = arena.holes.filter(({ id }) => id !== strike.id);
+      arena.fires = arena.fires.filter(({ id }) => id !== strike.id);
       warden.reelsUntil = time + steps(tuning.warden.reeling.duration);
-      this.slams.parried += 1;
+      this.openings.won += 1;
     }
     if (!at || strike.follows !== seat) return;
     const { q, r } = at;
@@ -271,6 +279,7 @@ export class Fight {
     this.landStrikes();
     this.growPillars();
     this.squeeze();
+    this.burn();
     this.mend();
     this.revive(free);
 
@@ -287,6 +296,7 @@ export class Fight {
 
   private end(outcome: Outcome): void {
     this.outcome = outcome;
+    this.arena.fires = [];
     this.callOff();
   }
 
@@ -312,8 +322,10 @@ export class Fight {
     delete warden.reelsUntil;
     this.weakSpot = undefined;
     for (const stone of arena.standingStones) stone.goneAt = time;
-    arena.holes = [];
-    if (this.phases[this.phase]!.splits) arena.losses.push({ fallsAt: this.changesUntil });
+    arena.holes = arena.fires = [];
+    const { splits, sheds } = this.phases[this.phase]!;
+    if (splits) arena.losses.push({ fallsAt: this.changesUntil });
+    if (sheds) arena.losses.push({ ring: tuning.island.lastRing, fallsAt: this.changesUntil });
   }
 
   /** Steps until the next big attack starts, of any kind or of one. It can take longer when the phase has to wait. */
@@ -323,7 +335,8 @@ export class Fight {
 
   private startBigAttack(targets: Fighter[]): void {
     const { warden, arena, time } = this;
-    for (const { kind } of this.phases[this.phase]!.bigAttacks) {
+    // The same one can come more than once in a round.
+    for (const kind of new Set(this.phases[this.phase]!.bigAttacks.map((one) => one.kind))) {
       const isDue = this.untilBigAttack(kind) === steps(tuning.warden.notice);
       if (isDue) startStrike(kind, warden, targets, arena, time);
     }
@@ -334,12 +347,14 @@ export class Fight {
     const { warden, arena, fighters, time } = this;
     for (const strike of warden.strikes) {
       const { id, kind, follows, landsAt, results, q, r } = strike;
+      const isTurned = results[TANK] !== undefined && isOpening(kind, results[TANK]);
       const followed = fighters.find(({ seat }) => seat === follows);
       if (followed && time <= landsAt && !results[followed.seat]) follow(strike, followed, time);
-      if (kind === 'skyfall') this.shareSkyfall(strike);
+      if (kind === 'skyfall' || kind === 'meteor') this.share(strike);
       if (time !== landsAt) continue;
-      if (kind === 'slam') this.slams.total += 1;
-      if (kind === 'mark' || (kind === 'slam' && results[TANK] !== 'parried')) {
+      if (kind === 'slam' || kind === 'breath') this.openings.total += 1;
+      if (kind === 'breath' && !isTurned) this.lightUp(strike);
+      if (kind === 'mark' || (kind === 'slam' && !isTurned)) {
         const fallsAt = landsAt + steps(tuning.warden[kind].fallsAfter);
         const growsAt = fallsAt + steps(tuning.patch.growsBackAfter);
         arena.holes.push({ id, q: strike.q, r: strike.r, fallsAt, growsAt });
@@ -354,14 +369,40 @@ export class Fight {
     }
   }
 
-  /** Splits the damage of a Skyfall between those it hit, as soon as everyone has said where they were. */
-  private shareSkyfall(strike: Strike): void {
+  /** The ground burns where a breath went. */
+  private lightUp({ id, q, r }: Cell & { id: number }): void {
+    const { x, z } = gridToWorld(q, r);
+    const heading = Math.atan2(z, x);
+    const { lastRing } = tuning.island;
+    this.setFire(id, cellAhead(heading, lastRing / 2));
+    for (const aside of [-20, 20]) this.setFire(id, cellAhead(heading + radians(aside), lastRing - 1));
+  }
+
+  private setFire(id: number, { q, r }: Cell): void {
+    const startsAt = this.time + steps(tuning.warden.breath.burnsAfter);
+    this.arena.fires.push({ id, q, r, startsAt, endsAt: startsAt + steps(tuning.fire.lasts) });
+  }
+
+  /**
+   * Splits the damage of a Skyfall between those it hit, as soon as everyone
+   * has said where they were. A burning rock that nobody has caught hurts
+   * everyone too, and the ground burns there.
+   */
+  private share(strike: Strike): void {
     const { fighters, time } = this;
-    const { landsAt, results } = strike;
+    const { kind, landsAt, results } = strike;
     const isKnown = fighters.every(({ seat }) => results[seat]) || time > landsAt + ANSWER_WITHIN;
     if (time < landsAt || strike.share !== undefined || !isKnown) return;
-    const { shared, missed } = tuning.warden.skyfall;
     const there = fighters.filter(({ seat }) => results[seat] === 'hurt');
+    if (kind === 'meteor') {
+      // Those who stood there have already lost their health.
+      strike.share = there.length > 0 ? 0 : tuning.warden.meteor.missed;
+      if (there.length > 0) return;
+      this.setFire(strike.id, strike);
+      for (const one of fighters.filter(inPlay)) lose(one, strike.share);
+      return;
+    }
+    const { shared, missed } = tuning.warden.skyfall;
     strike.share = there.length > 0 ? shared / there.length : missed;
     for (const one of there.length > 0 ? there : fighters.filter(inPlay)) {
       lose(one, strike.share);
@@ -393,13 +434,25 @@ export class Fight {
     }
   }
 
-  /** Heals everyone who stands in a circle, and brings back the ground under it. */
+  /** Burning ground hurts everyone who stands on it. */
+  private burn(): void {
+    const { arena, fighters } = this;
+    for (const fighter of fighters) {
+      const { x, z } = fighter.position;
+      if (!inPlay(fighter) || !fighter.grounded || !arena.isBurning(worldToGrid(x, z))) continue;
+      lose(fighter, tuning.fire.damagePerSecond * STEP);
+    }
+  }
+
+  /** Heals everyone who stands in a circle, brings back the ground under it, and puts out the fire there. */
   private mend(): void {
     this.circles = this.circles.filter(({ endsAt }) => endsAt > this.time);
     const { arena } = this;
     const { radius, healingPerSecond } = tuning.mend;
     for (const circle of this.circles) {
-      arena.holes = arena.holes.filter((hole) => apart(middleOf(hole), circle) > radius);
+      const isOutside = (patch: Cell) => apart(middleOf(patch), circle) > radius;
+      arena.holes = arena.holes.filter(isOutside);
+      arena.fires = arena.fires.filter(isOutside);
       for (const fighter of this.fighters) {
         if (inPlay(fighter) && apart(fighter.position, circle) <= radius) {
           heal(fighter, healingPerSecond * STEP);

@@ -3,6 +3,7 @@ import { capturePointer } from './input/pointer';
 import { type Line, LocalLine, SlowLine } from './online/line';
 import { findRoute, forgetRoom, isInvited } from './online/route';
 import { Session } from './online/session';
+import { type Boss, BOSSES } from './sim/bosses';
 import { ROLES } from './sim/roles';
 import { Sound } from './sound/sound';
 import { wayOut } from './view/danger';
@@ -24,12 +25,14 @@ const hud = new Hud();
 const sound = new Sound();
 const moves = new Moves();
 const controls = new Controls();
-const screens = new Screens(mainAction, otherAction, pickRole);
+const screens = new Screens(mainAction, otherAction, pickRole, pickBoss);
 const tagSpot: SceneView['tagSpot'] = (at, height) => scene.tagSpot(at, height);
 
 /** The role the player picked last, also on earlier visits. */
 let favorite = ROLES.findIndex((role) => role === recall('role'));
 if (favorite < 0) favorite = ROLES.indexOf('dps');
+/** The boss the player picked last. */
+let rival = BOSSES.find((boss) => boss === recall('boss')) ?? 'warden';
 
 const now: Situation = { session: alone(), withFriends: false, route: 'found' };
 /** The clock for playing alone, in ms. It stops while the menu is open. */
@@ -60,6 +63,7 @@ function withTestLag(line: Line): Line {
 function openSession(id: string, line: Line): Session {
   const session = new Session(id, withTestLag(line));
   session.pickRole(favorite);
+  session.pickBoss(rival);
   return session;
 }
 
@@ -71,6 +75,12 @@ function pickRole(seat: number): void {
   favorite = seat;
   store('role', ROLES[seat]!);
   now.session.pickRole(seat);
+}
+
+function pickBoss(boss: Boss): void {
+  rival = boss;
+  store('boss', boss);
+  now.session.pickBoss(boss);
 }
 
 function use(session: Session, withFriends: boolean): void {

@@ -102,7 +102,7 @@ describe('a Slam', () => {
     warden.swipeCooldown = warden.rockCooldown = 0;
     duel.strikeIn('slam', 10, AHEAD);
     expect(duel.run(10, (i) => ({ parry: i === 2 }))).toMatchObject([{ type: 'parried' }]);
-    expect(fight.slams).toEqual({ parried: 1, total: 1 });
+    expect(fight.openings).toEqual({ won: 1, total: 1 });
 
     duel.player.position.x = -5;
     let calm = 0;

@@ -28,11 +28,12 @@ const START = Date.UTC(2027, 0, 1);
 beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'] }));
 afterAll(() => void vi.useRealTimers());
 
-const { phases } = tuning;
-const { health: wardenHealth, pillars, swipe, rock } = tuning.warden;
+const { phases } = tuning.bosses.warden;
+const { health: wardenHealth } = tuning.bosses.warden;
+const { pillars, swipe, rock } = tuning.warden;
 afterEach(() => {
-  tuning.phases = phases;
-  Object.assign(tuning.warden, { health: wardenHealth, pillars, swipe, rock });
+  tuning.bosses.warden = { health: wardenHealth, phases };
+  Object.assign(tuning.warden, { pillars, swipe, rock });
 });
 
 const bytesIn = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
@@ -214,7 +215,7 @@ it('puts everyone who has the page open in one fight, which one of them runs', (
   relay.run(1);
   const health = pages.map(({ session }) => session.room!.warden.health);
   expect(new Set(health).size).toBe(1);
-  expect(health[0]).toBeLessThan(tuning.warden.health - 300);
+  expect(health[0]).toBeLessThan(tuning.bosses.warden.health - 300);
   for (const { largest, wentBack } of pages) {
     expect(largest).toBeLessThan(MOST_BYTES);
     expect(wentBack).toBe(0);
@@ -273,7 +274,7 @@ it('goes on with the same red tiles and the same holes on another page', () => {
     });
     return ({ id }: { id: number }) => !mended.has(id);
   };
-  const { bigAttacks } = tuning.phases[0]!;
+  const { bigAttacks } = tuning.bosses.warden.phases[0]!;
   const duration = () => second.session.room!.duration;
   const marks = bigAttacks.find(({ kind }) => kind === 'mark')!;
   while (duration() < steps(marks.at + 2)) relay.run(0.1);
@@ -303,12 +304,12 @@ it('goes on with the same red tiles and the same holes on another page', () => {
 });
 
 it('goes on with the same phase, the same pillars and the same islands on another page', () => {
-  tuning.warden.health = 1000;
+  tuning.bosses.warden.health = 1000;
   // Two of the four stand still, so nobody is hurt, or the others might not last until the end.
   tuning.warden.pillars = { ...pillars, health: 60, damage: 0 };
   tuning.warden.swipe = { ...swipe, damage: 0 };
   tuning.warden.rock = { ...rock, damage: 0 };
-  tuning.phases = [
+  tuning.bosses.warden.phases = [
     { until: 0.9, round: 1000, bigAttacks: [] },
     { until: 0, splits: true, round: 1000, bigAttacks: [{ kind: 'pillars', at: 1 }] },
   ];
@@ -341,7 +342,7 @@ it('goes on with the same phase, the same pillars and the same islands on anothe
 });
 
 it('can carry on at any moment of a fight without losing any of it', () => {
-  tuning.warden.health = 16_000;
+  tuning.bosses.warden.health = 16_000;
   const network = new Network();
   const player = network.join('An', { role: 'tank' });
   network.run(1);
@@ -367,6 +368,8 @@ it('has space for the busiest moment there can be, with the longest names', () =
   const update: RoomUpdate = {
     room: 2 ** 32,
     time: time + 0.12,
+    boss: 'warden',
+    nextBoss: 'warden',
     round: 99,
     outcome: 'fighting',
     duration: time,
@@ -381,15 +384,16 @@ it('has space for the busiest moment there can be, with the longest names', () =
     }),
     holes: Array(6).fill({ id: 9999, ...at, fallsAt: time, growsAt: time }),
     losses: Array(4).fill({ island: 2, fallsAt: time }),
+    fires: Array(6).fill({ id: 9999, ...at, startsAt: time, endsAt: time }),
     stones: Array(4).fill({
       ...{ id: 9999, kind: 'pillar', ...at, risesAt: time, health: 499.5, cracks: 5, goneAt: time, holds: 3 },
     }),
-    slams: { parried: 99, total: 99 },
+    openings: { won: 99, total: 99 },
     circles: Array(2).fill({ id: 99, x: -12.34, z: -12.34, endsAt: time }),
     lastBreak: { id: 99, seat: 1, target: 9999, damage: 1350 },
     weakSpot: { target: 9999, until: time },
     members: Array(4).fill({
-      ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, wants: 99 },
+      ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, bossPicked: 99, wants: 99 },
       ...{ away: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
       ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
     }),
@@ -397,7 +401,8 @@ it('has space for the busiest moment there can be, with the longest names', () =
   };
   const spot = { x: -1.2345678901234567, z: -1.2345678901234567 };
   const player: PlayerUpdate = {
-    ...{ name, pick: { number: 99, seat: 3 }, room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false },
+    ...{ name, pick: { number: 99, seat: 3 }, bossPick: { number: 99, boss: 'warden' as const } },
+    ...{ room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false },
     ...{ sentAt: 12_345_678.9, time, state },
     reports: Array(4).fill({ number: 9999, report: { type: 'skill', targets: [9999, 9999, 9999], behind: false, spot } }),
     ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },

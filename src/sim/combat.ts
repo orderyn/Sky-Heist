@@ -23,7 +23,7 @@ import {
   throwOff,
 } from './player';
 import type { Role } from './roles';
-import { type Attack, type AttackKind, hits, isBehind } from './warden';
+import { type Attack, type AttackKind, hasArrived, hits, isBehind, isBlowing, waveAt } from './warden';
 
 /** What a player hits goes by a number. The Warden is this one, and a pillar or the hand has its own `id`. */
 export const WARDEN = 0;
@@ -113,7 +113,7 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   }
   events.push(...strike(player, actions, around));
 
-  movePlayer(player, actions, around.arena);
+  movePlayer(player, actions, around.arena, windOn(player, around));
   // Someone who is down stays where they are, or whoever comes to help would push them along.
   if (player.health > 0 && player.heldLeft === 0 && !player.thrown) makeWay(player.position, around.teammates);
   if (player.position.y < -tuning.fall.depth) {
@@ -153,6 +153,15 @@ function placeToReturn({ position, spawn }: Player, { arena, attacks, teammates 
   const free = standing.filter(isFree);
   const place = nearest(free.filter(isSafe), goal) ?? nearest(free, goal) ?? nearest(standing, goal) ?? spawn;
   return { x: place.x, z: place.z };
+}
+
+/** What a Gale does to someone: it pushes them away from the Warden, unless a Bulwark stands in between. */
+function windOn({ position, health, ...state }: Player, { attacks, teammates, time }: Surroundings): Point {
+  const blows = attacks.some(({ kind, landsAt }) => kind === 'gale' && isBlowing(landsAt, time));
+  const isSheltered = [{ ...state, position }, ...teammates].some((one) => shelters(one, position));
+  if (!blows || health === 0 || isSheltered) return { x: 0, z: 0 };
+  const strength = tuning.warden.gale.push / (Math.hypot(position.x, position.z) || 1);
+  return { x: position.x * strength, z: position.z * strength };
 }
 
 /** Uses the attack and the skills of the player's role, if they ask for it and can. */
@@ -256,15 +265,16 @@ function distanceToRock({ x, z }: Point, aim: Point): number {
 /** Only what comes from the Warden's own fists has a gold ring, and can be parried. */
 export const canParry = (kind: AttackKind) => kind === 'swipe' || kind === 'rock' || kind === 'slam';
 
-/** A shield also helps against the blast, but not against what comes out of the ground or down from the sky. */
-export const canBlock = (kind: AttackKind) => canParry(kind) || kind === 'pillars';
+/** A shield also helps against the blast and against fire, but not against what comes out of the ground or down from the sky. */
+export const canBlock = (kind: AttackKind) => canParry(kind) || kind === 'pillars' || kind === 'breath';
 
 /** Decides how the attacks that land on this step end for the player. */
 function land(player: Player, { attacks, teammates, arena, time }: Surroundings): PlayerEvent[] {
-  const landing = attacks.filter(({ landsAt, result }) => landsAt === time && !result);
+  const landing = attacks.filter((attack) => !attack.result && attack.landsAt >= time && hasArrived(attack, player.position, time));
   return landing.map((attack): PlayerEvent => {
     const { kind } = attack;
-    const isThere = inPlay(player) && player.heldLeft === 0 && hits(attack, player.position, arena);
+    const isHit = kind === 'quake' ? isInWave(attack, player, time) : hits(attack, player.position, arena);
+    const isThere = inPlay(player) && player.heldLeft === 0 && isHit;
     if (!isThere || (kind === 'grasp' && dodges(player, arena))) {
       attack.result = 'avoided';
       return { type: 'avoided', attack };
@@ -285,6 +295,10 @@ function land(player: Player, { attacks, teammates, arena, time }: Surroundings)
     return { type: 'hurt', attack, early: canParry(kind) && player.stuckLeft > 0 };
   });
 }
+
+/** A wave runs along the ground, so whoever is in the air is clear of it. So is someone who comes back behind it. */
+const isInWave = ({ landsAt }: Attack, { grounded, position: { x, z } }: Player, time: number) =>
+  grounded && waveAt(landsAt, time) - Math.hypot(x, z) < 1;
 
 /** The hand follows a player who runs or jumps, but not one who has just dashed off. It needs ground to come up from. */
 const dodges = ({ dashCooldown, position }: Player, arena: Arena) =>

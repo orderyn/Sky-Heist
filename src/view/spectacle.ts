@@ -1,8 +1,9 @@
-import { type Color, type ColorRepresentation, Group, Vector3 } from 'three';
+import { type ColorRepresentation, Group, Vector3 } from 'three';
 import { clamp01, type Place } from '../math';
 import type { Point } from '../sim/arena';
 import type { Circle } from '../sim/fight';
-import { tuning } from '../tuning';
+import type { Boss } from '../sim/bosses';
+import { radians, tuning } from '../tuning';
 import { lessMotion } from './camera';
 import type { Mood } from './mood';
 import type { Move } from './moves';
@@ -15,13 +16,25 @@ const RAGE = 0xff3c0a;
 const EMBER = 0xffa24a;
 const GOLD = 0xffc63a;
 const HEALING = 0x6dffa0;
-/** What drifts through the air in each phase: seeds, sparks of the storm and embers. */
-const DRIFTING = [
-  { color: 0xfff6d0, each: 5, size: 0.09, rise: 0.25, alpha: 0.75 },
-  { color: 0xc9a2ff, each: 9, size: 0.11, rise: 0.7, alpha: 0.9 },
-  { color: 0xff8a3c, each: 24, size: 0.13, rise: 1.6, alpha: 1 },
-];
-const AFTER_WINNING = { color: 0xffd76a, each: 40, size: 0.16, rise: 1.9, alpha: 1 };
+/** What drifts through the air in each phase, such as seeds, the sparks of a storm, or embers. */
+const DRIFTING: Record<Boss, { color: number; each: number; size: number; rise: number; alpha: number; wind?: number }[]> = {
+  warden: [
+    { color: 0xfff6d0, each: 5, size: 0.09, rise: 0.25, alpha: 0.75 },
+    { color: 0xc9a2ff, each: 9, size: 0.11, rise: 0.7, alpha: 0.9 },
+    { color: 0xff8a3c, each: 24, size: 0.13, rise: 1.6, alpha: 1 },
+  ],
+  ember: [
+    { color: 0xffb05a, each: 14, size: 0.1, rise: 0.9, alpha: 0.9 },
+    { color: 0xff8a3c, each: 26, size: 0.12, rise: 1.3, alpha: 1 },
+    { color: 0xff6424, each: 44, size: 0.14, rise: 1.9, alpha: 1 },
+  ],
+  storm: [
+    { color: 0xeafcff, each: 12, size: 0.08, rise: 0.1, alpha: 0.7, wind: 3 },
+    { color: 0xbfe0ff, each: 30, size: 0.08, rise: -1.2, alpha: 0.8, wind: 5 },
+    { color: 0xc9b4ff, each: 34, size: 0.1, rise: -0.8, alpha: 0.95, wind: 4 },
+  ],
+};
+const AFTER_WINNING = { color: 0xffd76a, each: 40, size: 0.16, rise: 1.9, alpha: 1, wind: 0.5 };
 
 const vector = ({ x, y, z }: Place) => new Vector3(x, y, z);
 const upward = (speed: number) => new Vector3(0, speed, 0);
@@ -36,7 +49,7 @@ export class Spectacle {
 
   constructor(mood: Mood) {
     this.glow = new Particles(1400, true, mood.haze);
-    this.dust = new Particles(700, false, mood.haze);
+    this.dust = new Particles(1200, false, mood.haze);
     this.group.add(this.dust.points, this.glow.points);
   }
 
@@ -191,9 +204,10 @@ export class Spectacle {
 
   /** The rock from the sky, on its way down. */
   burn(at: Vector3, radius: number, elapsed: number): void {
-    const count = this.count('burn', 190, elapsed);
-    this.glow.add({ at, count, color: FIRE, spread: radius * 1.05, push: upward(9), scatter: 2.5, size: [2.6, 0.3], life: [0.25, 0.6], alpha: 0.75 });
-    this.dust.add({ at: at.clone().setY(at.y + radius), count: this.count('smoke', 46, elapsed), color: 0x4a3c3a, spread: radius * 0.6, push: upward(2), scatter: 1, size: [1.6, 4.2], life: [0.5, 1.1], alpha: 0.5 });
+    const portion = radius / 2.7;
+    const count = this.count('burn', 190 * portion, elapsed);
+    this.glow.add({ at, count, color: FIRE, spread: radius * 1.05, push: upward(9), scatter: 2.5, size: [2.6 * portion, 0.3], life: [0.25, 0.6], alpha: 0.75 });
+    this.dust.add({ at: at.clone().setY(at.y + radius), count: this.count('smoke', 46 * portion, elapsed), color: 0x4a3c3a, spread: radius * 0.6, push: upward(2), scatter: 1, size: [1.6 * portion, 4.2 * portion], life: [0.5, 1.1], alpha: 0.5 });
   }
 
   skyfall({ x, z }: Point): void {
@@ -203,6 +217,63 @@ export class Spectacle {
     this.ring(at.clone().setY(0.6), 16, 1.2, 5, [1.8, 5], 0x6a5148, 0.75, upward(6));
     this.sparks(at, FIRE, 90, upward(9), 14);
     this.glow.add({ at, count: 40, color: EMBER, spread: 2.5, push: upward(5), scatter: 5, size: [0.4, 0.08], life: [1, 2.4], drag: 1.2, gravity: 1 });
+  }
+
+  /** A small burning rock hits the ground. */
+  meteor({ x, z }: Point): void {
+    const at = new Vector3(x, 0.5, z);
+    this.flash(at.clone().setY(1), 0xffd8a0, 7, 0.26);
+    this.ring(at.clone().setY(0.25), 14, 0.7, 7, [0.7, 2.2], DUST, 0.7, upward(1.4));
+    this.sparks(at, FIRE, 24, upward(6), 8);
+  }
+
+  /** Fire out of the mouth of the Ember King, over everything within reach of its breath. */
+  breathe(from: Vector3, heading: number, elapsed: number): void {
+    const { arc } = tuning.warden.breath;
+    const TIME = 0.42;
+    for (let i = this.count('breath', 300, elapsed); i > 0; i--) {
+      const angle = heading + radians(arc) * (2 * Math.random() - 1);
+      const far = 3 + 10 * Math.sqrt(Math.random());
+      const to = new Vector3(Math.cos(angle) * far, 0.3 + 1.2 * Math.random(), Math.sin(angle) * far);
+      const push = to.sub(from).divideScalar(TIME);
+      const color = Math.random() < 0.35 ? EMBER : FIRE;
+      this.glow.add({ at: from, count: 1, color, push, scatter: 0.8, size: [0.35, 2.7], life: [TIME * 0.8, TIME * 1.25], alpha: 0.32 });
+    }
+  }
+
+  /** Flames over ground that burns. */
+  flames(places: Point[], elapsed: number): void {
+    for (let i = this.count('flames', 11 * places.length, elapsed); i > 0; i--) {
+      const { x, z } = places[Math.floor(Math.random() * places.length)]!;
+      const at = new Vector3(x + 1.7 * (Math.random() - 0.5), 0.1, z + 1.7 * (Math.random() - 0.5));
+      this.glow.add({ at, count: 1, color: FIRE, push: upward(1.7), scatter: 0.3, size: [0.75, 0.12], life: [0.4, 0.9], alpha: 0.85 });
+    }
+  }
+
+  /** Dust along a wave that has got this far. */
+  tremble(far: number, elapsed: number): void {
+    for (let i = this.count('wave', 26 * far, elapsed); i > 0; i--) {
+      const angle = Math.random() * Math.PI * 2;
+      const at = new Vector3(Math.cos(angle) * far, 0.2, Math.sin(angle) * far);
+      this.dust.add({ at, count: 1, color: DUST, push: upward(1.6), scatter: 0.6, size: [0.3, 1], life: [0.25, 0.55], drag: 2, alpha: 0.5 });
+    }
+  }
+
+  /** Streaks of wind that blow from the Warden to all sides. */
+  blow(elapsed: number): void {
+    for (let i = this.count('wind', 80, elapsed); i > 0; i--) {
+      const angle = Math.random() * Math.PI * 2;
+      const way = new Vector3(Math.cos(angle), 0, Math.sin(angle));
+      const from = way.clone().multiplyScalar(2.6 + 8 * Math.random()).setY(0.3 + 2.4 * Math.random());
+      // It curls a little, which makes it look like a storm.
+      const push = way.multiplyScalar(15).add(new Vector3(-Math.sin(angle), 0, Math.cos(angle)).multiplyScalar(5));
+      // Many small dots in a row make a streak.
+      for (let dot = 0; dot < 14; dot++) {
+        const at = from.clone().addScaledVector(push, 0.0045 * dot);
+        const size: [number, number] = [0.08 + 0.005 * dot, 0.08 + 0.005 * dot];
+        this.dust.add({ at, count: 1, color: 0xffffff, push, scatter: 0, size, life: [0.5, 0.5], alpha: 0.8 });
+      }
+    }
   }
 
   /** The ground breaks off at these places. */
@@ -243,7 +314,7 @@ export class Spectacle {
   }
 
   /** The Warden changes: light bursts out of it. */
-  change(at: Vector3, aura: Color): void {
+  change(at: Vector3, aura: ColorRepresentation): void {
     this.flash(at, aura, 16, 0.7);
     this.glow.add({ at, count: 110, color: aura, spread: 1.4, scatter: 13, size: [0.6, 0.06], life: [0.7, 1.8], drag: 1.5 });
     this.ring(new Vector3(0, 0.3, 0), 30, 3, 13, [1.2, 3.4], DUST, 0.7, upward(1.5));
@@ -258,11 +329,11 @@ export class Spectacle {
   }
 
   /** What drifts through the air around the player. */
-  drift({ x, y, z }: Place, phase: number, beaten: boolean, elapsed: number): void {
-    const { color, each, size, rise, alpha } = beaten ? AFTER_WINNING : DRIFTING[phase]!;
+  drift({ x, y, z }: Place, boss: Boss, phase: number, beaten: boolean, elapsed: number): void {
+    const { color, each, size, rise, alpha, wind = 0.5 } = beaten ? AFTER_WINNING : DRIFTING[boss][phase]!;
     const count = this.count('drift', each, elapsed);
     const at = vector({ x: x * 0.6, y: Math.max(y, 0) + 2, z: z * 0.6 });
-    this.glow.add({ at, count, color, spread: 11, push: new Vector3(0.5, rise, 0.3), scatter: 0.35, size: [size, size * 0.5], life: [2.5, 5], alpha });
+    this.glow.add({ at, count, color, spread: 11, push: new Vector3(wind, rise, wind * 0.6), scatter: 0.35, size: [size, size * 0.5], life: [2.5, 5], alpha });
   }
 
   /** The weak spots glow brighter while it reels. */

@@ -149,8 +149,8 @@ export const countDown = (left: number) => Math.max(0, left - 1);
 
 const jumpSpeed = () => Math.sqrt(2 * tuning.jump.gravity * tuning.jump.height);
 
-/** Moves one player by one step. */
-export function movePlayer(player: Player, actions: Actions, arena: Arena): void {
+/** Moves one player by one step. `wind` pushes them along, in metres a second. */
+export function movePlayer(player: Player, actions: Actions, arena: Arena, wind: Point = { x: 0, z: 0 }): void {
   const { position, velocity } = player;
 
   player.dashCooldown = countDown(player.dashCooldown);
@@ -164,8 +164,8 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena): void
   const dashing = player.dashLeft > 0;
 
   const heightBefore = position.y;
-  position.x += velocity.x * STEP;
-  position.z += velocity.z * STEP;
+  position.x += (velocity.x + wind.x) * STEP;
+  position.z += (velocity.z + wind.z) * STEP;
   // A dash pauses rising and falling, so it always adds its full distance.
   if (!player.grounded && !dashing) {
     position.y += velocity.y * STEP - (tuning.jump.gravity * STEP * STEP) / 2;

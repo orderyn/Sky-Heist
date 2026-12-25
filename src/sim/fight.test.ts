@@ -286,7 +286,7 @@ describe('the end', () => {
   it('comes when the Warden has no health left, and calls off what it had started', () => {
     const duel = new Duel(1);
     const { warden, fight } = duel;
-    fight.phases = [{ ...tuning.phases[0]!, until: 0 }];
+    fight.phases = [{ ...tuning.bosses.warden.phases[0]!, until: 0 }];
     while (!warden.attacks.length) duel.run(1);
     warden.health = tuning.roles.dps.damage;
     const last = duel.run(1, () => ({ attack: true }));

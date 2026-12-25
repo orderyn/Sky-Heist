@@ -16,21 +16,26 @@ import {
   Vector3,
 } from 'three';
 import { clamp01, mix } from '../math';
+import type { Figure } from '../online/teammate';
 import { scatter } from '../random';
 import {
   type Arena,
   type Cell,
   createArena,
+  type Fire,
   gridToWorld,
   isInHole,
+  isPartOf,
   NEIGHBOURS,
   ringOf,
   type Tile,
   tilesApart,
 } from '../sim/arena';
+import type { Boss } from '../sim/bosses';
 import { roleIn } from '../sim/roles';
 import { isRed, type Strike } from '../sim/warden';
 import { radians, STEP, tuning } from '../tuning';
+import { standsOn } from './danger';
 import { ROLE_COLORS } from './figures';
 import type { Picture } from './scene';
 import { copies, flat, WARDEN } from './shapes';
@@ -45,7 +50,12 @@ import {
   tileShape,
 } from './tiles';
 
-const GRASS = [0x78c262, 0x6fb95c, 0x84cb6c];
+/** Where the Ember King stands, the grass has dried up, and around the Storm Herald it is cold. */
+const GRASS: Record<Boss, [number, number, number]> = {
+  warden: [0x78c262, 0x6fb95c, 0x84cb6c],
+  ember: [0xb9a95c, 0xae9a54, 0xc4b56a],
+  storm: [0x6fae98, 0x66a38e, 0x7bbaa4],
+};
 /** Bare ground next to the Warden. */
 const WORN = 0xb3ae98;
 const EARTH = [0xa08268, 0x8f735e];
@@ -56,6 +66,11 @@ const DECOR_EVERY = 1.7;
 const RED = { hit: [0xff9a8a, 0xff6e5c], falls: [0xff5f50, 0xcf2215] } as const;
 /** Ground that has been hit and is about to fall. */
 const BROKEN = 0xa0553f;
+/** Ground that burns, which flickers between these two. */
+const BURNT = new Color(0x4a2418);
+const GLOWING = new Color(0xff7a22);
+/** How quickly a fire spreads and goes out, in seconds. */
+const CATCH_FIRE = 0.35;
 /** How quickly tiles turn red, and back, in seconds. */
 const TURN_RED = 0.1;
 const TURN_BACK = 0.3;
@@ -78,6 +93,8 @@ const ARROW_RATE = 0.85;
 interface Look {
   tile: Tile;
   color: Color;
+  /** Which of the greens it has, if there is grass on it, and how bright it is. */
+  shade: { grass: number | undefined; light: number };
   /** The lump of earth under it, as seen from the tile. */
   earth: Matrix4;
   /** Which way round it lies. All six look the same but for the grass on it. */
@@ -115,6 +132,7 @@ export class Ground {
   /** How far each tile is below its place, in metres. */
   private readonly sunk: number[];
   private isStill = false;
+  private boss: Boss = 'warden';
 
   constructor() {
     const random = scatter(5);
@@ -129,15 +147,17 @@ export class Ground {
     const any = () => random() * 2 - 1;
     this.looks = tiles.map((tile) => {
       const ring = ringOf(tile);
-      const grass = GRASS[(((tile.q - tile.r) % 3) + 3) % 3]!;
+      const grass = isBare(tile) ? undefined : (((tile.q - tile.r) % 3) + 3) % 3;
       const depth = 2.2 + (tuning.island.lastRing - ring) * 0.9 + random() * 1.4;
       const wanted = Math.floor(random() * decor.length * DECOR_EVERY);
       const kind = isBare(tile) ? 2 : wanted;
+      const shade = { grass, light: 0.96 + 0.08 * random() };
       return {
         tile,
+        shade,
         turn: new Matrix4().makeRotationY(radians(60 * Math.floor(random() * 6))),
         decor: kind < decor.length ? { kind, copy: used[kind]!++ } : undefined,
-        color: new Color(isBare(tile) ? WORN : grass).multiplyScalar(0.96 + 0.08 * random()),
+        color: colorOf(shade, 'warden'),
         earth: new Matrix4()
           .makeScale(1, depth, 1)
           .setPosition(0, -TILE_THICKNESS - depth / 2, 0),
@@ -196,23 +216,26 @@ export class Ground {
     this.group.add(middle);
   }
 
-  draw({ strikes, arena, me: { time } }: Picture, elapsed: number): void {
+  draw({ strikes, arena, me, team, boss }: Picture, elapsed: number): void {
+    const { time } = me;
     this.wind.value += elapsed;
-    const { holes, losses } = arena;
+    const { holes, losses, fires } = arena;
     const red = strikes.filter(({ startsAt, landsAt }) => {
       return time >= startsAt && (time - landsAt) * STEP < TURN_BACK;
     });
     const isWhole = holes.length === 0 && losses.length === 0 && this.sunk.every((far) => far === 0);
-    const isStill = red.length === 0 && isWhole;
-    if (isStill && this.isStill) return;
+    const isStill = red.length === 0 && fires.length === 0 && isWhole;
+    if (isStill && this.isStill && boss === this.boss) return;
     this.isStill = isStill;
+    if (boss !== this.boss) for (const look of this.looks) look.color = colorOf(look.shade, boss);
+    this.boss = boss;
 
     let filled = 0;
     const place = new Matrix4();
     for (const [index, { tile, earth, turn, decor }] of this.looks.entries()) {
       const falls: Fall[] = [
         ...holes.filter((hole) => isInHole(tile, hole) && time < hole.growsAt),
-        ...losses.filter(({ island }) => island === tile.island).map(({ fallsAt }) => ({ fallsAt, growsAt: Infinity })),
+        ...losses.filter((loss) => isPartOf(tile, loss)).map(({ fallsAt }) => ({ fallsAt, growsAt: Infinity })),
       ];
       const onTile = red.filter((strike) => isRed(tile, strike, arena));
       const isGrabbed = onTile.some(({ kind, landsAt }) => kind === 'grasp' && time < landsAt);
@@ -223,6 +246,11 @@ export class Ground {
       if (decor) this.decor[decor.kind]!.setMatrixAt(decor.copy, turned);
 
       const { color, fill, portion } = this.color(index, onTile, falls, time);
+      const burning = Math.max(0, ...fires.filter((fire) => isInHole(tile, fire)).map((fire) => heatOf(fire, time)));
+      if (burning > 0) {
+        const flicker = 0.42 + 0.2 * Math.sin(time * 0.21 + index * 1.7) + 0.12 * Math.sin(time * 0.37 + index);
+        color.lerp(new Color().lerpColors(BURNT, GLOWING, flicker), 0.9 * burning);
+      }
       this.tops.setColorAt(index, color);
       if (portion <= 0 || this.sunk[index]! > 0) continue;
       this.fills.setMatrixAt(filled, new Matrix4().makeScale(portion, 1, portion).setPosition(tile.x, 0.03, tile.z));
@@ -231,8 +259,8 @@ export class Ground {
     }
     this.fills.count = filled;
     const coming = red.filter(({ landsAt }) => time < landsAt);
-    this.drawRims(coming, arena);
-    this.drawArrows(coming.find(({ kind }) => kind === 'skyfall'), arena, time);
+    this.drawRims(coming, [me, ...team], arena);
+    this.drawArrows(coming.filter(({ kind }) => kind === 'skyfall' || kind === 'meteor'), arena, time);
     for (const mesh of [this.tops, this.earth, this.fills, this.rims]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.needsUpdate = true;
@@ -294,14 +322,15 @@ export class Ground {
     return { color, fill, portion };
   }
 
-  /** Draws a line around the tiles of every big attack that is on its way. */
-  private drawRims(strikes: Strike[], arena: Arena): void {
+  /** Draws a line around the tiles of every big attack that is on its way. Under a burning rock, it has the color of whoever is there. */
+  private drawRims(strikes: Strike[], figures: Figure[], arena: Arena): void {
     let count = 0;
     const color = new Color();
     const matrix = new Matrix4();
     for (const strike of strikes) {
       const { kind, follows } = strike;
-      color.set(follows === undefined ? RIM : ROLE_COLORS[roleIn(follows)]);
+      const owner = kind === 'meteor' ? figures.find((one) => standsOn(one, strike, arena))?.seat : follows;
+      color.set(owner === undefined ? RIM : ROLE_COLORS[roleIn(owner)]);
       const isInside = this.looks.map(({ tile }, index) => this.sunk[index] === 0 && isRed(tile, strike, arena));
       for (const [index, { tile, next }] of this.looks.entries()) {
         if (!isInside[index]) continue;
@@ -323,11 +352,12 @@ export class Ground {
   }
 
   /** Arrows that run inward over the red tiles, because there everyone has to stand together. */
-  private drawArrows(strike: Strike | undefined, arena: Arena, time: number): void {
+  private drawArrows(strikes: Strike[], arena: Arena, time: number): void {
     let count = 0;
-    const middle = strike && gridToWorld(strike.q, strike.r);
     for (const [index, { tile }] of this.looks.entries()) {
-      if (!strike || !middle || this.sunk[index] !== 0 || !isRed(tile, strike, arena)) continue;
+      const strike = strikes.find((one) => isRed(tile, one, arena));
+      if (!strike || this.sunk[index] !== 0) continue;
+      const middle = gridToWorld(strike.q, strike.r);
       const [dx, dz] = [middle.x - tile.x, middle.z - tile.z];
       const distance = Math.hypot(dx, dz);
       if (distance === 0) continue;
@@ -343,6 +373,13 @@ export class Ground {
     this.arrows.instanceMatrix.needsUpdate = true;
   }
 }
+
+const colorOf = ({ grass, light }: Look['shade'], boss: Boss) =>
+  new Color(grass === undefined ? WORN : GRASS[boss][grass]).multiplyScalar(light);
+
+/** How strongly a patch burns right now, from 0 to 1. */
+const heatOf = ({ startsAt, endsAt }: Fire, time: number) =>
+  clamp01(((time - startsAt) * STEP) / CATCH_FIRE) * clamp01(((endsAt - time) * STEP) / CATCH_FIRE);
 
 /** Whether a red tile falls away once it has been hit. */
 function fallsWith(tile: Cell, strike: Strike): boolean {

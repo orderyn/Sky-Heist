@@ -7,7 +7,18 @@ import { chooseGoal, type Goal, goalsOf, isTimeToFinish, isWorthHitting } from '
 import { findWay, reachFrom, type Way } from './paths';
 import { type Actions, createPlayer, inPlay, isFree, type Player, standStill } from './player';
 import { fullHealth, type Role, roleIn } from './roles';
-import { type Attack, attacksOn, cellAhead, hits, isRed, isReeling, type Strike } from './warden';
+import {
+  type Attack,
+  attacksOn,
+  cellAhead,
+  hits,
+  isBlowing,
+  isRed,
+  isReeling,
+  type Strike,
+  type StrikeKind,
+  waveAt,
+} from './warden';
 
 /** Where each role stands: degrees from straight ahead of the Warden, and metres from its body. */
 const POSTS: Record<Role, { angle: number; distance: number }> = {
@@ -60,6 +71,10 @@ const CARRY = steps(2.6);
 const MAKE_WAY = steps(1);
 /** They run behind a pillar this long before the blast. */
 const TAKE_COVER = steps(3);
+/** They jump when a wave is this far away, which has them well up in the air as it passes. */
+const JUMP = tuning.warden.quake.speed * 0.3;
+/** What the tank can turn into an opening. */
+const TURNED: StrikeKind[] = ['slam', 'breath'];
 /** Two Shockmarks that are this many tiles apart break none of the same ground. */
 const NO_OVERLAP = 2 * tuning.warden.mark.rings + 1;
 /** Bringing a Shockmark closer to another than that is as bad as a detour of this many metres. */
@@ -117,10 +132,12 @@ export class StandIn {
     const [first] = targetsAhead(position, aim, tuning.roles[role].reach, fight.arena, fight.isShielded);
     const ahead = goalsOf(fight).find(({ id }) => id === first);
     const canHit = ahead !== undefined && isWorthHitting(fight, ahead);
+    const walk = this.walk(goal, canHit);
     return {
       ...standStill(aim),
       attack: canHit && this.isAttacking(),
-      ...this.walk(goal, canHit),
+      ...walk,
+      jump: walk.jump || this.isTimeToJump(),
       ...this.answerAttacks(),
       ...this.useSkill(canHit ? ahead : undefined),
       ...this.useSecond(aim, canHit ? ahead : undefined),
@@ -129,7 +146,8 @@ export class StandIn {
 
   /**
    * Getting out of danger comes first. Then a Shockmark has to go to the edge,
-   * a Skyfall has to be shared, and someone may need help. Otherwise everyone
+   * a Skyfall has to be shared, somebody has to stand under each burning rock,
+   * and someone may need help. Otherwise everyone
    * goes for a stone if there is one, or to their own place around the Warden.
    */
   private walk(goal: Goal, canHit: boolean): Partial<Actions> {
@@ -141,7 +159,7 @@ export class StandIn {
     const mark = this.markToCarry();
     if (mark) return this.walkTo(this.edgeFor(mark), CLOSE, CLOSE);
 
-    const shared = this.placeToGather();
+    const shared = this.placeToGather() ?? this.placeToCatch();
     if (shared) return this.walkTo(shared, CLOSE, CLOSE);
 
     const down = fight.fighters.find(({ health, respawnLeft }) => health === 0 && respawnLeft === 0);
@@ -150,6 +168,8 @@ export class StandIn {
     const toMend = this.placeToMend();
     if (toMend && apart(position, toMend) > tuning.mend.distance) return this.walkTo(toMend, 0, 0);
 
+    // Whoever stops in the wind is on their way to the edge.
+    if (this.isWindy) return this.walkTo(this.post, 0, 0);
     if (goal.kind === 'warden') return this.walkTo(this.post, FAR, CLOSE);
     return canHit ? this.stay() : this.walkTo(goal.at, 0, 0);
   }
@@ -219,10 +239,10 @@ export class StandIn {
     return this.fight.arena.tileAt(position.x + x * distance, position.z + z * distance);
   }
 
-  /** Whether a tile is neither about to be hit nor about to fall. */
+  /** Whether a tile is neither about to be hit nor about to fall, and does not burn. */
   private readonly isSafe = (tile: Tile): boolean => {
     const { arena, warden } = this.fight;
-    return !arena.isFalling(tile) && !warden.strikes.some((one) => this.avoids(one) && isRed(tile, one, arena));
+    return !arena.isFalling(tile) && !arena.isBurning(tile) && !warden.strikes.some((one) => this.avoids(one) && isRed(tile, one, arena));
   };
 
   private avoids(strike: Strike): boolean {
@@ -231,23 +251,28 @@ export class StandIn {
     if (time > landsAt || time < startsAt + REACTION) return false;
     switch (kind) {
       case 'slam':
+      case 'breath':
         return !this.standsUpTo(strike);
       case 'mark':
         return follows !== this.seat && landsAt - time <= MAKE_WAY;
       case 'pillars':
         return landsAt - time <= TAKE_COVER;
-      // The hand finds its player wherever they are, and a Skyfall has to be shared.
+      // The hand finds its player wherever they are, and so do waves and wind. Whatever falls from the sky has to be caught.
       case 'grasp':
       case 'skyfall':
+      case 'meteor':
+      case 'quake':
+      case 'gale':
         return false;
     }
   }
 
-  /** The tank stays for a Slam, unless that would be the end of them. */
-  private standsUpTo({ id }: Strike): boolean {
+  /** The tank stays for a Slam, unless that would be the end of them, and for a breath that they can block. */
+  private standsUpTo({ id, kind }: Strike): boolean {
     const { role, health, skillCooldown, bulwarkLeft } = this.player;
     if (role !== 'tank') return false;
     const canBlock = skillCooldown === 0 || bulwarkLeft > 0;
+    if (kind === 'breath') return canBlock && this.willParry(id);
     return this.willParry(id) || canBlock || health > tuning.warden.slam.damage;
   }
 
@@ -291,7 +316,46 @@ export class StandIn {
     return nearest(lit, this.post);
   }
 
-  /** Where the healer wants their next circle: on someone who is badly hurt, or else on the hole closest to the Warden. */
+  /**
+   * Under one of the burning rocks. Everyone who can takes one of them, so
+   * that all their ways together are as short as they can be.
+   */
+  private placeToCatch(): Point | undefined {
+    const { warden, time, fighters, arena } = this.fight;
+    const isDue = ({ kind, startsAt, landsAt }: Strike) =>
+      kind === 'meteor' && time >= startsAt + REACTION && time <= landsAt;
+    const rocks = warden.strikes.filter(isDue).map(middleOf);
+    if (rocks.length === 0) return undefined;
+    const free = fighters.filter(isFree);
+    const ways = free.map(({ position }) => rocks.map((rock) => apart(position, rock)));
+    const mine = shareOut(ways)[free.findIndex(({ seat }) => seat === this.seat)];
+    const rock = mine === undefined ? undefined : rocks[mine];
+    if (!rock) return undefined;
+    const reach = (tuning.warden.meteor.rings + 0.4) * tuning.tile.width;
+    const near = arena.tiles.filter((tile) => apart(tile, rock) <= reach && this.isSafe(tile));
+    // Close enough to the middle of it is good enough.
+    return apart(this.player.position, rock) < 1 ? this.player.position : nearest(near, rock);
+  }
+
+  /** The wind blows, and nothing stands in its way. */
+  private get isWindy(): boolean {
+    const { warden, time, fighters } = this.fight;
+    const { player } = this;
+    const blows = warden.strikes.some(({ kind, landsAt }) => kind === 'gale' && isBlowing(landsAt, time));
+    return blows && ![player, ...fighters].some((one) => shelters(one, player.position));
+  }
+
+  /** Whether a wave is about to get to them, and they are quick enough for it. */
+  private isTimeToJump(): boolean {
+    const { warden, time } = this.fight;
+    const { x, z } = this.player.position;
+    return warden.strikes.some(({ id, kind, landsAt }) => {
+      const left = Math.hypot(x, z) - waveAt(landsAt, time);
+      return kind === 'quake' && left > 0 && left <= JUMP && this.isQuickEnough(id, tuning.standIn.jumps);
+    });
+  }
+
+  /** Where the healer wants their next circle: on someone who is badly hurt, or else on the hole or the fire closest to the Warden. */
   private placeToMend(): Point | undefined {
     const { fighters, arena, time } = this.fight;
     const { role, skillCooldown } = this.player;
@@ -303,7 +367,8 @@ export class StandIn {
       if (under && !arena.isFalling(under)) return hurt.position;
     }
     const holes = arena.holes.filter(({ growsAt }) => growsAt - time > SOON_WHOLE);
-    return nearest(holes.map(middleOf), MIDDLE);
+    const fires = arena.fires.filter(({ endsAt }) => endsAt - time > SOON_WHOLE);
+    return nearest([...holes, ...fires].map(middleOf), MIDDLE);
   }
 
   /** Whether the Warden reels, and they have had the time to see it. */
@@ -414,7 +479,8 @@ export class StandIn {
   private isTimeForBarrier(): boolean {
     const { warden, time, fighters } = this.fight;
     const isComing = warden.strikes.some(
-      ({ kind, landsAt }) => (kind === 'mark' || kind === 'skyfall') && time < landsAt && landsAt - time <= SHELTER,
+      ({ kind, landsAt }) =>
+        (kind === 'mark' || kind === 'skyfall' || kind === 'meteor') && time < landsAt && landsAt - time <= SHELTER,
     );
     return isComing || fighters.some((one) => inPlay(one) && one.health < BADLY_HURT * fullHealth(one.seat));
   }
@@ -422,14 +488,25 @@ export class StandIn {
   private isTimeForBulwark(): boolean {
     const { warden, arena, time } = this.fight;
     const { x, z } = this.player.position;
-    const isComing = ({ landsAt }: Attack | Strike) => time < landsAt && landsAt - time <= RAISE;
+    const { breath, gale } = tuning.warden;
+    const isSoon = (step: number) => time < step && step - time <= RAISE;
     const under = arena.tileAt(x, z);
     const isThreat = ({ kind, id }: Strike) =>
-      (kind === 'slam' && !this.willParry(id)) || (kind === 'pillars' && !(under && arena.isCovered(under)));
-    return (
-      warden.strikes.some((one) => isComing(one) && isThreat(one)) ||
-      warden.attacks.some((attack) => !attack.result && isComing(attack))
-    );
+      (kind === 'slam' && !this.willParry(id)) ||
+      (kind === 'breath' && this.willParry(id)) ||
+      (kind === 'pillars' && !(under && arena.isCovered(under)));
+    if (warden.strikes.some((one) => isSoon(one.landsAt) && isThreat(one))) return true;
+    // A wind does its harm from when it begins to blow.
+    const blowsAt = ({ landsAt }: Strike) => landsAt - steps(gale.blows);
+    if (warden.strikes.some((one) => one.kind === 'gale' && isSoon(blowsAt(one)))) return true;
+
+    // Fire or a wind that is not far off is worth more than a swipe.
+    const wait = steps(tuning.roles.tank.skillWait);
+    const isNeeded =
+      this.fight.untilBigAttack('breath') + steps(breath.warning) <= wait ||
+      this.fight.untilBigAttack('gale') + steps(gale.warning - gale.blows) <= wait ||
+      warden.strikes.some((one) => (one.kind === 'breath' ? time < one.landsAt : one.kind === 'gale' && time < blowsAt(one)));
+    return !isNeeded && warden.attacks.some((attack) => !attack.result && isSoon(attack.landsAt));
   }
 
   /** The DPS keeps it for the next opening, if that is not far off. */
@@ -446,14 +523,17 @@ export class StandIn {
     return isWorthIt && !this.isOpeningNear(tuning.roles.dps.skillWait);
   }
 
-  /** Whether the tank may parry a Slam within `seconds` from now. */
+  /** Whether the tank may make the Warden reel within `seconds` from now. */
   private isOpeningNear(seconds: number): boolean {
     const { fight } = this;
     const { warden, time } = fight;
-    const slam = warden.strikes.find((one) => one.kind === 'slam');
     // The news of a parry takes a moment too.
-    const isUnderWay = slam && time <= slam.landsAt + 2 * REACTION;
-    const landsIn = fight.untilBigAttack('slam') + steps(tuning.warden.slam.warning);
+    const isUnderWay = warden.strikes.some(
+      ({ kind, landsAt }) => TURNED.includes(kind) && time <= landsAt + 2 * REACTION,
+    );
+    const landsIn = Math.min(
+      ...TURNED.map((kind) => fight.untilBigAttack(kind) + steps(tuning.warden[kind].warning)),
+    );
     return this.isThere('tank') && (isUnderWay || landsIn < steps(seconds));
   }
 
@@ -482,4 +562,24 @@ export class StandIn {
     if (!plans.has(attack)) plans.set(attack, this.fight.warden.random() < chance);
     return plans.get(attack)!;
   }
+}
+
+/** Gives each of some people one of some places, so that their ways together are as short as they can be. `ways` has a row for each of them. */
+function shareOut(ways: number[][]): (number | undefined)[] {
+  const best = (from: number, taken: number[]): { length: number; places: (number | undefined)[] } => {
+    const way = ways[from];
+    if (!way) return { length: 0, places: [] };
+    const open = way.flatMap((length, place) => (taken.includes(place) ? [] : [{ length, place }]));
+    const choices = open.map(({ length, place }) => {
+      const rest = best(from + 1, [...taken, place]);
+      return { length: length + rest.length, places: [place, ...rest.places] };
+    });
+    // With more people than places, somebody goes without.
+    if (ways.length - from > open.length) {
+      const rest = best(from + 1, taken);
+      choices.push({ length: rest.length, places: [undefined, ...rest.places] });
+    }
+    return choices.sort((a, b) => a.length - b.length)[0]!;
+  };
+  return best(0, []).places;
 }

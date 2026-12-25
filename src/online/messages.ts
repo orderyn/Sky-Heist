@@ -1,9 +1,10 @@
-import { type Cell, type Hole, ISLANDS, type Loss, type Stone } from '../sim/arena';
+import { type Cell, type Fire, type Hole, ISLANDS, type Loss, type Stone } from '../sim/arena';
+import { type Boss, BOSSES, mostPhases } from '../sim/bosses';
 import type { Break, Circle, Outcome, PlayedBy, WeakSpot } from '../sim/fight';
 import type { PlayerState } from '../sim/player';
 import type { Report } from '../sim/report';
 import { TEAM_SIZE } from '../sim/roles';
-import type { Attack, Strike } from '../sim/warden';
+import { type Attack, type Strike, STRIKES } from '../sim/warden';
 import { tuning } from '../tuning';
 import {
   attempt,
@@ -43,9 +44,16 @@ export interface RolePick {
   seat: number;
 }
 
+/** The boss a player wants to fight next. It counts for the whole team, and the latest one wins. */
+export interface BossPick {
+  number: number;
+  boss: Boss;
+}
+
 export interface PlayerUpdate {
   name: string;
   pick: RolePick;
+  bossPick: BossPick;
   /** The room they last heard from, or 0. What they say about rounds and times goes for that one. */
   room: number;
   /** The round their screen is showing. */
@@ -74,6 +82,8 @@ export interface MemberUpdate {
   /** The seat of the role they have, and the number of the last pick that arrived. */
   seat: number;
   picked: number;
+  /** The number of the last boss they picked. */
+  bossPicked: number;
   wants: number;
   away: boolean;
   cutOff: boolean;
@@ -104,6 +114,9 @@ export interface RoomUpdate {
   room: number;
   /** Where the shared clock was when this was sent, in steps. */
   time: number;
+  /** Who the team fights or has just fought, and who comes next. */
+  boss: Boss;
+  nextBoss: Boss;
   /** The round being fought, or the last one that was. */
   round: number;
   outcome: Outcome;
@@ -127,10 +140,12 @@ export interface RoomUpdate {
   /** The ground that has fallen or is about to, for a while and for good. */
   holes: Hole[];
   losses: Loss[];
+  /** The ground that burns or is about to. */
+  fires: Fire[];
   /** The pillars and the hand. */
   stones: Stone[];
-  /** How many Slams have landed, and how many of them the tank parried. */
-  slams: { parried: number; total: number };
+  /** How many Slams and breaths there have been, and how many of them the tank stood up to. */
+  openings: { won: number; total: number };
   circles: Circle[];
   lastBreak?: Break;
   weakSpot?: WeakSpot;
@@ -216,8 +231,9 @@ const readState: Check<PlayerState> = (value) => {
   };
 };
 
-const strikeKind = oneOf('slam', 'mark', 'pillars', 'grasp', 'skyfall');
-const attackKind = oneOf('swipe', 'rock', 'slam', 'mark', 'pillars', 'grasp', 'skyfall');
+const strikeKind = oneOf(...STRIKES);
+const attackKind = oneOf('swipe', 'rock', ...STRIKES);
+const boss = oneOf(...BOSSES);
 const attackResult = oneOf('hurt', 'parried', 'blocked', 'avoided');
 const seat = whole(0, TEAM_SIZE - 1);
 const place = number(-1000, 1000);
@@ -268,6 +284,7 @@ export const MOST_REPORTS = 20;
 const playerUpdate = shape<PlayerUpdate>({
   name: text(100),
   pick: shape<RolePick>({ number: count, seat }),
+  bossPick: shape<BossPick>({ number: count, boss }),
   room: count,
   round: count,
   wants: count,
@@ -299,7 +316,8 @@ const strikeRow = row<Omit<Strike, 'lost'>>({
   share: optional(number(0, 1000)),
 });
 const holeRow = row<Hole>({ id: count, ...cell, fallsAt: count, growsAt: count });
-const lossRow = row<Loss>({ island: optional(whole(0, ISLANDS.length - 1)), fallsAt: count });
+const fireRow = row<Fire>({ id: count, ...cell, startsAt: count, endsAt: count });
+const lossRow = row<Loss>({ ring: optional(whole(0, tuning.island.lastRing)), island: optional(whole(0, ISLANDS.length - 1)), fallsAt: count });
 const stoneRow = row<Stone>({
   id: count,
   kind: oneOf('pillar', 'hand'),
@@ -316,6 +334,7 @@ const memberRow = row<MemberUpdate>({
   name: text(100),
   seat,
   picked: count,
+  bossPicked: count,
   wants: count,
   away: flag,
   cutOff: flag,
@@ -343,10 +362,12 @@ const readFighters: Check<FighterUpdate[]> = (value) => {
 const roomUpdate = shape<RoomUpdate>({
   room: count,
   time: count,
+  boss,
+  nextBoss: boss,
   round: count,
   outcome: oneOf('waiting', 'fighting', 'won', 'lost'),
   duration: count,
-  phase: whole(0, tuning.phases.length - 1),
+  phase: whole(0, mostPhases() - 1),
   clock: count,
   changesUntil: optional(count),
   warden: shape({
@@ -361,8 +382,9 @@ const roomUpdate = shape<RoomUpdate>({
   strikes: list(strikeRow.read, 20),
   holes: list(holeRow.read, 50),
   losses: list(lossRow.read, ISLANDS.length + 1),
+  fires: list(fireRow.read, 50),
   stones: list(stoneRow.read, MOST_STONES),
-  slams: shape({ parried: count, total: count }),
+  openings: shape({ won: count, total: count }),
   circles: list(circleRow.read, 10),
   lastBreak: optional(shape<Break>({ id: count, seat, target: count, damage: count })),
   weakSpot: optional(shape<WeakSpot>({ target: count, until: count })),
@@ -389,6 +411,7 @@ export const packRoomUpdate = (update: RoomUpdate): object => ({
   ),
   holes: update.holes.map(holeRow.pack),
   losses: update.losses.map(lossRow.pack),
+  fires: update.fires.map(fireRow.pack),
   stones: update.stones.map((stone) => stoneRow.pack({ ...stone, health: round(stone.health, 1) })),
   circles: update.circles.map((circle) =>
     circleRow.pack({ ...circle, x: round(circle.x, 2), z: round(circle.z, 2) }),

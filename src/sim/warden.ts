@@ -12,11 +12,13 @@ import {
   tilesApart,
   worldToGrid,
 } from './arena';
+import type { Boss } from './bosses';
 import { countDown, inPlay, type PlayerState } from './player';
 import { roleIn, ROLES, TEAM_SIZE } from './roles';
 
 /** The Warden's big attacks, which hit the ground and everyone who stands there. */
-export type StrikeKind = 'slam' | 'mark' | 'pillars' | 'grasp' | 'skyfall';
+export const STRIKES = ['slam', 'mark', 'pillars', 'grasp', 'skyfall', 'breath', 'meteor', 'quake', 'gale'] as const;
+export type StrikeKind = (typeof STRIKES)[number];
 export type AttackKind = 'swipe' | 'rock' | StrikeKind;
 /** `hurt` is also for a player whom the hand has caught, and `blocked` for a hit that a Bulwark took. */
 export type AttackResult = 'hurt' | 'parried' | 'blocked' | 'avoided';
@@ -49,7 +51,7 @@ export interface Strike extends Cell {
   landsAt: number;
   /** How it ended for the player in each seat, whose own computer decides that. */
   results: (AttackResult | undefined)[];
-  /** What a Skyfall took from each of those it hit, once everyone has said where they were. */
+  /** What a Skyfall took from each of those it hit, or a burning rock from everyone if nobody stood there, once all have said where they were. */
   share?: number;
 }
 
@@ -65,8 +67,9 @@ export interface Phase {
   /** Every round takes this long. */
   round: number;
   bigAttacks: BigAttack[];
-  /** The ground splits into three islands before this phase. */
+  /** The ground splits into three islands before this phase, or loses its outermost ring. */
   splits?: boolean;
+  sheds?: boolean;
 }
 
 /**
@@ -94,6 +97,7 @@ export interface Target {
 
 /** The boss. It turns on the spot in the middle of the island. */
 export interface Warden {
+  readonly boss: Boss;
   health: number;
   fullHealth: number;
   /** The sub-DPS adds cracks, and the DPS's Breaker shatters them. */
@@ -102,7 +106,7 @@ export interface Warden {
   heading: number;
   attacks: Attack[];
   strikes: Strike[];
-  /** The last step on which it reels, once the tank has parried a Slam. */
+  /** The last step on which it reels, once the tank has parried a Slam or blocked its breath. */
   reelsUntil?: number;
   /** Until when it looks at the tank, whoever else is near. */
   heldUntil: number;
@@ -117,8 +121,9 @@ export interface Warden {
   random: () => number;
 }
 
-export function createWarden(health: number, facing: Point, random: () => number): Warden {
+export function createWarden(health: number, facing: Point, random: () => number, boss: Boss = 'warden'): Warden {
   return {
+    boss,
     health,
     fullHealth: health,
     cracks: 0,
@@ -136,6 +141,10 @@ export function createWarden(health: number, facing: Point, random: () => number
 export const isReeling = ({ reelsUntil = -Infinity }: { reelsUntil?: number }, time: number) =>
   time <= reelsUntil;
 
+/** Whether an answer of the tank to a big attack makes the Warden reel. */
+export const isOpening = (kind: AttackKind, result: AttackResult) =>
+  (kind === 'slam' && result === 'parried') || (kind === 'breath' && result === 'blocked');
+
 /** Distance from the edge of the Warden's body. */
 export const distanceFromWarden = ({ x, z }: Point) => Math.hypot(x, z) - tuning.warden.radius;
 
@@ -146,12 +155,39 @@ export const swipeReaches = (position: Point) =>
 export const isBehind = ({ x, z }: Point, heading: number) =>
   Math.cos(Math.atan2(z, x) - heading) <= -Math.cos(radians(tuning.behind.arc));
 
-/** Whether a tile is one of the red ones of a big attack. */
+/** How far the outer edge of the island is from the middle. */
+const EDGE = (tuning.island.lastRing + 0.6) * tuning.tile.width;
+
+/** How far from the middle a wave that arrives at the edge on step `landsAt` has got. Before it sets off, that is less than nothing. */
+export const waveAt = (landsAt: number, time: number) => EDGE - (landsAt - time) * STEP * tuning.warden.quake.speed;
+
+/** The step on which that wave sets off from the feet of the Warden. */
+export const waveLeaves = (landsAt: number) =>
+  landsAt - steps((EDGE - tuning.warden.radius) / tuning.warden.quake.speed);
+
+/** Whether the wind of a Gale blows, which ends on step `landsAt`. */
+export const isBlowing = (landsAt: number, time: number) =>
+  time <= landsAt && time > landsAt - steps(tuning.warden.gale.blows);
+
+/** Whether an attack has got to someone in this place. A wave takes a while to get there, and everything else hits at once. */
+export const hasArrived = ({ kind, landsAt }: Pick<Attack, 'kind' | 'landsAt'>, { x, z }: Point, time: number) =>
+  time >= landsAt || (kind === 'quake' && waveAt(landsAt, time) >= Math.hypot(x, z));
+
+/** Whether a tile is one of the red ones of a big attack. A wave and the wind go everywhere, so they have none. */
 export function isRed(tile: Cell, strike: Cell & { kind: StrikeKind }, arena: Arena): boolean {
   switch (strike.kind) {
     case 'slam':
     case 'mark':
+    case 'meteor':
       return tilesApart(tile, strike) <= tuning.warden[strike.kind].rings;
+    case 'breath': {
+      const [here, ahead] = [gridToWorld(tile.q, tile.r), gridToWorld(strike.q, strike.r)];
+      const off = turnBetween(Math.atan2(ahead.z, ahead.x), Math.atan2(here.z, here.x));
+      return Math.abs(off) <= radians(tuning.warden.breath.arc);
+    }
+    case 'quake':
+    case 'gale':
+      return false;
     case 'pillars':
       return !arena.isCovered(tile);
     case 'grasp':
@@ -275,7 +311,25 @@ export function startStrike(kind: StrikeKind, warden: Warden, targets: Target[],
     case 'skyfall': {
       const island = islandAhead(warden.heading, arena);
       if (island !== undefined) add(ISLANDS[island]!);
+      return;
     }
+    case 'breath':
+      add(cellAhead(warden.heading, tuning.island.lastRing));
+      return;
+    case 'meteor':
+      // One for each, all around the Warden, and none of them right in front of it.
+      for (const [i] of targets.entries()) {
+        const angle = (2 * Math.PI * (i + 0.5)) / targets.length;
+        add(cellAhead(warden.heading + angle, tuning.warden.meteor.ring));
+      }
+      return;
+    case 'quake': {
+      const { waves, apart } = tuning.warden.quake;
+      for (let i = 0; i < waves; i++) add({ q: 0, r: 0 }).landsAt += steps(i * apart);
+      return;
+    }
+    case 'gale':
+      add({ q: 0, r: 0 });
   }
 }
 
@@ -297,17 +351,18 @@ export function directWarden(warden: Warden, targets: Target[], time: number, la
   const { warning, notice, spacing, turnPerSecond, swipe, rock, pillars } = tuning.warden;
 
   const struck = warden.strikes.filter(({ landsAt }) => time <= landsAt);
-  const ahead = struck.find(({ kind }) => kind === 'slam' || kind === 'skyfall');
+  const ahead = struck.find(({ kind }) => kind === 'slam' || kind === 'skyfall' || kind === 'breath');
   const { x, z } = ahead ? gridToWorld(ahead.q, ahead.r) : watched.position;
   const off = turnBetween(warden.heading, Math.atan2(z, x));
   const most = radians(turnPerSecond) * STEP;
   warden.heading += Math.max(-most, Math.min(most, off));
 
-  // Everyone has enough to do during a big attack, except for the time in which they look for cover.
-  const calmFrom = Math.min(
-    landBy,
-    ...struck.map(({ kind, landsAt }) => (kind === 'pillars' ? landsAt - steps(pillars.calm) : -Infinity)),
-  );
+  // Everyone has enough to do during a big attack, except while they look for cover or run against the wind.
+  const calmFor = ({ kind, landsAt }: Strike) => {
+    if (kind === 'gale') return Infinity;
+    return kind === 'pillars' ? landsAt - steps(pillars.calm) : -Infinity;
+  };
+  const calmFrom = Math.min(landBy, ...struck.map(calmFor));
   const start = (kind: AttackKind, target: number, windUp: number) => {
     const startsAt = time + steps(notice);
     const landsAt = startsAt + steps(windUp + warning);

@@ -3,10 +3,11 @@ import { type Ping, placeOf } from '../online/pings';
 import type { Session, SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
 import type { Stone } from '../sim/arena';
+import type { Boss } from '../sim/bosses';
 import { WARDEN } from '../sim/combat';
 import { middleOf } from '../sim/fight';
 import { fullHealth, roleIn } from '../sim/roles';
-import { hits } from '../sim/warden';
+import { hits, type StrikeKind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import { callFor } from './calls';
 import { fillList, find, part, setBar, setIcon, setText } from './dom';
@@ -16,7 +17,7 @@ import { SmallMap } from './map';
 import type { Move } from './moves';
 import { LEAST_LAG, phaseOf } from './results';
 import type { Spot } from './scene';
-import { mention, nameOf, namesOf, ROLE_NAMES, SKILL_KEYS, SKILL_NAMES } from './words';
+import { BOSS_TEXTS, mention, nameOf, namesOf, ROLE_NAMES, SKILL_KEYS, SKILL_NAMES } from './words';
 
 /** Gives the place on screen that is `height` metres above somewhere, or where the name of a player goes who stands there. */
 type TagSpot = (at: Place, height?: number) => Spot;
@@ -35,15 +36,26 @@ export class Hud {
   private readonly note = find('note');
   private readonly map = new SmallMap(find<HTMLCanvasElement>('map'));
   private readonly hints = new Hints();
+  /** Whose name and phases the health bar shows. */
+  private boss: Boss | undefined;
 
   constructor() {
     setText(find('weak'), `+${tuning.weakSpot.bonus * 100}% damage`);
     find('aim').style.top = `${tuning.camera.aimHeight * 100}%`;
-    // Marks on the Warden's health show where the next phases begin.
-    for (const { until } of tuning.phases.filter((phase) => phase.until > 0)) {
+  }
+
+  private meet(boss: Boss): void {
+    if (boss === this.boss) return;
+    this.boss = boss;
+    setText(find('warden-name'), `The ${BOSS_TEXTS[boss].name}`);
+    // Marks on its health show where the next phases begin.
+    const bar = find('warden-health');
+    for (const mark of bar.querySelectorAll('.mark')) mark.remove();
+    for (const { until } of tuning.bosses[boss].phases.filter((phase) => phase.until > 0)) {
       const mark = document.createElement('i');
+      mark.className = 'mark';
       mark.style.left = `${until * 100}%`;
-      find('warden-health').append(mark);
+      bar.append(mark);
     }
   }
 
@@ -53,13 +65,14 @@ export class Hud {
 
   /** `turn` is the angle that the player looks along. */
   draw(session: Session, turn: number, tagSpot: TagSpot, elapsed: number): void {
-    const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn, weakSpot } = session;
+    const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn, weakSpot, boss } = session;
+    this.meet(boss);
     const { health, fullHealth: full } = room?.warden ?? { health: 1, fullHealth: 1 };
     setBar(find('warden-health'), health, full);
     find('warden').classList.toggle('shielded', isShielded);
     find('warden').classList.toggle('weak', weakSpot === WARDEN);
     drawCracks(find('cracks'), cracks);
-    setText(find('phase'), `Phase ${phaseOf(phase)}`);
+    setText(find('phase'), `Phase ${phaseOf(phase, boss)}`);
 
     const { role } = player;
     const most = fullHealth(seat);
@@ -143,7 +156,7 @@ export class Hud {
       this.showBlow(event.damage, tagSpot({ ...at, y: 0 }, stone ? 0.6 * ABOVE[stone.kind] : CHEST));
     }
     if (event.type === 'shared' && (event.seats.includes(seat) || event.seats.length === 0)) {
-      this.say(aboutShare(event.seats.length, Math.round(event.share)), '', 2600);
+      this.say(aboutShare(event.kind, event.seats.length, Math.round(event.share)), '', 2600);
       if (event.seats.length === 0 && player.health > 0) this.flashRed();
     }
     if (mine || event.type === 'began') this.hints.react(event);
@@ -306,7 +319,7 @@ function putAtEdge(sign: HTMLElement, spot: Spot): void {
 
 /** What somebody means who points at something. */
 function meaningOf({ target, about }: Ping, figures: Figure[], stone: Stone | undefined): string {
-  if (target === WARDEN) return 'attack the Warden';
+  if (target === WARDEN) return 'attack the boss';
   if (stone) return stone.kind === 'hand' ? 'break the hand' : 'this pillar';
   const mate = figures.find(({ seat }) => seat === about);
   if (!mate) return 'here';
@@ -327,8 +340,9 @@ function putAbove(sign: HTMLElement, { x, y, inView }: Spot, top = 0): void {
   if (inView) sign.style.translate = `calc(${x}px - 50%) max(${top}px, ${y}px - 100%)`;
 }
 
-function aboutShare(count: number, share: number): string {
-  if (count === 0) return `Nobody was there\n${share} damage for everyone`;
+function aboutShare(kind: StrikeKind, count: number, share: number): string {
+  const missed = kind === 'meteor' ? 'Nobody caught a rock' : 'Nobody was there';
+  if (count === 0) return `${missed}\n${share} damage for everyone`;
   if (count === 1) return `You took it alone\n${share} damage`;
   return `Shared by ${count}\n${share} damage each`;
 }

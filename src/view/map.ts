@@ -1,10 +1,10 @@
 import { placeOf } from '../online/pings';
 import type { Session } from '../online/session';
 import type { Figure } from '../online/teammate';
-import { isInHole, type Point } from '../sim/arena';
+import { isInHole, isPartOf, type Point } from '../sim/arena';
 import { middleOf } from '../sim/fight';
 import { type Role, ROLES, roleIn } from '../sim/roles';
-import { isRed } from '../sim/warden';
+import { isRed, waveAt } from '../sim/warden';
 import { tuning } from '../tuning';
 
 /** The island from its middle to the edge of the map, in metres. */
@@ -17,6 +17,8 @@ const COLORS = {
   ground: '#a9c795',
   red: '#ff4f40',
   breaking: '#8d4a35',
+  burning: '#ff9d2e',
+  wave: '#ffffff',
   edge: '#2a3a2c',
   warden: '#3b3a40',
   eyes: '#ffb347',
@@ -85,14 +87,16 @@ export class SmallMap {
     const red = strikes.filter(({ startsAt, landsAt, lost }) => startsAt <= time && time < landsAt && !lost);
     const breaking = arena.holes.filter(({ fallsAt }) => time < fallsAt);
     const losing = arena.losses.filter(({ fallsAt }) => time < fallsAt);
-    const paths = { ground: new Path2D(), red: new Path2D(), breaking: new Path2D() };
+    const paths = { ground: new Path2D(), red: new Path2D(), breaking: new Path2D(), burning: new Path2D() };
     for (const tile of arena.tiles) {
       if (!arena.standing(tile.q, tile.r)) continue;
       const kind = red.some((strike) => isRed(tile, strike, arena))
         ? 'red'
-        : breaking.some((hole) => isInHole(tile, hole)) || losing.some(({ island }) => island === tile.island)
+        : breaking.some((hole) => isInHole(tile, hole)) || losing.some((loss) => isPartOf(tile, loss))
           ? 'breaking'
-          : 'ground';
+          : arena.isBurning(tile)
+            ? 'burning'
+            : 'ground';
       for (let i = 0; i < 6; i++) {
         const angle = ((i + 0.5) * Math.PI) / 3;
         const [x, z] = [tile.x + Math.cos(angle) * CORNER, tile.z + Math.sin(angle) * CORNER];
@@ -103,11 +107,17 @@ export class SmallMap {
     }
     context.lineWidth = 0.16;
     context.strokeStyle = COLORS.edge;
-    for (const kind of ['ground', 'breaking', 'red'] as const) {
+    for (const kind of ['ground', 'burning', 'breaking', 'red'] as const) {
       context.fillStyle = COLORS[kind];
       context.fill(paths[kind]);
       context.stroke(paths[kind]);
     }
+    for (const { kind, landsAt } of red) {
+      const far = waveAt(landsAt, time);
+      if (kind === 'quake' && far > tuning.warden.radius) this.ring(0, 0, far, COLORS.wave, 0.7);
+    }
+    context.lineWidth = 0.16;
+    context.strokeStyle = COLORS.edge;
     context.fillStyle = COLORS.mend;
     for (const { x, z } of circles) this.disc(x, z, tuning.mend.radius);
     for (const stone of arena.standingStones) {

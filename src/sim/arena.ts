@@ -14,7 +14,9 @@ export interface Cell {
 }
 
 export interface Tile extends Cell, Point {
-  /** Which of the three islands of the last phase it is part of. The tiles between them have none. */
+  /** How many tiles it is from the middle. */
+  ring: number;
+  /** Which of the three islands it is part of once the ground has split. The tiles between them have none. */
   island?: number;
 }
 
@@ -28,8 +30,16 @@ export interface Hole extends Cell {
   growsAt: number;
 }
 
-/** Ground that falls for good: one of the three islands, or all the tiles between them. */
+/** A patch of ground that burns for a while. Its `id` is that of the big attack that lit it. */
+export interface Fire extends Cell {
+  id: number;
+  startsAt: number;
+  endsAt: number;
+}
+
+/** Ground that falls for good: everything from one `ring` on out, one of the three islands, or all the tiles between them. */
 export interface Loss {
+  ring?: number;
   island?: number;
   fallsAt: number;
 }
@@ -120,8 +130,12 @@ export function startingPlace(seat: number): Point {
   return gridToWorld(q, r);
 }
 
-/** Whether a tile is part of the patch that falls away in a hole. */
-export const isInHole = (cell: Cell, hole: Hole) => tilesApart(cell, hole) <= tuning.patch.rings;
+/** Whether a tile is part of the patch that falls away in a hole, or that burns. */
+export const isInHole = (cell: Cell, hole: Cell) => tilesApart(cell, hole) <= tuning.patch.rings;
+
+/** Whether a tile is part of the ground that falls for good. */
+export const isPartOf = (tile: Tile, { ring, island }: Pick<Loss, 'ring' | 'island'>) =>
+  ring === undefined ? island === tile.island : tile.ring >= ring;
 
 /** The tile in the middle of each of the three islands. They lie at 0, 120 and 240 degrees. */
 export const ISLANDS: readonly Cell[] = [
@@ -164,6 +178,8 @@ export class Arena {
   holes: Hole[] = [];
   /** The ground that has fallen for good or is about to. */
   losses: Loss[] = [];
+  /** The patches that burn or are about to. */
+  fires: Fire[] = [];
   /** The pillars and the hand, also for a moment after they are gone. */
   stones: Stone[] = [];
   /** The step on the fight's clock at which to look at the ground. */
@@ -185,7 +201,7 @@ export class Arena {
         const ring = ringOf({ q, r });
         const isTile = ring >= firstRing && ring <= lastRing;
         const island = islandOf({ q, r });
-        const tile = { q, r, ...gridToWorld(q, r), ...(island !== undefined && { island }) };
+        const tile = { q, r, ring, ...gridToWorld(q, r), ...(island !== undefined && { island }) };
         this.places.push(isTile ? tile : undefined);
       }
     }
@@ -203,8 +219,8 @@ export class Arena {
     if (Math.abs(q) > lastRing || Math.abs(r) > lastRing) return undefined;
     const tile = this.places[(q + lastRing) * (2 * lastRing + 1) + r + lastRing];
     if (!tile) return undefined;
-    for (const { island, fallsAt } of this.losses) {
-      if (fallsAt <= time && island === tile.island) return undefined;
+    for (const loss of this.losses) {
+      if (loss.fallsAt <= time && isPartOf(tile, loss)) return undefined;
     }
     for (const hole of this.holes) {
       if (hole.fallsAt <= time && time < hole.growsAt && isInHole(tile, hole)) return undefined;
@@ -215,9 +231,15 @@ export class Arena {
   /** Whether a tile has fallen or is about to. */
   isFalling(tile: Tile): boolean {
     return (
-      this.losses.some(({ island }) => island === tile.island) ||
+      this.losses.some((loss) => isPartOf(tile, loss)) ||
       this.holes.some((hole) => this.time < hole.growsAt && isInHole(tile, hole))
     );
+  }
+
+  /** Whether a tile burns right now. */
+  isBurning(cell: Cell): boolean {
+    const { time } = this;
+    return this.fires.some((fire) => fire.startsAt <= time && time < fire.endsAt && isInHole(cell, fire));
   }
 
   /** Whether an island has not fallen for good, however many holes it has. */

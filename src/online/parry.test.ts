@@ -4,8 +4,8 @@ import { tuning } from '../tuning';
 import { type Act, type Connection, Network, parryLikeAPerson } from './network';
 
 // Nobody loses health here, so that one fight can go on for long.
-tuning.warden.health = 1e9;
-tuning.phases = [{ until: 0, round: 34.5, bigAttacks: [{ kind: 'slam', at: 8 }] }];
+tuning.bosses.warden.health = 1e9;
+tuning.bosses.warden.phases = [{ until: 0, round: 34.5, bigAttacks: [{ kind: 'slam', at: 8 }] }];
 for (const kind of ['swipe', 'rock', 'slam'] as const) tuning.warden[kind].damage = 0;
 // The tank gets the most swipes, but the others have the least time to parry.
 tuning.roles.tank.parryWindow = tuning.roles.dps.parryWindow;
@@ -43,7 +43,7 @@ function fightOn(connection: Connection) {
   const { tally, room } = player.session;
   const { swipe, rock } = tally;
   const hits = swipe.total + rock.total;
-  return { share: (swipe.parried + rock.parried) / hits, hits, latest, slams: room!.slams };
+  return { share: (swipe.parried + rock.parried) / hits, hits, latest, slams: room!.openings };
 }
 
 describe('parrying over a network', () => {
@@ -62,7 +62,7 @@ describe('parrying over a network', () => {
     expect(Math.abs(share - without.share)).toBeLessThan(0.05);
     // The same goes for the Slams, of which there are far fewer.
     expect(slams.total).toBeGreaterThan(30);
-    expect(Math.abs(slams.parried - without.slams.parried)).toBeLessThan(0.2 * slams.total);
+    expect(Math.abs(slams.won - without.slams.won)).toBeLessThan(0.2 * slams.total);
     // Every attack is known before its ring starts to close, so nobody loses any of the warning.
     if (!connection.loss) expect(latest).toBeLessThanOrEqual(0);
   });

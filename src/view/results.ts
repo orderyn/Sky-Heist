@@ -1,19 +1,15 @@
-import type { Session, Tally } from '../online/session';
+import type { Session } from '../online/session';
+import type { Boss } from '../sim/bosses';
 import { STEP, tuning } from '../tuning';
 import { find, setText } from './dom';
-
-type Count = Tally[keyof Tally];
 
 /** Lag shorter than this is not worth a mention, in ms. */
 export const LEAST_LAG = 5;
 
-const parriedOf = ({ parried, total }: Count) => `${parried} of ${total}`;
-export const phaseOf = (phase: number) => `${phase + 1} of ${tuning.phases.length}`;
+export const phaseOf = (phase: number, boss: Boss) => `${phase + 1} of ${tuning.bosses[boss].phases.length}`;
 
-const withShare = (count: Count) =>
-  count.total === 0
-    ? 'None came'
-    : `${parriedOf(count)} (${Math.round((count.parried / count.total) * 100)}%)`;
+const withShare = (count: number, total: number) =>
+  total === 0 ? 'None came' : `${count} of ${total} (${Math.round((count / total) * 100)}%)`;
 
 /** Fills in the last row of a table, or hides it when there is next to no lag. */
 export function drawLag(table: HTMLElement, lag: number): void {
@@ -28,10 +24,10 @@ export function drawResults({ room, tally, lag }: Session): void {
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const left = (room.warden.health / room.warden.fullHealth) * 100;
   setText(find('result-time'), time);
-  setText(find('result-swipes'), withShare(tally.swipe));
-  setText(find('result-rocks'), withShare(tally.rock));
-  setText(find('result-slams'), withShare(room.slams));
-  setText(find('result-phase'), phaseOf(room.phase));
+  setText(find('result-swipes'), withShare(tally.swipe.parried, tally.swipe.total));
+  setText(find('result-rocks'), withShare(tally.rock.parried, tally.rock.total));
+  setText(find('result-openings'), withShare(room.openings.won, room.openings.total));
+  setText(find('result-phase'), phaseOf(room.phase, room.boss));
   setText(find('result-warden'), `${Math.max(1, Math.round(left))}%`);
   const table = find('results');
   table.classList.toggle('with-warden', left > 0);

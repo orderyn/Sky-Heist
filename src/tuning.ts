@@ -1,3 +1,4 @@
+import type { Boss } from './sim/bosses';
 import type { Phase } from './sim/warden';
 
 /**
@@ -16,6 +17,9 @@ export const tuning = {
 
   /** Ground falls away one patch at a time: a tile and this many rings around it. */
   patch: { rings: 1, growsBackAfter: 20 },
+
+  /** Ground that burns, also in patches, hurts whoever stands on it. It goes out after a while, or under a Mend. */
+  fire: { damagePerSecond: 14, lasts: 11 },
 
   run: { speed: 7, groundAcceleration: 70, airAcceleration: 40 },
 
@@ -109,8 +113,8 @@ export const tuning = {
     damage: 30,
   },
 
+  /** What all the bosses have in common, and every big attack that one of them can have. */
   warden: {
-    health: 40_000,
     radius: 2.8,
     turnPerSecond: 120,
     /** It looks at the tank for this long after each of their hits. */
@@ -179,52 +183,140 @@ export const tuning = {
     },
     /** A rock falls on a whole island. Everyone there shares the damage. If nobody is there, everyone takes `missed`. */
     skyfall: { shared: 240, missed: 80, warning: 6, fallsAfter: 3 },
-    /** A Slam that the tank parries makes it reel. It does nothing then, and takes this much more damage. */
+    /**
+     * Fire in front of the Warden, as far as the edge and within `arc` of
+     * straight ahead. The ground burns behind it, unless the tank takes it on
+     * their Bulwark.
+     */
+    breath: { damage: 80, warning: 2.2, arc: 35, burnsAfter: 0.2 },
+    /**
+     * One burning rock for each of the team. Whoever stands where it lands
+     * takes the damage. If nobody does, it hurts everyone and the ground burns.
+     */
+    meteor: { damage: 25, missed: 35, warning: 5, rings: 1, ring: 4 },
+    /** Waves run over the ground from the Warden to the edge, where they arrive at the end of the warning. A jump clears one. */
+    quake: { damage: 35, warning: 3.4, speed: 9, waves: 2, apart: 1.3 },
+    /** A wind that pushes everyone away from the Warden for the last part of the warning. A Bulwark stops it. */
+    gale: { warning: 5.5, blows: 3.5, push: 4.4 },
+    /** A Slam that the tank parries makes it reel, and so does a breath that they block. It does nothing then, and takes this much more damage. */
     reeling: { duration: 4, bonus: 0.5 },
   },
 
   /**
-   * Each phase lasts until the Warden is down to `until` of its health. It goes
+   * Each phase lasts until the boss is down to `until` of its health. It goes
    * round and round, with the same big attacks every time: `at` is how many
    * seconds into a round each one starts. The clock for that stands still while
-   * pillars are left after their blast, and while a hand holds someone. The
-   * ground `splits` into three islands before the last phase.
+   * pillars are left after their blast, and while a hand holds someone. Before
+   * the last phase, the ground `splits` into three islands or `sheds` its
+   * outermost ring.
    */
-  phases: [
-    {
-      until: 0.7,
-      round: 34.5,
-      bigAttacks: [
-        { kind: 'slam', at: 8 },
-        { kind: 'mark', at: 22.5 },
+  bosses: {
+    warden: {
+      health: 40_000,
+      phases: [
+        {
+          until: 0.7,
+          round: 34.5,
+          bigAttacks: [
+            { kind: 'slam', at: 8 },
+            { kind: 'mark', at: 22.5 },
+          ],
+        },
+        {
+          until: 0.3,
+          round: 40.5,
+          bigAttacks: [
+            { kind: 'pillars', at: 4 },
+            { kind: 'grasp', at: 26 },
+            { kind: 'slam', at: 32 },
+          ],
+        },
+        {
+          until: 0,
+          splits: true,
+          round: 42.5,
+          bigAttacks: [
+            { kind: 'slam', at: 6 },
+            { kind: 'mark', at: 19.5 },
+            { kind: 'skyfall', at: 33.5 },
+          ],
+        },
       ],
     },
-    {
-      until: 0.3,
-      round: 40.5,
-      bigAttacks: [
-        { kind: 'pillars', at: 4 },
-        { kind: 'grasp', at: 26 },
-        { kind: 'slam', at: 32 },
+    ember: {
+      health: 44_000,
+      phases: [
+        {
+          until: 0.7,
+          round: 32,
+          bigAttacks: [
+            { kind: 'breath', at: 8 },
+            { kind: 'meteor', at: 20 },
+          ],
+        },
+        {
+          until: 0.35,
+          round: 44,
+          bigAttacks: [
+            { kind: 'pillars', at: 4 },
+            { kind: 'breath', at: 25 },
+            { kind: 'meteor', at: 35 },
+          ],
+        },
+        {
+          until: 0,
+          sheds: true,
+          round: 36,
+          bigAttacks: [
+            { kind: 'breath', at: 5 },
+            { kind: 'meteor', at: 14 },
+            { kind: 'breath', at: 25 },
+          ],
+        },
       ],
     },
-    {
-      until: 0,
-      splits: true,
-      round: 42.5,
-      bigAttacks: [
-        { kind: 'slam', at: 6 },
-        { kind: 'mark', at: 19.5 },
-        { kind: 'skyfall', at: 33.5 },
+    storm: {
+      health: 46_000,
+      phases: [
+        {
+          until: 0.7,
+          round: 38,
+          bigAttacks: [
+            { kind: 'quake', at: 7 },
+            { kind: 'slam', at: 17 },
+            { kind: 'mark', at: 28 },
+          ],
+        },
+        {
+          until: 0.35,
+          round: 44,
+          bigAttacks: [
+            { kind: 'gale', at: 5 },
+            { kind: 'grasp', at: 15 },
+            { kind: 'quake', at: 22 },
+            { kind: 'slam', at: 33 },
+          ],
+        },
+        {
+          until: 0,
+          splits: true,
+          round: 46,
+          bigAttacks: [
+            { kind: 'quake', at: 5 },
+            { kind: 'slam', at: 14 },
+            { kind: 'gale', at: 24 },
+            { kind: 'skyfall', at: 36 },
+          ],
+        },
       ],
     },
-  ] as Phase[],
+  } as Record<Boss, { health: number; phases: Phase[] }>,
 
   /** Between two phases, the ground changes for this long. The Warden does nothing then, and nobody can hurt it. */
   phaseChange: 5,
 
-  /** A stand-in parries this share of all hits, gets away from this share of all Grasps, and attacks for this share of the time. */
-  standIn: { parries: 0.5, dodges: 0.3, attacks: 0.48 },
+  /** A stand-in parries this share of all hits, gets away from this share of all Grasps, jumps over this share of all waves, and attacks for this share of the time. */
+  standIn: { parries: 0.5, dodges: 0.3, jumps: 0.7, attacks: 0.48 },
 
   online: {
     updatesPerSecond: 20,

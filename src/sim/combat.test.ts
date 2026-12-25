@@ -6,7 +6,7 @@ import { Duel } from './duel';
 import { createPlayer, standStill } from './player';
 import { ROLES } from './roles';
 
-const FULL = tuning.warden.health;
+const FULL = tuning.bosses.warden.health;
 
 const direction = (degrees: number): Point => ({
   x: Math.cos((degrees * Math.PI) / 180),

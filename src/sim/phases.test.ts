@@ -6,17 +6,17 @@ import { Duel } from './duel';
 import type { Fighter } from './fight';
 import type { Phase } from './warden';
 
-const FULL = tuning.warden.health;
+const FULL = tuning.bosses.warden.health;
 const CHANGE = steps(tuning.phaseChange);
 
 /** A player who is always in good health next to a Warden with this much of its own. */
 const duelAt = (share: number, role: 'tank' | 'dps' = 'tank') => {
   const duel = new Duel(1, role);
   duel.warden.health = share * FULL;
-  duel.fight.phase = tuning.phases.findIndex(({ until }) => share > until);
+  duel.fight.phase = tuning.bosses.warden.phases.findIndex(({ until }) => share > until);
   return duel;
 };
-const last = tuning.phases.length - 1;
+const last = tuning.bosses.warden.phases.length - 1;
 
 describe('the phases', () => {
   it('change when the Warden has 70% and 30% of its 40,000 health left', () => {
@@ -195,7 +195,7 @@ describe('Skyfall', () => {
   const skyfall = (...places: [number, number][]) => {
     const duel = new Duel(5, 'tank').calm();
     const { fight } = duel;
-    fight.phases = tuning.phases.map((phase): Phase => ({ ...phase, bigAttacks: [] }));
+    fight.phases = tuning.bosses.warden.phases.map((phase): Phase => ({ ...phase, bigAttacks: [] }));
     fight.phase = last;
     fight.arena.losses.push({ fallsAt: 0 });
     const roles = ['dps', 'subDps', 'healer'] as const;

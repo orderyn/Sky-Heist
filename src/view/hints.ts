@@ -25,10 +25,10 @@ const PAUSE = 1.2;
 const ENOUGH_RUNNING = 0.8;
 
 const TO_ATTACK: Record<Role, string> = {
-  tank: 'Get close to the Warden and hold to attack',
-  dps: 'Get close to the Warden and hold to attack',
-  subDps: 'Aim at the Warden and hold to shoot',
-  healer: 'Aim at the Warden and hold. Every hit also heals',
+  tank: 'Get close to the boss and hold to attack',
+  dps: 'Get close to the boss and hold to attack',
+  subDps: 'Aim at the boss and hold to shoot',
+  healer: 'Aim at the boss and hold. Every hit also heals',
 };
 const TO_USE_SKILL: Record<Role, string> = {
   tank: 'raise a shield for everyone behind you',
@@ -37,13 +37,13 @@ const TO_USE_SKILL: Record<Role, string> = {
   healer: 'heal everyone in a circle',
 };
 const TO_USE_SECOND: Record<Role, string> = {
-  tank: 'hit the Warden from afar, and keep it on you',
+  tank: 'hit the boss from afar, and keep it on you',
   dps: 'attack faster for a few seconds',
   subDps: 'your target takes more damage from everyone',
   healer: 'protect the whole team from the next hits',
 };
 
-type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena'>;
+type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena' | 'strikes'>;
 
 /** Teaches a new player the keys, one at a time and only until they have used each of them. */
 export class Hints {
@@ -107,7 +107,7 @@ export class Hints {
   }
 }
 
-function isUseful(lesson: Lesson, { me, fighting, room, arena }: Situation): boolean {
+function isUseful(lesson: Lesson, { me, fighting, room, arena, strikes }: Situation): boolean {
   switch (lesson) {
     case 'attack':
       return fighting;
@@ -115,9 +115,9 @@ function isUseful(lesson: Lesson, { me, fighting, room, arena }: Situation): boo
       return fighting && me.state.skillCooldown === 0;
     case 'second':
       return fighting && me.state.secondCooldown === 0;
-    // There is nothing to jump over while the ground is whole.
+    // There is nothing to jump over while the ground is whole and no wave comes.
     case 'jump':
-      return arena.holes.length + arena.losses.length > 0;
+      return arena.holes.length + arena.losses.length > 0 || strikes.some(({ kind }) => kind === 'quake');
     case 'ping':
       return room !== undefined && room.members.length > 1;
     default:
@@ -138,7 +138,7 @@ function hintFor(lesson: Lesson, role: Role): Hint {
     case 'second':
       return { keys: [SKILL_KEYS[1]], text: `${SKILL_NAMES[role][1]}: ${TO_USE_SECOND[role]}` };
     case 'jump':
-      return { keys: ['Space'], text: 'Jump over gaps in the ground' };
+      return { keys: ['Space'], text: 'Jump over gaps and waves' };
     case 'ping':
       return { keys: ['Q'], text: 'Point something out to your team' };
   }

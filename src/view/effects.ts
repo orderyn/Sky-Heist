@@ -21,7 +21,7 @@ import { type Arena, gridToWorld, type Point, stoneRadius } from '../sim/arena';
 import { canParry } from '../sim/combat';
 import type { Circle } from '../sim/fight';
 import { roleIn } from '../sim/roles';
-import { type Attack, hits, type StrikeKind } from '../sim/warden';
+import { type Attack, hits, type Strike, type StrikeKind, waveAt } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 
 export const GOLD = 0xffd23c;
@@ -249,6 +249,7 @@ export class Shocks {
   private readonly slam = new Wave(0xfff0d8, 6.4, 0.5, 1.5);
   private readonly skyfall = new Wave(0xfff0d8, 10, 0.8, 2.6);
   private readonly blast = new Blast();
+  private readonly pound = new Wave(0xffffff, 5, 0.4, 1.2);
   /** One for each player's Shockmark. */
   private readonly marks = Array.from({ length: 4 }, () => ({
     wave: new Wave(0xffb3a6, 3.6, 0.4, 0.8),
@@ -257,7 +258,7 @@ export class Shocks {
   private next = 0;
 
   constructor() {
-    this.group.add(this.slam.mesh, this.skyfall.mesh, this.blast.mesh);
+    this.group.add(this.slam.mesh, this.skyfall.mesh, this.blast.mesh, this.pound.mesh);
     for (const { wave, flare } of this.marks) this.group.add(wave.mesh, flare.mesh);
   }
 
@@ -270,21 +271,71 @@ export class Shocks {
         return this.skyfall.start(at);
       case 'pillars':
         return this.blast.start(arena.standingStones.map(({ q, r }) => gridToWorld(q, r)));
-      case 'mark': {
+      case 'quake':
+        return this.pound.start(at);
+      case 'mark':
+      case 'meteor': {
         const mark = this.marks[this.next]!;
         this.next = (this.next + 1) % this.marks.length;
         mark.wave.start(at);
-        mark.flare.start(at);
+        if (kind === 'mark') mark.flare.start(at);
       }
     }
   }
 
   update(elapsed: number): void {
-    for (const one of [this.slam, this.skyfall, this.blast]) one.update(elapsed);
+    for (const one of [this.slam, this.skyfall, this.blast, this.pound]) one.update(elapsed);
     for (const { wave, flare } of this.marks) {
       wave.update(elapsed);
       flare.update(elapsed);
     }
+  }
+}
+
+/** How high the waves are, in metres, and how many there can be at once. */
+const WAVE_HEIGHT = 0.75;
+const MOST_WAVES = 4;
+
+/** The waves that run over the ground from the Warden to the edge. */
+export class Ripples {
+  readonly group = new Group();
+  private readonly waves = Array.from({ length: MOST_WAVES }, () => {
+    const shape = new CylinderGeometry(1, 1, WAVE_HEIGHT, 72, 1, true).translate(0, WAVE_HEIGHT / 2, 0);
+    const heights = shape.getAttribute('position');
+    const colors = Array.from({ length: heights.count }, (_, i) => [1, 1, 1, heights.getY(i) > 0 ? 0.25 : 1]);
+    shape.setAttribute('color', new Float32BufferAttribute(colors.flat(), 4));
+    const paint = { vertexColors: true, transparent: true, side: DoubleSide, depthWrite: false };
+    const wall = new Mesh(shape, new MeshBasicMaterial(paint));
+    wall.renderOrder = 5;
+    wall.frustumCulled = false;
+    return { wall, foot: new Band(0xffffff, 4) };
+  });
+
+  constructor() {
+    for (const { wall, foot } of this.waves) {
+      foot.mesh.position.y = ON_GROUND;
+      this.group.add(wall, foot.mesh);
+    }
+  }
+
+  /** Returns how far out each of them is, in metres. */
+  draw(strikes: Strike[], time: number, aura: Color): number[] {
+    const fars = strikes
+      .filter(({ kind, landsAt }) => kind === 'quake' && time <= landsAt)
+      .map(({ landsAt }) => waveAt(landsAt, time))
+      .filter((far) => far > tuning.warden.radius)
+      .slice(0, MOST_WAVES);
+    this.waves.forEach(({ wall, foot }, index) => {
+      const far = fars[index];
+      wall.visible = foot.mesh.visible = far !== undefined;
+      if (far === undefined) return;
+      wall.scale.set(far, 1, far);
+      wall.material.color.copy(aura);
+      wall.material.opacity = 0.8;
+      // The light on the ground trails behind the wave.
+      foot.draw(Math.max(0.1, far - 0.35), 0.7, 0.75);
+    });
+    return fars;
   }
 }
 

@@ -5,7 +5,7 @@ import { tuning } from '../tuning';
 import { wayOut } from './danger';
 import { figure, ground, HERE, hole, NOW, strike } from './test-figures';
 
-const [TANK, DPS] = [0, 1];
+const [TANK, DPS, SUB_DPS] = [0, 1, 2];
 type Situation = Parameters<typeof wayOut>[0];
 
 const situation = (seat: number, change: Partial<Situation> = {}): Situation => ({
@@ -35,6 +35,38 @@ describe('the way out of danger', () => {
     const arena = ground({ holes: [hole] });
     const way = wayOut(situation(TANK, { arena }))!.end;
     expect(isInHole(cellOf(way), hole)).toBe(false);
+  });
+
+  it('leads out of a breath of fire, but not for a tank who can block it', () => {
+    const breath = strike('breath', 2, { q: 5, r: 0 });
+    const way = wayOut(situation(DPS, { strikes: [breath] }))!.end;
+    expect(isRed(cellOf(way), breath, ground())).toBe(false);
+    expect(wayOut(situation(TANK, { strikes: [breath] }))).toBeUndefined();
+    const me = figure(TANK, HERE, { skillCooldown: 100 });
+    expect(wayOut(situation(TANK, { me, strikes: [breath] }))).toBeDefined();
+  });
+
+  it('leads under a burning rock that nobody has, until there is somebody under each', () => {
+    const rocks = [{ q: 4, r: 0 }, { q: 0, r: 4 }].map((at, i) => strike('meteor', 3, { id: i + 1, ...at }));
+    const [first, second] = rocks as [(typeof rocks)[0], (typeof rocks)[0]];
+    const me = figure(DPS, { q: 2, r: 2 });
+    const cellsOf = (team: number[][]) => team.map(([seat, q, r]) => figure(seat!, { q: q!, r: r! }));
+    const way = wayOut(situation(DPS, { me, strikes: rocks, team: cellsOf([[TANK, 4, 0]]) }))!.end;
+    expect(isRed(cellOf(way), second, ground())).toBe(true);
+    expect(isRed(cellOf(way), first, ground())).toBe(false);
+    expect(wayOut(situation(DPS, { me, strikes: rocks, team: cellsOf([[TANK, 4, 0], [SUB_DPS, 0, 4]]) }))).toBeUndefined();
+    // Of two under one rock, the one with the higher seat goes to the next.
+    const both = { strikes: rocks, team: cellsOf([[TANK, 4, 0]]) };
+    expect(isRed(cellOf(wayOut(situation(DPS, both))!.end), second, ground())).toBe(true);
+    const asTank = { strikes: rocks, team: cellsOf([[DPS, 4, 0]]) };
+    expect(wayOut(situation(TANK, asTank))).toBeUndefined();
+  });
+
+  it('leads off burning ground, and never onto it', () => {
+    const fires = [HERE, { q: 4, r: -2 }].map((at, id) => ({ id, ...at, startsAt: 0, endsAt: NOW + 500 }));
+    const arena = ground({ fires });
+    const way = wayOut(situation(DPS, { arena }))!.end;
+    expect(arena.isBurning(cellOf(way))).toBe(false);
   });
 
   it('leads behind a pillar before the blast, unless a Bulwark helps', () => {

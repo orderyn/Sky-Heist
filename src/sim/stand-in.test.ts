@@ -58,7 +58,7 @@ describe('stand-ins in the first phase', () => {
         if (blows.length > count) expect(cracks).toBeGreaterThanOrEqual(4);
         cracks = warden.cracks;
       });
-      openings += fight.slams.parried;
+      openings += fight.openings.won;
     }
     expect(openings).toBeGreaterThan(2);
     // From behind a Warden that reels, five cracks are worth 1350.

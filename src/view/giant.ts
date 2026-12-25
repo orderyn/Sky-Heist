@@ -16,15 +16,16 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { clamp01, mix, slowDown, smooth, speedUp, turnBetween } from '../math';
 import type { Figure } from '../online/teammate';
 import { gridToWorld, type Point, worldToGrid } from '../sim/arena';
+import type { Boss } from '../sim/bosses';
 import { ROLES } from '../sim/roles';
-import { type Attack, isRed, isReeling, type Strike } from '../sim/warden';
+import { type Attack, isBlowing, isRed, isReeling, type Strike, waveLeaves } from '../sim/warden';
 import { radians, STEP, steps, tuning } from '../tuning';
 import { gapTo } from './camera';
-import { type ArmBones, buildColossus, CHEST, CHEST_SIZE, type Colossus, WAIST } from './colossus';
+import { type ArmBones, buildColossus, CHEST, CHEST_SIZE, type Colossus, STONES, WAIST } from './colossus';
 import { Cracks } from './cracks';
 import { bendArm } from './limbs';
 import type { Picture } from './scene';
-import { add, fade, flat, leaveNote, ROCK, WARDEN } from './shapes';
+import { add, fade, flat, leaveNote, WARDEN } from './shapes';
 
 /**
  * How one arm and the upper body are held. The fist is placed by degrees out
@@ -67,6 +68,12 @@ const PULLED: Pose = { angle: 36, out: 4.3, up: 2.4, twist: 0, lean: 12 };
 const REACHING: Pose = { angle: 72, out: 3.8, up: 6.2, twist: -12, lean: -8 };
 const BURIED: Pose = { angle: 58, out: 3.6, up: -0.3, twist: 16, lean: 26 };
 
+/** Both arms while it takes a deep breath, and while it breathes fire. */
+const INHALING: Pose = { angle: 112, out: 4.3, up: 3.6, twist: 0, lean: -11 };
+const EXHALING: Pose = { angle: 124, out: 4.4, up: 1.9, twist: 0, lean: 13 };
+/** Both arms while it sends out the wind. */
+const PUSHING: Pose = { angle: 48, out: 4.9, up: 5, twist: 0, lean: 7 };
+
 /** Length of the upper arm, and of the forearm. */
 const BONE = 2.3;
 /** How far to the side of a player the fist is when it touches them, in a swipe and in a Slam. */
@@ -89,6 +96,12 @@ const CHANGE_TIME = 0.2;
 /** The arms are busy with a blast this long before it comes, and with any big attack this long after. */
 const BLAST_WIND_UP = 2.4;
 const RECOVERY = 1.4;
+/** It strikes the ground for a wave this long after it has begun to lift its arms. */
+const POUND_WIND_UP = 0.9;
+/** A swipe or a throw is over this long after it has landed. */
+const ATTACK_ENDS = 0.85;
+/** Fire comes out of its mouth for this long, in seconds. */
+const FIRE_LASTS = 0.6;
 const TANK = ROLES.indexOf('tank');
 /** Each crack as points on the chest: metres up, and degrees round. The same five are on three sides of it. */
 const CRACKS: [up: number, round: number][][] = [
@@ -137,7 +150,7 @@ interface Task {
   pose: Pose;
 }
 
-/** The Warden's figure and the rock it throws. */
+/** The figure of a boss, and the rock it throws. */
 export class Giant {
   readonly group = new Group();
   private readonly body: Colossus;
@@ -160,9 +173,9 @@ export class Giant {
   /** Seconds since it was beaten. */
   private beatenFor = 0;
 
-  constructor() {
+  constructor(boss: Boss) {
     const { group } = this;
-    this.body = buildColossus(group);
+    this.body = buildColossus(group, boss);
     const { torso, head, arms } = this.body;
     this.cracks = new Cracks(CRACKS.map(onChest), WARDEN);
     torso.add(this.cracks.mesh);
@@ -193,7 +206,7 @@ export class Giant {
       points: [],
     }));
 
-    this.rock = add(this.group, new DodecahedronGeometry(0.62, 0), flat(ROCK.dark));
+    this.rock = add(this.group, new DodecahedronGeometry(0.62, 0), flat(STONES[boss].dark));
 
     const gold = new MeshBasicMaterial({ color: GOLD });
     for (let i = 0; i < STARS; i++) {
@@ -213,6 +226,11 @@ export class Giant {
   /** The middle of its head, and where the rock is that it holds or has thrown, if there is one. */
   get face(): Vector3 {
     return this.body.head.getWorldPosition(new Vector3());
+  }
+
+  /** Where fire comes from. */
+  get mouth(): Vector3 {
+    return this.body.head.localToWorld(new Vector3(1.1, -0.35, 0));
   }
 
   /** The gem in its chest. */
@@ -285,7 +303,8 @@ export class Giant {
     const down = (watched ? -0.3 : -0.08) - torso.rotation.z * 0.45;
     head.rotation.set(sway * 0.12, mix(head.rotation.y, aside, looking), mix(head.rotation.z, down, looking) - 0.06 * this.limp);
     const roars = held.some(({ arm }) => arm.task.startsWith('change')) || (beaten && sunk < 1);
-    this.open = mix(this.open, roars ? 1 : 0.12 + this.limp * 0.5, 1 - Math.exp(-8 * elapsed));
+    const isBreathing = picture.strikes.some((strike) => breathes(strike, me.time));
+    this.open = mix(this.open, roars || (isBreathing && !reels) ? 1 : 0.12 + this.limp * 0.5, 1 - Math.exp(-8 * elapsed));
     jaw.rotation.z = -0.55 * this.open;
     torso.updateMatrix();
     figure.updateMatrix();
@@ -331,9 +350,10 @@ export class Giant {
     if (changesUntil > 0 && isBusy(changesUntil)) {
       return { name: `change ${changesUntil}`, pose: roar((time - changesUntil) * STEP, time) };
     }
-    const strike = strikes.filter(({ kind, startsAt, landsAt }) => {
-      const from = kind === 'pillars' ? landsAt - steps(BLAST_WIND_UP) : startsAt;
-      return usesArm(arm, kind) && time >= from && isBusy(landsAt);
+    // It goes on swiping and throwing while the wind blows.
+    const isFree = !latest || (time - latest.attack.landsAt) * STEP > ATTACK_ENDS;
+    const strike = strikes.filter((one) => {
+      return usesArm(arm, one.kind) && time >= startOf(one) && isBusy(momentOf(one)) && (one.kind !== 'gale' || isFree);
     }).at(-1);
     if (strike) return { name: `strike ${strike.id}`, pose: this.strikePose(arm, strike, picture) };
     if (latest) return { name: `attack ${latest.attack.id}`, pose: this.attackPose(arm, latest, heading) };
@@ -342,8 +362,8 @@ export class Giant {
 
   private strikePose(arm: Arm, strike: Strike, picture: Picture): Pose {
     const { time } = picture.me;
-    const at = (time - strike.landsAt) * STEP;
-    const { grasp, skyfall } = tuning.warden;
+    const at = (time - momentOf(strike)) * STEP;
+    const { grasp, breath, gale } = tuning.warden;
     switch (strike.kind) {
       case 'slam':
         return this.slamPose(arm, strike, picture);
@@ -365,13 +385,41 @@ export class Giant {
           { at: RECOVERY, pose: REST },
         ]);
       case 'skyfall':
+      case 'meteor': {
+        const { warning } = tuning.warden[strike.kind];
         return sample(at, [
-          { at: -skyfall.warning, pose: REST },
-          { at: -skyfall.warning + 0.9, pose: strain(CALLING, time) },
+          { at: -warning, pose: REST },
+          { at: -warning + 0.9, pose: strain(CALLING, time) },
           { at: -0.4, pose: strain(CALLING, time) },
           { at: 0, pose: PULLED, ease: speedUp },
           { at: 0.4, pose: PULLED },
           { at: RECOVERY, pose: REST },
+        ]);
+      }
+      case 'breath':
+        return sample(at, [
+          { at: -breath.warning, pose: REST },
+          { at: -0.9, pose: INHALING },
+          { at: -0.2, pose: strain({ ...INHALING, lean: INHALING.lean - 5 }, time) },
+          { at: 0, pose: EXHALING, ease: speedUp },
+          { at: FIRE_LASTS, pose: strain(EXHALING, time) },
+          { at: RECOVERY, pose: REST },
+        ]);
+      case 'quake':
+        return sample(at, [
+          { at: -POUND_WIND_UP, pose: REST },
+          { at: -0.3, pose: GATHERED },
+          { at: 0, pose: POUNDED, ease: speedUp },
+          { at: 0.35, pose: POUNDED },
+          { at: RECOVERY, pose: REST },
+        ]);
+      case 'gale':
+        return sample(at, [
+          { at: -gale.warning, pose: REST },
+          { at: -gale.blows - 0.5, pose: SPREAD },
+          { at: -gale.blows, pose: strain(PUSHING, time), ease: speedUp },
+          { at: 0, pose: strain(PUSHING, time) },
+          { at: 0.8, pose: REST },
         ]);
       case 'mark':
         return REST;
@@ -441,7 +489,7 @@ export class Giant {
       { at: -0.24, pose: RAISED },
       { at: 0, pose: strike, ease: speedUp },
       ...after,
-      { at: 0.85, pose: REST },
+      { at: ATTACK_ENDS, pose: REST },
     ]);
   }
 
@@ -523,6 +571,23 @@ export class Giant {
     this.flash *= Math.exp(-14 * elapsed);
     flash.value = this.flash * 0.28;
   }
+}
+
+/** The step on which its body does what a big attack is about. It sends off a wave long before that arrives at the edge. */
+const momentOf = ({ kind, landsAt }: Strike) => (kind === 'quake' ? waveLeaves(landsAt) : landsAt);
+
+/** The step on which its arms start with a big attack. */
+function startOf(strike: Strike): number {
+  if (strike.kind === 'pillars') return strike.landsAt - steps(BLAST_WIND_UP);
+  if (strike.kind === 'quake') return momentOf(strike) - steps(POUND_WIND_UP);
+  return strike.startsAt;
+}
+
+/** Whether fire comes out of its mouth right now, or a wind. */
+export function breathes({ kind, landsAt }: Strike, time: number): boolean {
+  if (kind === 'gale') return isBlowing(landsAt, time);
+  const at = (time - landsAt) * STEP;
+  return kind === 'breath' && at > -0.12 && at < FIRE_LASTS;
 }
 
 /** Whether an arm takes part in a big attack. A Slam comes from the one that swipes, and a Grasp from the other. */

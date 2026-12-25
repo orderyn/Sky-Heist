@@ -1,3 +1,4 @@
+import type { Boss } from '../sim/bosses';
 import { type Piece, type PieceName, PIECES, pitchOf, readBar } from './score';
 import { Synth } from './synth';
 
@@ -5,10 +6,18 @@ import { Synth } from './synth';
 const AHEAD = 0.35;
 const SIXTEENTHS = 16;
 
+/** Each boss has the same music in a way of its own: so many half tones higher, so much faster, and with bells on top. */
+const MANNERS: Record<Boss, { shift: number; haste: number; bells: boolean }> = {
+  warden: { shift: 0, haste: 1, bells: false },
+  ember: { shift: -3, haste: 1.07, bells: false },
+  storm: { shift: 2, haste: 1.02, bells: true },
+};
+
 /** Plays the music of the moment, bar after bar. */
 export class Music {
   private piece: PieceName | undefined;
   private wanted: PieceName | undefined;
+  private boss: Boss = 'warden';
   private bar = 0;
   /** When the next bar starts, on the clock of the sound card. */
   private nextBar = 0;
@@ -19,8 +28,9 @@ export class Music {
   ) {}
 
   /** Moves on to another piece with the next bar. */
-  play(piece: PieceName): void {
+  play(piece: PieceName, boss: Boss): void {
     this.wanted = piece;
+    this.boss = boss;
   }
 
   /** Call often. It plays everything that is about to be due. */
@@ -38,17 +48,19 @@ export class Music {
       const piece = PIECES[this.piece!];
       this.playBar(piece, this.bar, this.nextBar - currentTime, isNew);
       this.bar += 1;
-      this.nextBar += (60 / piece.tempo) * 4;
+      this.nextBar += (60 / (piece.tempo * MANNERS[this.boss].haste)) * 4;
     }
   }
 
   private playBar(piece: Piece, bar: number, later: number, isNew: boolean): void {
     const { chords, tempo, tune, tuneOn, harp, strings, drum, snare, hat, bass, pad, bright } = piece;
     const synth = new Synth(this.context, this.out, later);
-    const beat = 60 / tempo;
+    const { shift, haste, bells } = MANNERS[this.boss];
+    const higher = 2 ** (shift / 12);
+    const beat = 60 / (tempo * haste);
     const index = bar % chords.length;
     const round = Math.floor(bar / chords.length);
-    const chord = chords[index]!.map(pitchOf);
+    const chord = chords[index]!.map((note) => pitchOf(note) * higher);
 
     this.playPad(chord, later, beat * 4, pad, bright);
     const isFight = Boolean(drum && bass);
@@ -57,8 +69,8 @@ export class Music {
     if (hasTune) {
       for (const { pitch, at, length } of readBar(tune[index]!)) {
         const [delay, time] = [(at * beat) / 2, (length * beat) / 2];
-        if (tuneOn === 'horn') this.playHorn(pitch, later + delay, time);
-        else playBell(synth, pitch, delay);
+        if (tuneOn === 'horn') this.playHorn(pitch * higher, later + delay, time);
+        if (tuneOn !== 'horn' || (bells && isFight)) playBell(synth, pitch * higher, delay);
       }
     }
     harp?.forEach((step, i) => {

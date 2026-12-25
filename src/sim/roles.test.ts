@@ -8,7 +8,7 @@ import type { Report } from './report';
 import { fullHealth, type Role, ROLES } from './roles';
 
 const { mostCracks, bulwark, breaker, volley, mend, revive, orbHealing } = tuning;
-const FULL = tuning.warden.health;
+const FULL = tuning.bosses.warden.health;
 const hit: Report = { type: 'hit', target: WARDEN, behind: false };
 const lost = ({ warden }: Duel) => FULL - warden.health;
 

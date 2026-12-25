@@ -29,7 +29,7 @@ export function figure(seat: number, tile: Cell, state: Partial<PlayerState> = {
   };
 }
 
-export const ground = (change: Partial<Pick<Arena, 'holes' | 'losses' | 'stones'>> = {}) =>
+export const ground = (change: Partial<Pick<Arena, 'holes' | 'losses' | 'stones' | 'fires'>> = {}) =>
   Object.assign(createArena(), { time: NOW }, change);
 
 export const strike = (kind: Strike['kind'], landsIn: number, change: Partial<Strike> = {}): Strike => {

@@ -1,4 +1,5 @@
 import { startingPlace } from '../sim/arena';
+import type { Boss } from '../sim/bosses';
 import { Fight, type Fighter } from '../sim/fight';
 import { createPlayer } from '../sim/player';
 import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
@@ -6,6 +7,7 @@ import { StandIn } from '../sim/stand-in';
 import { createWarden } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import {
+  type BossPick,
   cleanName,
   packRoomUpdate,
   type PlayerUpdate,
@@ -24,6 +26,8 @@ interface Member {
   /** The seat of the role they have, and the number of the last pick that arrived. */
   seat: number;
   picked: number;
+  /** The number of the last boss they picked. */
+  bossPicked: number;
   /** The last round they asked to fight in, and whether they want to start it without the others. */
   wants: number;
   hurry: boolean;
@@ -73,6 +77,8 @@ export class Room {
   private id: number;
   /** The round being fought, or the last one that was. */
   private round = 0;
+  /** Who the team wants to fight next. */
+  private nextBoss: Boss = 'warden';
   /** The four who fight, in the order of their seats. */
   private readonly fighters: TeamFighter[] = ROLES.map((_, seat) => ({
     ...atStart(seat),
@@ -98,6 +104,7 @@ export class Room {
     const room = new Room(now - ago - toMs(update.time), random);
     room.id = update.room;
     room.round = update.round;
+    room.nextBoss = update.boss;
     for (const [seat, { state, ...rest }] of update.fighters.entries()) {
       Object.assign(room.fighters[seat]!, rest, state);
     }
@@ -107,12 +114,14 @@ export class Room {
       room.members.push({ ...member, hurry: false, cameAt: now, seenAt: now, playedAt });
     }
     room.fight = room.nextFight(Math.floor(update.time));
+    room.nextBoss = update.nextBoss;
     const { fight } = room;
     const { outcome, duration, phase, clock, changesUntil = -Infinity } = update;
-    const { attacks, strikes, holes, losses, stones, slams, circles, lastBreak, weakSpot } = update;
-    Object.assign(fight, { outcome, duration, phase, clock, changesUntil, slams, circles, lastBreak, weakSpot });
-    Object.assign(fight.arena, { holes, losses, stones });
-    const used = [...attacks, ...strikes, ...holes, ...stones].map(({ id }) => id);
+    const { attacks, strikes, holes, losses, fires, stones, openings } = update;
+    const { circles, lastBreak, weakSpot } = update;
+    Object.assign(fight, { outcome, duration, phase, clock, changesUntil, openings, circles, lastBreak, weakSpot });
+    Object.assign(fight.arena, { holes, losses, fires, stones });
+    const used = [...attacks, ...strikes, ...holes, ...fires, ...stones].map(({ id }) => id);
     // Leaves out some numbers, in case the other computer used them after its last update.
     const nextAttackId = 100 + Math.max(0, ...used);
     Object.assign(fight.warden, update.warden, { attacks, strikes, nextAttackId });
@@ -132,7 +141,7 @@ export class Room {
   receive(id: string, message: unknown, now: number): void {
     const update = readPlayerUpdate(message);
     if (!update) return;
-    const member = this.members.find((one) => one.id === id) ?? this.admit(id, update.pick, now);
+    const member = this.members.find((one) => one.id === id) ?? this.admit(id, update, now);
     if (!member || update.sentAt < member.echo) return;
 
     member.name = cleanName(update.name) || `Player ${member.seat + 1}`;
@@ -145,6 +154,7 @@ export class Room {
     member.hurry = update.hurry;
     member.ping = update.ping;
     this.givePick(member, update.pick);
+    this.giveBoss(member, update.bossPick);
     this.letIn(member, update.wants, now);
     if (!update.away) member.playedAt = now;
 
@@ -203,13 +213,15 @@ export class Room {
 
   /** The message that tells everyone everything. */
   update(now: number): object {
-    const { id: room, round, fight, members, fighters } = this;
+    const { id: room, round, fight, nextBoss, members, fighters } = this;
     const { outcome, duration, phase, clock, changesUntil } = fight;
-    const { warden, arena, slams, circles, lastBreak, weakSpot } = fight;
+    const { warden, arena, openings, circles, lastBreak, weakSpot } = fight;
     const { health, fullHealth: full, cracks, heading, eyesOn, reelsUntil, attacks, strikes } = warden;
     return packRoomUpdate({
       room,
       time: this.clock(now),
+      boss: warden.boss,
+      nextBoss,
       round,
       outcome,
       duration,
@@ -225,15 +237,15 @@ export class Room {
       strikes,
       holes: arena.holes,
       losses: arena.losses,
+      fires: arena.fires,
       stones: arena.stones,
-      slams,
+      openings,
       circles,
       ...(lastBreak && { lastBreak }),
       ...(weakSpot && { weakSpot }),
-      members: members.map(({ id, name, seat, picked, wants, away, cutOff, heard, echo, cameAt, ping }) => {
-        const held = now - cameAt;
+      members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, ...member }) => {
         const isShown = ping && isFresh(ping, this.clock(now));
-        return { id, name, seat, picked, wants, away, cutOff, heard, echo, held, ...(isShown && { ping }) };
+        return { ...member, held: now - cameAt, ...(isShown && { ping }) };
       }),
       fighters: fighters.map((fighter) => {
         const { health, guard, guardUntil, revival, playedBy, time } = fighter;
@@ -272,7 +284,7 @@ export class Room {
   }
 
   /** Finds a role for someone new. When the team is full, they take over from a player who is cut off. */
-  private admit(id: string, pick: RolePick, now: number): Member | undefined {
+  private admit(id: string, { pick, bossPick }: PlayerUpdate, now: number): Member | undefined {
     const { members } = this;
     if (members.length >= TEAM_SIZE) {
       const quietest = [...members].sort((a, b) => a.cameAt - b.cameAt)[0]!;
@@ -285,6 +297,7 @@ export class Room {
       name: '',
       seat: isFree(pick.seat) ? pick.seat : ROLES.findIndex((_, seat) => isFree(seat)),
       picked: pick.number,
+      bossPicked: bossPick.number,
       wants: 0,
       hurry: false,
       away: true,
@@ -295,6 +308,8 @@ export class Room {
       playedAt: now,
       seenAt: now,
     };
+    // The first to come says who it is, such as after the server has started again.
+    if (members.length === 0 && bossPick.number > 0) this.prepareFor(bossPick.boss);
     members.push(member);
     return member;
   }
@@ -313,6 +328,19 @@ export class Room {
     if (holder) holder.seat = member.seat;
     member.seat = seat;
     if (member.wants > this.round) this.refresh(seat);
+  }
+
+  /** Everyone can pick the boss for the whole team, but not in the middle of a fight. */
+  private giveBoss(member: Member, { number, boss }: BossPick): void {
+    if (number <= member.bossPicked) return;
+    member.bossPicked = number;
+    if (this.fight.outcome !== 'fighting') this.prepareFor(boss);
+  }
+
+  /** Before the first fight, the boss is already there to look at. */
+  private prepareFor(boss: Boss): void {
+    this.nextBoss = boss;
+    if (this.fight.outcome === 'waiting') this.fight = this.nextFight(this.fight.time);
   }
 
   /** Signs a member up for the next round, or lets them take over from the stand-in in the fight that is on. */
@@ -353,7 +381,8 @@ export class Room {
 
   private nextFight(time: number): Fight {
     this.standIns = [];
-    const warden = createWarden(tuning.warden.health, startingPlace(0), this.random);
+    const boss = this.nextBoss;
+    const warden = createWarden(tuning.bosses[boss].health, startingPlace(0), this.random, boss);
     return new Fight(time, warden, this.fighters);
   }
 }

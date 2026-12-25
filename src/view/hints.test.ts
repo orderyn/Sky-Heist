@@ -16,6 +16,7 @@ const situation = (seat = DPS, change: Partial<Situation> = {}): Situation => ({
   fighting: true,
   room: undefined,
   arena: ground(),
+  strikes: [],
   ...change,
 });
 

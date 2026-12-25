@@ -2,7 +2,7 @@
 
 A boss fight on a floating island, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down a stone giant that breaks the ground apart as they fight.
 
-The whole fight is here, with three phases, five big attacks, the final look, sound and music. A win takes about four minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+There are three bosses to pick from, each with three phases, its own big attacks and its own look, sound and music. A win takes about four to five minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
@@ -24,14 +24,26 @@ A fight always has all four. The computer plays every role that nobody picked, s
 
 | Role | Attack | First skill (E) | Second skill (R) |
 | --- | --- | --- | --- |
-| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks everything but Shockmarks, Grasp and Skyfall for the people behind it | Shield Throw: hits from afar, makes two cracks and holds the Warden's eyes for 8 seconds |
+| Tank | Shield. Every hit keeps the boss's eyes on the tank | Bulwark: a wide shield that covers the people behind it from swipes, rocks, a Slam, a blast, fire and wind | Shield Throw: hits from afar, makes two cracks and holds the boss's eyes for 8 seconds |
 | DPS | Blade. Half as much damage again from behind | Breaker: one heavy blow that shatters the cracks, for 100 more damage each | Frenzy: attacks twice as fast for 4 seconds |
 | Sub-DPS | Bow. Every arrow leaves a crack in what it hits, up to five | Volley: three cracks at once in everything ahead | Weak Spot: everyone does 30% more damage to one target for 6 seconds |
-| Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there | Barrier: takes the next 40 damage for everyone on the team, for up to 8 seconds |
+| Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there, or puts out a fire | Barrier: takes the next 40 damage for everyone on the team, for up to 8 seconds |
 
 A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time.
 
-## The three phases
+## The three bosses
+
+Anyone on the team can pick the next boss before a fight, for the whole team. A fight that is on goes on with the boss it began with.
+
+| Boss | Health | What it is about |
+| --- | --- | --- |
+| The Warden | 40,000 | The one to start with. The tank parries its Slam, and the island splits in three at the end |
+| The Ember King | 44,000 | Fire that only a Bulwark stops, burning rocks that need one player under each, and ground that burns. The edge of the island falls at the end |
+| The Storm Herald | 46,000 | Waves to jump over and a wind that blows everyone toward the edge, next to a Slam and a Grasp. The island splits in three at the end |
+
+Their phases and the order of their big attacks are in `src/tuning.ts` under `bosses`.
+
+## The three phases of the Warden
 
 | Phase | Starts at | What happens to the ground | Big attacks |
 | --- | --- | --- | --- |
@@ -45,7 +57,7 @@ The fight is won when the Warden has no health left. It is lost when all four pl
 
 ## The big attacks
 
-Tiles turn red before the ground is hit. They fill up until the moment it happens, and the dark ones fall away after it. A callout under the Warden's health tells each role what to do, starting six seconds before the tiles turn red.
+Tiles turn red before the ground is hit. They fill up until the moment it happens, and the dark ones fall away after it. A callout under the boss's health tells each role what to do, starting six seconds before the tiles turn red.
 
 | Attack | What it does | What the team does |
 | --- | --- | --- |
@@ -54,6 +66,10 @@ Tiles turn red before the ground is hit. They fill up until the moment it happen
 | Pillars | Three pillars keep the Warden from all damage. After eight seconds, a blast hits everyone without cover for 90 damage | Everyone hides behind a pillar. After the blast, the team breaks all three within six seconds of each other, or the first one grows back. The Warden then reels for eight seconds |
 | Grasp | The tile under one player shakes for a second. Then a hand comes up, holds them and takes 10 health a second. It never goes for the tank | A dash gets away from it when the tile turns white. If the hand catches them, the others have eight seconds to break it before it throws them off the island |
 | Skyfall | Arrows light up the island the Warden is facing, and six seconds later a rock lands there for 240 damage. Three seconds after that, the island falls for good | The tank picks the island by where they stand. Everyone gathers there to share the damage, and then jumps to the next one. If nobody is there, all four take 80 damage |
+| Fire Breath | Fire comes out of the Ember King's mouth over everything in front of it, for 80 damage, and the ground there burns for 11 seconds | The tank turns it away from the team and raises Bulwark. The boss then reels as after a Slam, and nothing burns. Everyone else gets out of its sight |
+| Meteors | Four small rocks come down around the Ember King. Each does 25 damage to those under it. One that nobody catches does 35 to everyone, and the ground burns there | One player stands under each. The edge of its tiles takes the color of whoever is there |
+| Shockwaves | Two waves run over the ground from the Storm Herald to the edge, for 35 damage each | Everyone jumps when a wave reaches them. It reaches those who are farther away later |
+| Gale | A wind blows everyone away from the Storm Herald for 3.5 seconds, while it goes on swiping and throwing | Everyone gets close before it starts and runs toward the boss, or stands behind the tank's Bulwark |
 
 A fallen patch grows back after 20 seconds, or at once under a Mend. All of them come back when a new phase starts and when the pillars rise. What the split or a Skyfall takes is gone for good. A fall costs 30 health.
 

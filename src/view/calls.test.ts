@@ -19,6 +19,7 @@ function situation(role: Role, tile: Cell = HERE, state?: Partial<PlayerState>):
     me: figure(seat, tile, state),
     team: others.map((one) => figure(one, { q: 0, r: -4 })),
     fighting: true,
+    boss: 'warden',
     strikes: [],
     arena: ground(),
     phase: 0,
@@ -60,7 +61,7 @@ describe('what the screen asks of a player', () => {
     }
     // The hand only comes for one of the other three.
     const dodge = 'Dash when the tile under you turns white';
-    expect(jobs(next('grasp', 3))).toEqual(['Keep the Warden looking at you', dodge, dodge, dodge]);
+    expect(jobs(next('grasp', 3))).toEqual(['Keep the boss looking at you', dodge, dodge, dodge]);
   });
 
   test('during a Slam the tank has to be on the red tiles, and the others off them', () => {
@@ -181,12 +182,71 @@ describe('what the screen asks of a player', () => {
       expect(freeing('subDps', HEALER!)?.job).toBe('Crack the hand for Breaker');
       // There is no Breaker without the DPS.
       expect(freeing('subDps', DPS!)?.job).toBe('Break the hand');
-      expect(freeing('tank', DPS!)?.job).toBe('Keep the Warden looking away from them');
+      expect(freeing('tank', DPS!)?.job).toBe('Keep the boss looking away from them');
+    });
+  });
+
+  describe('against the other bosses', () => {
+    test('to stay out of the fire, and the tank to block it', () => {
+      const strikes = [strike('breath', 1.5, { q: 5, r: 0 })];
+      const out = 'Get out of the fire';
+      expect(jobs({ strikes })).toEqual(['Stay, and raise Bulwark against it', out, out, out]);
+      const stay = 'Stay out of the fire';
+      expect(jobs({ strikes }, THERE)).toEqual(['Get in front of it with Bulwark', stay, stay, stay]);
+      const { team: _, ...rest } = situation('dps', { q: 5, r: 0 });
+      const tank = figure(TANK!, { q: 3, r: 0 }, { bulwarkLeft: 60, facing: { x: -1, z: 0 } });
+      expect(callFor({ ...rest, strikes, team: [tank] })?.mood).toBe('calm');
+    });
+
+    test('to stand under one burning rock each', () => {
+      const strikes = [strike('meteor', 2), strike('meteor', 2, { id: 2, ...THERE })];
+      const { team: _, ...rest } = situation('dps');
+      const job = (tile: Cell, ...others: Cell[]) =>
+        callFor({ ...rest, me: figure(DPS!, tile), strikes, team: others.map((at) => figure(TANK!, at)) })?.job;
+      expect(job(HERE)).toBe('Stay under this one');
+      expect(job({ q: 0, r: -4 })).toBe('Get under one that nobody has');
+      expect(job(HERE, HERE)).toBe('Get under one that nobody has');
+      expect(job(HERE, THERE)).toBe('Stay under this one');
+    });
+
+    test('to jump just before a wave gets to them, and not after', () => {
+      const { quake } = tuning.warden;
+      const moods = Array.from({ length: Math.round(quake.warning * 20) }, (_, i) => {
+        const strikes = [strike('quake', quake.warning - i / 20)];
+        return callFor({ ...situation('dps'), strikes })?.title;
+      });
+      const [first, last] = [moods.indexOf('Jump now'), moods.lastIndexOf('Jump now')];
+      expect((last - first) / 20).toBeGreaterThan(0.3);
+      expect((last - first) / 20).toBeLessThan(0.5);
+      expect(moods.slice(0, first)).toEqual(moods.slice(0, first).map(() => 'Shockwaves'));
+      expect(moods.slice(last + 1).every((title) => title === undefined)).toBe(true);
+    });
+
+    test('to run against the wind once it blows, or to hide behind the shield', () => {
+      const { gale } = tuning.warden;
+      const before = [strike('gale', gale.blows + 1.5)];
+      expect(callFor({ ...situation('dps'), strikes: before })).toMatchObject({ mood: 'calm', title: 'Gale in 2' });
+      const strikes = [strike('gale', gale.blows - 0.5)];
+      expect(callFor({ ...situation('dps', { q: 5, r: 0 }), strikes })).toMatchObject({ mood: 'urgent', job: 'Run toward the boss' });
+      expect(callFor({ ...situation('tank'), strikes })?.job).toBe('Raise Bulwark against it');
+    });
+
+    test('to get off burning ground, and the healer to put it out', () => {
+      const arena = ground({ fires: [{ id: 1, ...HERE, startsAt: 0, endsAt: NOW + 500 }] });
+      expect(jobs({ arena })).toEqual(ROLES.map(() => 'Get off the burning ground'));
+      expect(jobs({ arena }, THERE)).toEqual([undefined, undefined, undefined, 'Put it out with Mend']);
+    });
+
+    test('what each phase brings', () => {
+      const jobIn = (boss: Situation['boss'], phase: number) =>
+        callFor({ ...situation('dps'), boss, phase, changesUntil: NOW + 60 })?.job;
+      expect(jobIn('ember', 2)).toBe('The edge of the island falls');
+      expect(jobIn('storm', 1)).toBe('A strong wind and a grabbing hand come next');
     });
   });
 
   describe('in phase 3', () => {
-    const last = tuning.phases.length - 1;
+    const last = tuning.bosses.warden.phases.length - 1;
     const lost = (...islands: number[]) => islands.map((island) => ({ island, fallsAt: NOW - 100 }));
 
     test('that the island splits, and to get off the ground in between', () => {

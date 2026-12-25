@@ -12,17 +12,20 @@ import { mix, type Place } from '../math';
 import type { Ping } from '../online/pings';
 import type { SessionEvent } from '../online/session';
 import type { Figure } from '../online/teammate';
-import { type Arena, type Point, stoneRadius, type Tile } from '../sim/arena';
+import { type Arena, isPartOf, type Loss, type Point, stoneRadius, type Tile } from '../sim/arena';
 import { WARDEN } from '../sim/combat';
 import { type Circle, middleOf, mostHurt } from '../sim/fight';
 import type { Way } from '../sim/paths';
+import type { Boss } from '../sim/bosses';
 import { type Role, ROLES, roleIn } from '../sim/roles';
-import type { Attack, Strike } from '../sim/warden';
+import { type Attack, isBlowing, type Strike } from '../sim/warden';
 import { radians, STEP, tuning } from '../tuning';
 import { FollowCamera, type Look } from './camera';
+import { STONES } from './colossus';
 import { GLOW } from './cracks';
-import { Chips, Circles, GOLD, Preview, Revivals, Shocks, Warnings, Wave } from './effects';
-import { Giant } from './giant';
+import { Chips, Circles, GOLD, Preview, Revivals, Ripples, Shocks, Warnings, Wave } from './effects';
+import { FallingRock } from './falling';
+import { breathes, Giant } from './giant';
 import { Ground } from './ground';
 import { ROLE_COLORS } from './figures';
 import { THROW_TIME } from './gear';
@@ -34,7 +37,6 @@ import { Sharpness } from './sharpness';
 import { Shield } from './shield';
 import { type Kind, Shots } from './shots';
 import { Sky, SUN } from './sky';
-import { RADIUS, Skyfall } from './skyfall';
 import { Spectacle } from './spectacle';
 import { Stones, WARD } from './stones';
 import { WEAK, WeakMark } from './weak-mark';
@@ -48,12 +50,17 @@ const SPEED = { arrow: 55, orb: 26, mote: 16, mark: 45 };
 /** The arrows of a Volley that go past everything fly this many degrees to either side. */
 const STRAY = [-34, -22, 22, 34];
 /** How hard each big attack shakes the view of someone right next to it. */
-const JOLT = { slam: 0.55, mark: 0.3, pillars: 0.7, grasp: 0.12, skyfall: 1 };
+const JOLT = {
+  ...{ slam: 0.55, mark: 0.3, pillars: 0.7, grasp: 0.12, skyfall: 1 },
+  ...{ breath: 0.4, meteor: 0.3, quake: 0.45, gale: 0 },
+};
 /** Name tags float this high above a player's feet. */
 const TAG_HEIGHT = 2.35;
 
 /** Everything there is to see at one moment. */
 export interface Picture {
+  /** Who stands in the middle. */
+  boss: Boss;
   /** The player whose eyes this is seen through. */
   me: Figure;
   team: Figure[];
@@ -116,10 +123,15 @@ export class SceneView {
   private readonly camera = new PerspectiveCamera(tuning.camera.fieldOfView, 1, 0.1, 400);
   private readonly follow = new FollowCamera(this.camera);
   private readonly ground = new Ground();
-  private readonly giant = new Giant();
+  /** The one who is there, and all those who have been. */
+  private boss: Boss = 'warden';
+  private readonly giants = new Map([[this.boss, new Giant(this.boss)]]);
   private readonly shield = new Shield();
   private readonly stones = new Stones();
-  private readonly skyfall = new Skyfall();
+  private readonly skyfall = new FallingRock('skyfall');
+  /** One for each player. */
+  private readonly meteors = ROLES.map(() => new FallingRock('meteor'));
+  private readonly ripples = new Ripples();
   /** In the order of the seats. */
   private readonly heroes = createHeroes();
   private readonly warnings = new Warnings();
@@ -175,6 +187,8 @@ export class SceneView {
       this.shield.group,
       this.stones.group,
       this.skyfall.group,
+      ...this.meteors.map(({ group }) => group),
+      this.ripples.group,
       this.warnings.group,
       this.chips.mesh,
       this.shots.group,
@@ -197,9 +211,29 @@ export class SceneView {
     this.fitWindow();
   }
 
+  private get giant(): Giant {
+    return this.giants.get(this.boss)!;
+  }
+
+  /** Another boss takes the place of the one who is there. */
+  private meet(boss: Boss): void {
+    if (boss === this.boss) return;
+    this.giant.group.visible = false;
+    this.boss = boss;
+    if (!this.giants.has(boss)) {
+      const giant = new Giant(boss);
+      this.giants.set(boss, giant);
+      this.scene.add(giant.group);
+    }
+    this.giant.group.visible = true;
+    this.turning.start({ x: 0, y: 0.3, z: 0 });
+    this.spectacle.change(new Vector3(0, 4.5, 0), STONES[boss].light);
+  }
+
   /** Call for everything that happened, with the picture it happened in. */
   react(event: SessionEvent, picture: Picture): void {
     this.picture = picture;
+    this.meet(picture.boss);
     const { me, team } = picture;
     const { giant, chips, follow, spectacle } = this;
     switch (event.type) {
@@ -228,7 +262,7 @@ export class SceneView {
         this.showStone(event, me.at);
         break;
       case 'split':
-        this.showSplit(event.island, picture);
+        this.showSplit(event, picture);
         break;
       case 'shared':
         // Those on the island have shown it when the rock landed.
@@ -314,6 +348,13 @@ export class SceneView {
     if (kind === 'slam') spectacle.slam(at);
     else if (kind === 'mark') spectacle.mark(at);
     else if (kind === 'skyfall') spectacle.skyfall(at);
+    else if (kind === 'meteor') spectacle.meteor(at);
+    // Fire and wind come out of its mouth, and have no place where they land.
+    if (kind === 'breath' || kind === 'gale') return;
+    if (kind === 'quake') {
+      chips.burst(new Vector3(0, 0.4, 0), EARTH, 24, new Vector3(0, 4, 0), 0.24);
+      return;
+    }
     if (kind === 'pillars') {
       spectacle.blast(this.giant.heart, 0xffc890);
       // The side of each pillar that faces the Warden takes the blast.
@@ -353,9 +394,9 @@ export class SceneView {
     }
   }
 
-  /** The ground comes apart between the islands, or one of them falls. */
-  private showSplit(island: number | undefined, { arena }: Picture): void {
-    const isGone = (tile: Tile) => tile.island === island;
+  /** The ground comes apart between the islands, or a part of it falls. */
+  private showSplit(part: Pick<Loss, 'island' | 'ring'>, { arena }: Picture): void {
+    const isGone = (tile: Tile) => isPartOf(tile, part);
     const gone = arena.tiles.filter(isGone);
     this.spectacle.breakOff(gone);
     for (const { x, z } of gone) {
@@ -493,14 +534,15 @@ export class SceneView {
   /** Draws one frame. */
   draw(picture: Picture, { look, menuWidth, spot, way, moves }: View, elapsed: number): void {
     this.picture = picture;
-    const { me, team, attacks, circles, arena, changesUntil } = picture;
+    this.meet(picture.boss);
+    const { me, team, attacks, circles, arena, changesUntil, strikes } = picture;
     const { sight } = this.follow;
     // The whole island rumbles while the ground changes.
     if (me.time < changesUntil) this.follow.shake(0.05);
     this.follow.follow(me.at, look, me.state.dashLeft > 0, elapsed);
     this.makeRoom(menuWidth, elapsed);
 
-    const mood = this.moods.update(picture.phase, picture.beaten, elapsed);
+    const mood = this.moods.update(picture.boss, picture.phase, picture.beaten, elapsed);
     this.sun.intensity = mood.bright;
     this.air.intensity = mood.soft;
     this.sky.draw(mood, elapsed);
@@ -508,7 +550,9 @@ export class SceneView {
     this.giant.pose(picture, sight, mood.aura, elapsed);
     this.shield.draw(picture, elapsed);
     this.stones.draw(picture, sight, elapsed);
-    this.skyfall.draw(picture);
+    this.skyfall.draw(strikes.find(({ kind }) => kind === 'skyfall'), me.time);
+    const rocks = strikes.filter(({ kind, landsAt }) => kind === 'meteor' && me.time < landsAt);
+    for (const [index, meteor] of this.meteors.entries()) meteor.draw(rocks[index], me.time);
     for (const [seat, hero] of this.heroes.entries()) {
       const figure = [me, ...team].find((one) => one.seat === seat);
       hero.group.visible = figure !== undefined;
@@ -555,24 +599,34 @@ export class SceneView {
   /** Everything that comes at a steady pace: dust under people's feet, sparks, fire, and what drifts on the wind. */
   private fillAir(picture: Picture, moves: Move[], elapsed: number): void {
     const { spectacle, giant, skyfall, camera } = this;
-    const { me, team, strikes, phase, beaten, circles } = picture;
+    const { me, team, strikes, boss, phase, beaten, circles, arena, heading } = picture;
     const figures = [me, ...team];
     for (const move of moves) spectacle.move(move, ROLE_COLORS[roleIn(move.figure.seat)]);
     for (const { seat, at, state } of figures) {
       if (state.dashLeft > 0) spectacle.streak(at, ROLE_COLORS[roleIn(seat)], elapsed, seat);
       if (state.frenzyLeft > 0) spectacle.rage(at, elapsed, seat);
     }
-    for (const { kind, landsAt } of strikes) {
+    for (const strike of strikes) {
+      const { kind, landsAt } = strike;
       const left = (landsAt - me.time) * STEP;
+      if (kind === 'breath' && breathes(strike, me.time) && !giant.isReeling) spectacle.breathe(giant.mouth, heading, elapsed);
+      if (kind === 'gale' && isBlowing(landsAt, me.time)) {
+        spectacle.blow(elapsed);
+        this.follow.shake(0.03);
+      }
       if (left <= 0) continue;
+      if (kind === 'breath' && left < 1.5) spectacle.gather(giant.mouth, 0xff8a30, 0.7 * (1 - left / 1.5), elapsed);
       if (kind === 'pillars' && left < 2.4) spectacle.gather(giant.heart, 0xffc890, 1 - left / 2.4, elapsed);
       if (kind === 'slam' && left < 1.6) spectacle.steam(giant.fistAt, 0xff8a4a, 1, elapsed);
     }
     if (giant.isReeling) spectacle.steam(giant.heart, GLOW, 1, elapsed);
     if (giant.rockAt) spectacle.trail(giant.rockAt, elapsed);
-    if (skyfall.rockAt) spectacle.burn(skyfall.rockAt, RADIUS, elapsed);
+    for (const { rockAt, radius } of [skyfall, ...this.meteors]) if (rockAt) spectacle.burn(rockAt, radius, elapsed);
+    for (const far of this.ripples.draw(strikes, me.time, this.moods.now.aura)) spectacle.tremble(far, elapsed);
+    const burning = arena.fires.length === 0 ? [] : arena.tiles.filter((tile) => arena.isBurning(tile) && arena.standing(tile.q, tile.r));
+    if (burning.length > 0) spectacle.flames(burning, elapsed);
     spectacle.mend(circles, elapsed);
-    spectacle.drift(me.at, phase, beaten, elapsed);
+    spectacle.drift(me.at, boss, phase, beaten, elapsed);
     const scale = (this.renderer.domElement.height / 2) * camera.projectionMatrix.elements[5]!;
     spectacle.update(scale, elapsed);
   }

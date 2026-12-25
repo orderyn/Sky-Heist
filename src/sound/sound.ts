@@ -41,17 +41,25 @@ const SECONDS: typeof SWINGS = {
 };
 /** How long an arrow and an orb are in the air, in seconds for each metre. */
 const FLIGHT = { tank: 0, dps: 0, subDps: 1 / 55, healer: 1 / 26 };
-const LANDINGS: Record<StrikeKind, EffectName> = {
+const LANDINGS: Partial<Record<StrikeKind, EffectName>> = {
   slam: 'slam',
   mark: 'mark',
   pillars: 'blast',
   grasp: 'grab',
   skyfall: 'skyfall',
+  breath: 'breath',
+  meteor: 'meteor',
+  quake: 'pound',
 };
+/** Those that come in numbers are quieter. */
+const LOUD: Partial<Record<StrikeKind, number>> = { mark: 0.8, meteor: 0.6 };
 /** Those that announce themselves, and how long before they land, in seconds. */
 const APPROACHES: Partial<Record<StrikeKind, { effect: EffectName; before: number }>> = {
   pillars: { effect: 'gather', before: 2 },
   skyfall: { effect: 'falling', before: 1.6 },
+  breath: { effect: 'inhale', before: 1.4 },
+  meteor: { effect: 'falling', before: 1.6 },
+  gale: { effect: 'gale', before: tuning.warden.gale.blows },
 };
 
 /** How loud everything is, each from 0 to 1. */
@@ -79,7 +87,8 @@ export class Sound {
   /** When the sounds end that are playing now. */
   private playing: number[] = [];
   private readonly cued = new Set<number>();
-  private readonly announced = new Set<number>();
+  /** By their kinds and the steps on which they land. */
+  private readonly announced = new Set<string>();
   private urgent = '';
   private alarmIn = 0;
 
@@ -165,8 +174,10 @@ export class Sound {
         return this.play('dodge', own);
       case 'rockReturned':
         return this.play('returned', { at: { x: 0, z: 0 } });
-      case 'landed':
-        return this.play(LANDINGS[event.kind], { at: event.at, gain: event.kind === 'mark' ? 0.8 : 1.2 });
+      case 'landed': {
+        const effect = LANDINGS[event.kind];
+        return effect && this.play(effect, { at: event.at, gain: LOUD[event.kind] ?? 1.2 });
+      }
       case 'shared':
         return this.play(event.seats.length > 0 ? 'shared' : 'hurt');
       case 'reeling':
@@ -214,7 +225,7 @@ export class Sound {
     this.ear = { x, z, turn: look.turn };
     if (!context || !music || context.state !== 'running') return;
     if (this.volumes.music > 0) {
-      music.play(pieceFor(session));
+      music.play(pieceFor(session), session.boss);
       music.update();
     }
     if (!playing || !session.fighting) return;
@@ -252,11 +263,12 @@ export class Sound {
   }
 
   private warnOfStrikes({ strikes, me }: Session): void {
-    for (const { id, kind, landsAt } of strikes) {
+    for (const { kind, landsAt } of strikes) {
+      const name = `${kind} ${landsAt}`;
       const approach = APPROACHES[kind];
       const left = (landsAt - me.time) * STEP;
-      if (!approach || left > approach.before || left < approach.before - 0.5 || this.announced.has(id)) continue;
-      this.announced.add(id);
+      if (!approach || left > approach.before || left < approach.before - 0.5 || this.announced.has(name)) continue;
+      this.announced.add(name);
       this.play(approach.effect, { gain: 0.9 });
     }
   }

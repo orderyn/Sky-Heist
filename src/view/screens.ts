@@ -1,10 +1,11 @@
 import type { MemberUpdate } from '../online/messages';
 import { isInvited, onClaude } from '../online/route';
 import type { Session } from '../online/session';
+import { type Boss, BOSSES } from '../sim/bosses';
 import { ROLES } from '../sim/roles';
 import { fillList, find, part, remember, setIcon, setText } from './dom';
 import { drawResults } from './results';
-import { namesOf, ROLE_NAMES, ROLE_TEXTS, SKILL_KEYS, SKILL_NAMES } from './words';
+import { BOSS_TEXTS, namesOf, ROLE_NAMES, ROLE_TEXTS, SKILL_KEYS, SKILL_NAMES } from './words';
 
 export type ScreenName = 'start' | 'team' | 'paused' | 'won' | 'lost';
 
@@ -38,11 +39,12 @@ export class Screens {
   /** Set while the game is on its way to what the player chose. */
   private busy = false;
 
-  /** Calls back when the player presses the big button on a screen, the one beside it, or a role. */
+  /** Calls back when the player presses the big button on a screen, the one beside it, a role, or a boss. */
   constructor(
     onMain: () => void,
     onOther: () => void,
     private readonly onRole: (seat: number) => void,
+    private readonly onBoss: (boss: Boss) => void,
   ) {
     this.main.addEventListener('click', () => {
       // Capturing the mouse can take a second, and must not start twice.
@@ -103,7 +105,25 @@ export class Screens {
     if (wasDisabled && !this.main.disabled && free) this.main.focus();
 
     if (over) drawResults(situation.session);
-    if (over || current === 'team') this.drawTeam(situation);
+    if (over || current === 'team') {
+      this.drawBosses(situation.session);
+      this.drawTeam(situation);
+    }
+  }
+
+  private drawBosses({ room, boss, nextBoss }: Session): void {
+    // In the middle of a fight, there is no choice left.
+    const isFighting = room?.outcome === 'fighting';
+    const chosen = isFighting ? boss : nextBoss;
+    fillList(find('bosses'), [...BOSSES], (button, one) => {
+      button.onclick = () => this.onBoss(one);
+      button.setAttribute('aria-pressed', String(one === chosen));
+      (button as HTMLButtonElement).disabled = isFighting && one !== chosen;
+      const { name, level } = BOSS_TEXTS[one];
+      setText(part(button, 'name'), name);
+      setText(part(button, 'level'), level);
+    });
+    setText(find('boss-about'), BOSS_TEXTS[chosen].about);
   }
 
   private get nameField(): HTMLInputElement {
@@ -146,29 +166,30 @@ export class Screens {
 }
 
 function describe(screen: ScreenName, situation: Situation): Words {
-  const { withFriends } = situation;
+  const { withFriends, session } = situation;
+  const { name } = BOSS_TEXTS[session.boss];
   const other = withFriends ? 'Leave the team' : 'Main menu';
   switch (screen) {
     case 'start':
       return {
         title: 'Sky Warden',
-        summary: 'Bring the stone giant down before it does the same to you.',
+        summary: 'Three giants guard the sky. Bring them down before they do the same to you.',
         main: 'Play with friends',
         other: 'Play alone',
       };
     case 'paused':
-      return { title: 'Paused', summary: 'The Warden is waiting.', main: 'Continue', other };
+      return { title: 'Paused', summary: `The ${name} is waiting.`, main: 'Continue', other };
     case 'won':
       return {
-        title: 'You beat the Warden',
-        summary: whoIsReady(situation) || 'The giant is back to rubble. You can also try another role.',
+        title: `You beat the ${name}`,
+        summary: whoIsReady(situation) || 'You can also take on another boss, or try another role.',
         main: 'Fight again',
         other,
       };
     case 'lost':
       return {
         title: isTeamDown(situation) ? 'Your team went down' : 'The last island fell',
-        summary: whoIsReady(situation) || 'The Warden is still standing. You can also try another role.',
+        summary: whoIsReady(situation) || `The ${name} is still standing. You can also try another role.`,
         main: 'Try again',
         other,
       };
@@ -176,7 +197,7 @@ function describe(screen: ScreenName, situation: Situation): Words {
       return withFriends
         ? { title: 'Your team', other, ...describeTeam(situation) }
         : {
-            title: 'Pick your role',
+            title: 'Pick your fight',
             summary: 'The computer plays the other three.',
             main: 'Start the fight',
             other,

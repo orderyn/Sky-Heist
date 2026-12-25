@@ -8,16 +8,17 @@ import { readRoomUpdate } from './messages';
 import { type Act, type Connection, Network, type Visitor } from './network';
 import type { SessionEvent } from './session';
 
-const { phases } = tuning;
+const { phases } = tuning.bosses.warden;
 const before = structuredClone(tuning.warden);
+const { health } = tuning.bosses.warden;
 afterEach(() => {
-  tuning.phases = phases;
+  tuning.bosses.warden = { health, phases };
   Object.assign(tuning.warden, structuredClone(before));
 });
 
 /** Every fight is nothing but this attack, so many seconds after it began. */
 const only = (kind: StrikeKind, at: number) => {
-  tuning.phases = [{ until: 0, round: 1000, bigAttacks: [{ kind, at }] }];
+  tuning.bosses.warden.phases = [{ until: 0, round: 1000, bigAttacks: [{ kind, at }] }];
 };
 /** Swipes and rocks hurt nobody here, because this is not about them. */
 const spare = () => {
@@ -128,7 +129,7 @@ describe('the pillars', () => {
       expect(viewer.sees('reeling')).toHaveLength(1);
       expect(viewer.session.isShielded).toBe(false);
     }
-    expect(whileShielded).toEqual(new Set([tuning.warden.health]));
+    expect(whileShielded).toEqual(new Set([tuning.bosses.warden.health]));
     expect(spread(reeling.seen.map(([moment]) => moment!))).toBeLessThan(steps(0.3));
     // The last blow and the news of it come together.
     for (const [i] of team.entries()) {
@@ -337,8 +338,8 @@ describe('the phases', () => {
   const quick = () => {
     spare();
     tuning.warden.slam.damage = tuning.warden.mark.damage = 0;
-    tuning.warden.health = 3000;
-    tuning.phases = [
+    tuning.bosses.warden.health = 3000;
+    tuning.bosses.warden.phases = [
       { until: 0.7, round: 1000, bigAttacks: [{ kind: 'slam', at: 1.5 }] },
       { until: 0.35, round: 1000, bigAttacks: [{ kind: 'mark', at: 3 }] },
       { until: 0, splits: true, round: 1000, bigAttacks: [{ kind: 'slam', at: 3 }] },
@@ -368,7 +369,7 @@ describe('the phases', () => {
         if (!room || room.outcome !== 'fighting') continue;
         for (const { startsAt } of strikes) starts[i]!.add(startsAt);
         if (time(viewer) >= changesUntil - 1) continue;
-        const goal = tuning.phases[which - 1]!.until * tuning.warden.health;
+        const goal = tuning.bosses.warden.phases[which - 1]!.until * tuning.bosses.warden.health;
         if (room.warden.health !== goal) wrong.push(`${i}: ${room.warden.health}`);
         const isHit = strikes.some(({ landsAt }) => landsAt > time(viewer));
         if (isHit || arena.holes.length > 0) wrong.push(`${i}: attacks`);
@@ -430,7 +431,7 @@ describe('the phases', () => {
 
 describe('a whole fight', () => {
   it('never sends a message that the others cannot read', () => {
-    tuning.warden.health = 26_000;
+    tuning.bosses.warden.health = 26_000;
     const network = new Network();
     // The stand-ins get far enough on their own.
     const player = network.join('An', { role: 'tank' });
@@ -449,5 +450,31 @@ describe('a whole fight', () => {
     expect(phasesSeen).toEqual(new Set([0, 1, 2]));
     expect(kinds).toEqual(new Set(['slam', 'mark', 'pillars', 'grasp', 'skyfall']));
     expect(player.session.standing).toBe('in');
+  });
+});
+
+describe('fire and burning rocks', () => {
+  it('are the same for everyone, whatever their connection', () => {
+    spare();
+    only('meteor', 2);
+    const network = new Network();
+    const team = network.joinAll(...LAGS);
+    network.run(3.5);
+    const rocks = team[0].session.strikes.map(({ q, r }) => gridToWorld(q, r));
+    expect(rocks).toHaveLength(4);
+    // Nobody takes the last one.
+    for (const [i, visitor] of team.entries()) visitor.act = goTo(rocks[Math.min(i, 2)]!);
+    network.run(6);
+    for (const viewer of team) {
+      const shared = viewer.sees('shared');
+      expect(shared).toEqual([{ type: 'shared', kind: 'meteor', seats: [], share: tuning.warden.meteor.missed }]);
+      const [last] = rocks.slice(-1);
+      const { arena } = viewer.session;
+      expect(rocks.map(({ x, z }) => arena.isBurning(worldToGrid(x, z)))).toEqual([false, false, false, true]);
+      expect(arena.fires.map(({ q, r }) => ({ q, r }))).toEqual([worldToGrid(last!.x, last!.z)]);
+      const { meteor } = tuning.warden;
+      const took = fullHealth(viewer.session.me.seat) - viewer.session.player.health;
+      expect(took).toBe(meteor.missed + meteor.damage);
+    }
   });
 });

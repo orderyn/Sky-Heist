@@ -176,7 +176,7 @@ dl:not(.with-warden) > .warden {
 }
 
 /* Where the next phases begin. */
-#warden-health i {
+#warden-health .mark {
   position: absolute;
   top: 0;
   width: 3px;
@@ -677,6 +677,50 @@ h2 {
   gap: 16px;
 }
 
+#choice {
+  display: grid;
+  gap: 6px;
+}
+
+#bosses {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+#bosses button {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.08);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+#bosses .name {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+#bosses button:hover:enabled {
+  background: rgb(255 255 255 / 0.16);
+}
+
+#bosses button[aria-pressed='true'] {
+  border-color: var(--gold);
+  background: rgb(255 255 255 / 0.14);
+}
+
+#bosses .level,
+#boss-about {
+  color: var(--quiet);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
 #roles {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -893,13 +937,15 @@ button:disabled {
   }
 }
 
-/* In a low window, only the role that is picked says what it does. */
 @media (height < 720px) {
   #screen {
     gap: 14px;
     padding-block: 18px;
   }
+}
 
+/* In a low window, only the role that is picked says what it does. */
+@media (height < 860px) {
   #roles button[aria-pressed='false'] .job {
     display: none;
   }
