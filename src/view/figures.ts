@@ -7,6 +7,7 @@ import {
   CylinderGeometry,
   Float32BufferAttribute,
   IcosahedronGeometry,
+  type Object3D,
   SphereGeometry,
   TorusGeometry,
   Uint16BufferAttribute,
@@ -30,7 +31,7 @@ const BRASS = 0xc9a45a;
 
 /** The parts of a figure that move. */
 export interface Joints {
-  body: Bone;
+  body: Object3D;
   head: Bone;
   /** From the hips, first the left one. */
   legs: [Bone, Bone];
@@ -93,7 +94,7 @@ function eyes(rig: Rig, head: Bone, ahead: number, up: number): void {
  * Cloth that hangs down the back in rows, one for each of its bones. The back
  * and the front each have faces of their own.
  */
-function cloth(rig: Rig, joints: Joints, color: number, shape: { width: number; wider: number; length: number; back: number; up: number; aside?: number }): void {
+export function cloth(rig: Rig, joints: Pick<Joints, 'body' | 'cape'>, color: number, shape: { width: number; wider: number; length: number; back: number; up: number; aside?: number }): void {
   const { width, wider, length, back, up, aside = 0 } = shape;
   const step = length / CAPE_ROWS;
   if (joints.cape.length === 0) {

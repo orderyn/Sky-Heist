@@ -207,6 +207,25 @@ const SMASH_HOLD = 0.3;
 export const SMASH_TILT = radians(38);
 const SHOULDER = 1.15;
 
+/** The big blade of the DPS, along +x from its handle on, with its flat side up. */
+export function addBlade(rig: Rig, bone: Bone): void {
+  const GUARD = 0x47506a;
+  // Everything lies along +x, with the flat of the blade facing up.
+  const along = (shape: CylinderGeometry) => shape.rotateZ(-Math.PI / 2);
+  rig.add(bone, new CylinderGeometry(0.045, 0.045, 0.52, 7).rotateZ(Math.PI / 2), 0x5a3524, { at: [0.55, 0, 0] });
+  rig.add(bone, new DodecahedronGeometry(0.09, 0), BRASS, { at: [0.28, 0, 0] });
+  rig.add(bone, new BoxGeometry(0.13, 0.13, 0.4), GUARD, { at: [0.85, 0, 0] });
+  for (const side of [-1, 1]) {
+    const horn = new ConeGeometry(0.075, 0.3, 5).rotateX((Math.PI / 2) * side);
+    rig.add(bone, horn, BRASS, { at: [0.88, 0, 0.32 * side], turn: [0, -24 * side, 0] });
+  }
+  rig.add(bone, new OctahedronGeometry(0.11, 0), 0xff7a2a, { at: [0.88, 0.05, 0], glint: 1 });
+  const flat: [number, number, number] = [1, 0.32, 1];
+  rig.add(bone, along(new CylinderGeometry(0.2, 0.17, 1.1, 4)), STEEL, { at: [1.45, 0, 0], scale: flat, glint: 1 });
+  rig.add(bone, along(new ConeGeometry(0.2, 0.46, 4)), STEEL, { at: [2.23, 0, 0], scale: flat, glint: 1 });
+  rig.add(bone, new BoxGeometry(0.95, 0.1, 0.055), 0x9fb0c6, { at: [1.4, 0, 0] });
+}
+
 /** One big blade. */
 export class Blade implements Gear {
   private static readonly CARRIED = hold(0, 1, 0, -48, 52);
@@ -224,22 +243,7 @@ export class Blade implements Gear {
   constructor(rig: Rig, body: Bone) {
     this.swinging = rig.bone(body);
     this.held = new Held(rig, this.swinging, { ...Blade.CARRIED });
-    const { bone } = this.held;
-    const GUARD = 0x47506a;
-    // Everything lies along +x, with the flat of the blade facing up.
-    const along = (shape: CylinderGeometry) => shape.rotateZ(-Math.PI / 2);
-    rig.add(bone, new CylinderGeometry(0.045, 0.045, 0.52, 7).rotateZ(Math.PI / 2), 0x5a3524, { at: [0.55, 0, 0] });
-    rig.add(bone, new DodecahedronGeometry(0.09, 0), BRASS, { at: [0.28, 0, 0] });
-    rig.add(bone, new BoxGeometry(0.13, 0.13, 0.4), GUARD, { at: [0.85, 0, 0] });
-    for (const side of [-1, 1]) {
-      const horn = new ConeGeometry(0.075, 0.3, 5).rotateX((Math.PI / 2) * side);
-      rig.add(bone, horn, BRASS, { at: [0.88, 0, 0.32 * side], turn: [0, -24 * side, 0] });
-    }
-    rig.add(bone, new OctahedronGeometry(0.11, 0), 0xff7a2a, { at: [0.88, 0.05, 0], glint: 1 });
-    const flat: [number, number, number] = [1, 0.32, 1];
-    rig.add(bone, along(new CylinderGeometry(0.2, 0.17, 1.1, 4)), STEEL, { at: [1.45, 0, 0], scale: flat, glint: 1 });
-    rig.add(bone, along(new ConeGeometry(0.2, 0.46, 4)), STEEL, { at: [2.23, 0, 0], scale: flat, glint: 1 });
-    rig.add(bone, new BoxGeometry(0.95, 0.1, 0.055), 0x9fb0c6, { at: [1.4, 0, 0] });
+    addBlade(rig, this.held.bone);
     this.grips = [this.held.grip(0.42, 0), this.held.grip(0.68, 0)];
   }
 

@@ -224,6 +224,11 @@ The start menu has a switch that adds 150 ms of lag, to try this out alone.
 - `server` serves the game, runs the rooms and keeps the heroes.
 - `src/input` turns the mouse, the keyboard and touches into actions.
 - `src/view` draws the game and its menus. It reads the game state and never changes it. The special skills are in `specials.ts`, made of the parts in `spell-parts.ts`.
+- `src/assets/people.ts` holds the body and the recorded movements of the people. `node tools/bake-people.mjs <folder>` makes it from the two libraries named below. `clips.ts` in `src/view` reads it, `mover.ts` blends the movements, and `body.ts` puts the clothes on. So far only the DPS uses it, and the other three roles are still made of simple shapes.
 - `src/sound` makes every sound and plays the music. Both are made while the game runs, so there are no sound files.
 
 The game draws fewer pixels by itself when a computer cannot keep up, and goes back when that does not help.
+
+## Thanks
+
+The movements and the body under the clothes of the DPS come from [Universal Animation Library](https://opengameart.org/content/universal-animation-library) and [Universal Animation Library 2](https://opengameart.org/content/universal-animation-library-2) by Quaternius. Both are free for any use (CC0).

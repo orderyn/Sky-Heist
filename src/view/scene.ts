@@ -48,7 +48,7 @@ import { breathes, Giant } from './giant';
 import { Ground } from './ground';
 import { ROLE_COLORS } from './figures';
 import { THROW_TIME } from './gear';
-import { createHeroes } from './hero';
+import { createHeroes, loadPeople } from './hero';
 import { Guide, PingLights } from './markers';
 import { Moods } from './mood';
 import type { Move } from './moves';
@@ -283,6 +283,14 @@ export class SceneView {
     // A special skill must not make the picture stop while its shaders are built.
     if (this.renderer.extensions.has('KHR_parallel_shader_compile')) void this.renderer.compileAsync(this.scene, this.camera);
     else this.renderer.compile(this.scene, this.camera);
+    // The figures made of simple shapes stand in until the people are here, and for good if they cannot be loaded.
+    loadPeople().then((people) => {
+      for (const [seat, person] of people) {
+        this.scene.remove(this.heroes[seat]!.group);
+        this.scene.add(person.group);
+        this.heroes[seat] = person;
+      }
+    }, () => {});
   }
 
   /** Draws less of what is only there for the look, for phones and slow computers. */

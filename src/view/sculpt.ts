@@ -118,7 +118,11 @@ const repeat = (values: number[], times: number) => Array.from({ length: times }
 /** A sculpture whose parts can move. It is still drawn in a single go. */
 export class Rig {
   readonly bones: Bone[] = [];
+  /** The parts that no other part holds. */
+  readonly tops: Object3D[] = [];
   readonly sculpture = new Sculpture();
+  /** For the bones whose pieces are not placed as seen from there: how to get from those pieces to the bone. */
+  readonly rests = new Map<Bone, Matrix4>();
   private skeleton: Skeleton | undefined;
 
   /** Adds a part that can move, at a place in its parent. */
@@ -147,8 +151,8 @@ export class Rig {
   /** Makes a mesh that moves along with the bones out of a shape that was built for them. */
   dress(shape: BufferGeometry, material: Material): SkinnedMesh {
     const mesh = new SkinnedMesh(shape, material);
-    // Every piece was placed as seen from its own bone.
-    this.skeleton ??= new Skeleton(this.bones, this.bones.map(() => new Matrix4()));
+    // Most pieces were placed as seen from their own bone.
+    this.skeleton ??= new Skeleton(this.bones, this.bones.map((bone) => this.rests.get(bone) ?? new Matrix4()));
     mesh.bind(this.skeleton, new Matrix4());
     mesh.castShadow = true;
     mesh.receiveShadow = true;
