@@ -99,19 +99,19 @@ To go back to an older version, stop the updates first. Then find its tag in the
 
 ## Next to a website
 
-If something else already uses ports 80 and 443, start only the game. It then listens on port 8080 of the server itself, where only that server can reach it:
+If something else already uses ports 80 and 443, start only the game. It then listens on port 9000:
 
 ```bash
 docker compose up -d game
 ```
 
-`DOMAIN` still has to be set in `.env`. To use another port, add a line such as `GAME_PORT=9000`.
+`DOMAIN` still has to be set in `.env`. To use another port, add a line such as `GAME_PORT=9100`. With `GAME_PORT=127.0.0.1:9000`, only the server itself can reach the game, so that everyone has to come in over your web server.
 
 Then let your web server pass a domain on to it. For Nginx, this goes in a `server` block that already has a certificate for the domain:
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:8080;
+    proxy_pass http://127.0.0.1:9000;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
@@ -126,13 +126,13 @@ For Caddy, this is all it takes:
 
 ```
 game.example.com {
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy 127.0.0.1:9000
 }
 ```
 
 ### When the web server runs in Docker
 
-Inside another container, `127.0.0.1:8080` leads nowhere. Find out which container has port 80, and connect it to the network of the game:
+Inside another container, `127.0.0.1:9000` leads nowhere. Find out which container has port 80, and connect it to the network of the game:
 
 ```bash
 docker ps --filter publish=80
@@ -146,14 +146,7 @@ Then use `http://sky-warden-game-1:8080` in the settings above. If you ever crea
 
 ## Without a domain
 
-The game also runs on a port of its own, without HTTPS. Nobody signs in anywhere, but what players send is not encrypted. Put this in a file called `compose.override.yaml` next to `compose.yaml`:
-
-```yaml
-services:
-  game:
-    ports:
-      - "9000:8080"
-```
+The game also runs on a port of its own, without HTTPS. Nobody signs in anywhere, but what players send is not encrypted. `DOMAIN` still has to be set in `.env`, but any name will do.
 
 Start only the game with `docker compose up -d game`, and open port 9000 for TCP in the firewall of the server's provider. The address is `http://`, then the IP address of the server, then `:9000`.
 
