@@ -2,7 +2,7 @@
 
 Boss fights in a small open world in the sky, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
 
-The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. A win takes about four to six minutes. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
+The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. A win takes about two minutes against the first boss and up to five against the last. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
 The repository is named after an earlier idea for the game.
 
