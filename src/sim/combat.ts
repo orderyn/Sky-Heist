@@ -14,6 +14,7 @@ import {
   type Actions,
   countDown,
   inPlay,
+  isFree,
   lose,
   movePlayer,
   type Player,
@@ -23,6 +24,7 @@ import {
   throwOff,
 } from './player';
 import type { Role } from './roles';
+import { isHarmful, SPECIALS, type SpellKind } from './specials';
 import { type Attack, type AttackKind, hasArrived, hits, isBehind, isBlowing, waveAt } from './warden';
 
 /** What a player hits goes by a number. The Warden is this one, and a pillar or the hand has its own `id`. */
@@ -36,6 +38,10 @@ export type PlayerEvent =
   | { type: 'skill'; targets: number[]; behind: boolean; spot: Point }
   /** The player used their second skill. */
   | { type: 'second'; targets: number[] }
+  /** The player used up their meter for a special skill. */
+  | { type: 'special'; kind: SpellKind }
+  /** They tried to, but nothing can hurt the boss at the moment, so they kept it. */
+  | { type: 'shielded' }
   /** There was nothing in reach for a skill to hit, so it was not used up. */
   | { type: 'outOfReach' }
   | { type: 'parried'; attack: Attack }
@@ -66,6 +72,8 @@ export interface Surroundings {
   teammates: PlayerState[];
   /** False before a fight and after it, when nothing can be hurt. */
   fighting: boolean;
+  /** How strong the boss is, which multiplies its damage. */
+  power: number;
   /** Pillars protect the Warden, or the ground is changing. */
   shielded: boolean;
   /** The hand that held this player is gone. */
@@ -101,7 +109,8 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
       events.push({ type: 'thrown' });
     }
   }
-  const able = player.health > 0 && player.stuckLeft === 0 && player.heldLeft === 0 && !player.thrown;
+  player.castLeft = countDown(player.castLeft);
+  const able = isFree(player) && player.stuckLeft === 0;
   const actions = able ? asked : standStill(asked.aim);
   player.stuckLeft = countDown(player.stuckLeft);
   player.sinceHurt += 1;
@@ -123,7 +132,8 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   }
 
   events.push(...land(player, around));
-  if (!inPlay(player)) player.bulwarkLeft = player.frenzyLeft = 0;
+  if (!inPlay(player)) player.bulwarkLeft = player.frenzyLeft = player.castLeft = 0;
+  if (around.fighting) player.charge = Math.min(1, player.charge + chargeFrom(events, player.role));
 
   // A parry that runs out has cancelled nothing, and leaves the player stuck.
   if (player.parryLeft > 0) {
@@ -145,12 +155,12 @@ function placeToReturn({ position, spawn }: Player, { arena, attacks, teammates 
   const isSafe = (tile: Tile) =>
     !arena.isFalling(tile) &&
     !attacks.some((one) => one.at && one.kind !== 'grasp' && !one.result && hits(one, tile, arena));
-  const isFree = (tile: Tile) =>
+  const isEmpty = (tile: Tile) =>
     teammates.every((one) => apart(one.position, tile) > ROOM) &&
     arena.standingStones.every((stone) => apart(gridToWorld(stone.q, stone.r), tile) > ROOM);
   const goal = nearest(teammates.map((one) => one.position), position) ?? spawn;
   const standing = arena.tiles.filter(({ q, r }) => arena.standing(q, r));
-  const free = standing.filter(isFree);
+  const free = standing.filter(isEmpty);
   const place = nearest(free.filter(isSafe), goal) ?? nearest(free, goal) ?? nearest(standing, goal) ?? spawn;
   return { x: place.x, z: place.z };
 }
@@ -176,6 +186,15 @@ function strike(player: Player, actions: Actions, around: Surroundings): PlayerE
   player.bulwarkLeft = countDown(player.bulwarkLeft);
   player.frenzyLeft = countDown(player.frenzyLeft);
   if (player.parryLeft > 0) return events;
+
+  if (actions.special !== undefined && player.charge >= 1 && fighting && inPlay(player)) {
+    const kind = SPECIALS[role][actions.special];
+    if (shielded && isHarmful(kind)) return [...events, { type: 'shielded' }];
+    player.charge = player.bulwarkLeft = 0;
+    player.castLeft = steps(tuning.specials.cast);
+    player.facing = inward(position);
+    return [...events, { type: 'special', kind }];
+  }
 
   if (actions.skill && player.bulwarkLeft > 0) {
     player.bulwarkLeft = 0;
@@ -269,12 +288,12 @@ export const canParry = (kind: AttackKind) => kind === 'swipe' || kind === 'rock
 export const canBlock = (kind: AttackKind) => canParry(kind) || kind === 'pillars' || kind === 'breath';
 
 /** Decides how the attacks that land on this step end for the player. */
-function land(player: Player, { attacks, teammates, arena, time }: Surroundings): PlayerEvent[] {
+function land(player: Player, { attacks, teammates, arena, time, power }: Surroundings): PlayerEvent[] {
   const landing = attacks.filter((attack) => !attack.result && attack.landsAt >= time && hasArrived(attack, player.position, time));
   return landing.map((attack): PlayerEvent => {
     const { kind } = attack;
     const isHit = kind === 'quake' ? isInWave(attack, player, time) : hits(attack, player.position, arena);
-    const isThere = inPlay(player) && player.heldLeft === 0 && isHit;
+    const isThere = isFree(player) && isHit;
     if (!isThere || (kind === 'grasp' && dodges(player, arena))) {
       attack.result = 'avoided';
       return { type: 'avoided', attack };
@@ -290,7 +309,7 @@ function land(player: Player, { attacks, teammates, arena, time }: Surroundings)
     }
     attack.result = 'hurt';
     if (kind === 'grasp') hold(player, attack);
-    lose(player, damageOf(kind));
+    lose(player, damageOf(kind, power));
     player.sinceHurt = 0;
     return { type: 'hurt', attack, early: canParry(kind) && player.stuckLeft > 0 };
   });
@@ -329,9 +348,26 @@ export const breakerDamage = (cracks: number) =>
   tuning.breaker.damage + tuning.breaker.damagePerCrack * cracks;
 
 /** Health that a hit takes from the player at once. The share of a Skyfall depends on how many there are. */
-export function damageOf(kind: AttackKind): number {
+export function damageOf(kind: AttackKind, power: number): number {
   const attack = tuning.warden[kind];
-  return 'damage' in attack ? attack.damage : 0;
+  return 'damage' in attack ? attack.damage * power : 0;
+}
+
+/** How much of the meter all of this fills. */
+function chargeFrom(events: PlayerEvent[], role: Role): number {
+  const { hit, parry, block, skill } = tuning.charge;
+  const parts = events.map((event) => {
+    if (event.type === 'attacked') return event.target === undefined ? 0 : hit[role];
+    if (event.type === 'skill' || event.type === 'second') return skill;
+    return event.type === 'parried' ? parry : event.type === 'blocked' ? block : 0;
+  });
+  return parts.reduce((sum, part) => sum + part, 0);
+}
+
+/** The direction from a place to the middle of the island. */
+function inward({ x, z }: Point): Point {
+  const distance = Math.hypot(x, z) || 1;
+  return { x: -x / distance, z: -z / distance };
 }
 
 /** Whether the Bulwark of `tank` stands between the Warden and someone at `position`. */

@@ -12,6 +12,13 @@ const TO_WARDEN = { x: -1, z: 0 };
 /** For tests: a phase without big attacks, which lasts until the Warden is down. */
 export const NOTHING: Phase = { until: 0, round: 1, bigAttacks: [] };
 
+/** For tests: nobody's meter fills up, so that a fight goes on as it would without the special skills. Gives a way back. */
+export function withoutSpecials(): () => void {
+  const { charge } = tuning;
+  tuning.charge = { hit: { tank: 0, dps: 0, subDps: 0, healer: 0 }, parry: 0, block: 0, skill: 0 };
+  return () => void (tuning.charge = charge);
+}
+
 type DuelEvent = (PlayerEvent | { type: Outcome }) & { at: number };
 
 /**

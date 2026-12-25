@@ -209,7 +209,7 @@ describe('the healer', () => {
       expect(spot(4, inward, at(4, 0.3))).toEqual({ x: 4, z: 0.3 });
       // Not one who is far from that spot, out of reach or off to the side.
       expect(spot(0, inward, at(4, 0.3))).toEqual({ x: 9, z: 0 });
-      expect(spot(Infinity, across, at(9, 8.5))).toEqual({ x: 9, z: mend.distance });
+      expect(spot(Infinity, across, at(9, mend.distance + 0.5))).toEqual({ x: 9, z: mend.distance });
       expect(spot(4, across, at(7, 4))).toEqual({ x: 9, z: 4 });
     });
   });

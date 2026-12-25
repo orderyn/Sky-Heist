@@ -24,6 +24,7 @@ import {
 } from '../sim/player';
 import { costOf, type Report, reportOf } from '../sim/report';
 import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
+import { isStopped, type Spell, type SpellKind } from '../sim/specials';
 import {
   type Attack,
   attacksOf,
@@ -61,6 +62,9 @@ export type SessionEvent =
   | { type: 'rockReturned'; seat: number }
   /** What a Breaker did to its target. */
   | { type: 'broke'; seat: number; target: number; damage: number }
+  /** Somebody casts a special skill, and it hurts the boss, by this much so far. */
+  | { type: 'spell'; seat: number; kind: SpellKind }
+  | { type: 'struck'; seat: number; kind: SpellKind; dealt: number }
   /** A big attack hit the ground. A wave does that where it sets off. */
   | { type: 'landed'; kind: StrikeKind; at: Point }
   /** What a Skyfall took from each of those in `seats`, or from everyone if nobody was there. A burning rock that nobody caught does that too. */
@@ -241,6 +245,21 @@ export class Session {
     return this.room?.circles ?? [];
   }
 
+  /** The special skills that are under way. */
+  get spells(): Spell[] {
+    return this.room?.spells ?? [];
+  }
+
+  /** Whether time stands still for the boss. */
+  get isStopped(): boolean {
+    return isStopped(this.spells, this.me.time);
+  }
+
+  /** How strong the boss is, which multiplies its damage. */
+  get power(): number {
+    return tuning.bosses[this.boss].power;
+  }
+
   /** Which phase the fight is in, from 0. */
   get phase(): number {
     return this.room?.phase ?? 0;
@@ -262,7 +281,7 @@ export class Session {
    */
   get nextBigAttack(): { kind: StrikeKind; seconds: number } | undefined {
     const { room, me, arena, fighting } = this;
-    if (!room || !fighting) return undefined;
+    if (!room || !fighting || this.isStopped) return undefined;
     const isBlastDue = room.strikes.some(({ kind, landsAt }) => kind === 'pillars' && me.time < landsAt);
     if (arena.standingStones.length > 0 && !isBlastDue) return undefined;
     const since = me.time - Math.max(room.time, this.changesUntil);
@@ -409,7 +428,7 @@ export class Session {
 
     this.reports = this.reports.filter(({ number }) => number > mine.heard);
     // What the room has not heard of yet still counts here.
-    const lost = this.reports.reduce((sum, { report }) => sum + costOf(report), 0);
+    const lost = this.reports.reduce((sum, { report }) => sum + costOf(report, this.power), 0);
     const { health, guard, playedBy } = update.fighters[this.seat]!;
     const ready = this.wants > this.round;
     Object.assign(this.player, ready ? { health: fullHealth(this.seat), guard: 0 } : { health, guard });
@@ -428,7 +447,12 @@ export class Session {
   }
 
   /** Finds out what has happened since the last update. */
-  private compare(before: RoomUpdate, { time, outcome, phase, lastBreak, fighters }: RoomUpdate): void {
+  private compare(before: RoomUpdate, { time, outcome, phase, lastBreak, fighters, spells }: RoomUpdate): void {
+    for (const { id, kind, seat, dealt } of spells) {
+      const known = before.spells.find((spell) => spell.id === id);
+      if (!known) this.events.push({ type: 'spell', seat, kind });
+      if (dealt > (known?.dealt ?? 0)) this.events.push({ type: 'struck', seat, kind, dealt });
+    }
     if (before.outcome !== 'fighting') return;
     if (phase !== before.phase) {
       this.reelsUntil = -Infinity;
@@ -565,13 +589,13 @@ export class Session {
     while (this.time < present) {
       this.time += 1;
       this.arena.time = this.time;
-      const { player, time, arena, heading, fighting, isShielded: shielded, isFreed: freed } = this;
+      const { player, time, arena, heading, fighting, power, isShielded: shielded, isFreed: freed } = this;
       this.before = { ...player.position };
       const attacks = this.attacks.filter((attack) => this.isOnMe(attack));
       for (const attack of attacks) if (attack.landsAt < time) this.avoid(attack);
 
       const actions = act?.() ?? standStill(player.facing);
-      const around = { time, arena, heading, attacks, teammates, fighting, shielded, freed };
+      const around = { time, arena, heading, attacks, teammates, fighting, power, shielded, freed };
       for (const event of stepPlayer(player, actions, around)) this.note(event);
     }
   }

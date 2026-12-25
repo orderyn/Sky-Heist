@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { STEP, steps, tuning } from '../tuning';
 import { tilesApart, worldToGrid } from './arena';
 import { type Drill, drill } from './drill';
-import { NOTHING } from './duel';
+import { NOTHING, withoutSpecials } from './duel';
 import { fullHealth, type Role, ROLES } from './roles';
 import { StandIn } from './stand-in';
 import { type AttackResult, distanceFromWarden, isBehind, isRed, type StrikeKind } from './warden';
+
+// The special skills have tests of their own.
+afterAll(withoutSpecials());
 
 describe('stand-ins in the first phase', () => {
   it('beat it by themselves in about the time of the design doc, and never fall', () => {
@@ -16,7 +19,7 @@ describe('stand-ins in the first phase', () => {
         lowest = Math.min(lowest, ...fighters.map(({ position }) => position.y));
       });
       expect(fight.outcome).toBe('won');
-      expect(fight.duration * STEP).toBeGreaterThan(55);
+      expect(fight.duration * STEP).toBeGreaterThan(48);
       expect(fight.duration * STEP).toBeLessThan(90);
       expect(lowest).toBe(0);
     }

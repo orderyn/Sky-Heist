@@ -142,7 +142,7 @@ describe('the pillars', () => {
   it('can take cracks two at a time from a Volley between them', () => {
     const { duel, warden, stones, player, go } = withPillars('subDps');
     duel.run(NOTICE);
-    go({ q: 5, r: 0 });
+    go({ q: 8, r: 0 });
     const aim = towards(player, { x: 0, z: 0 });
     expect(duel.run(1, () => ({ skill: true, aim }))).toMatchObject([{ type: 'skill' }]);
     expect(stones().map(({ cracks }) => cracks)).toEqual([3, 0, 3]);
@@ -155,16 +155,16 @@ describe('the pillars', () => {
       return createArena().tiles.filter((tile) => !isRed(tile, strike!, fight.arena));
     };
 
-    it('leave three safe tiles behind each of them', () => {
+    it('leave five safe tiles behind each of them', () => {
       const set = withPillars();
       set.duel.run(NOTICE);
-      expect(safe(set)).toHaveLength(9);
+      expect(safe(set)).toHaveLength(15);
       for (const pillar of PILLARS) {
-        const behind = [4, 5, 6].map((ring) => ({ q: (pillar.q / 3) * ring, r: (pillar.r / 3) * ring }));
+        const behind = [5, 6, 7, 8, 9].map((ring) => ({ q: (pillar.q / 4) * ring, r: (pillar.r / 4) * ring }));
         for (const cell of behind) expect(safe(set).some((tile) => tilesApart(tile, cell) === 0)).toBe(true);
       }
       set.crush(0);
-      expect(safe(set)).toHaveLength(6);
+      expect(safe(set)).toHaveLength(10);
     });
 
     /** What the blast does to someone in this place. */

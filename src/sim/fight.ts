@@ -10,9 +10,10 @@ import {
   worldToGrid,
 } from './arena';
 import { breakerDamage, WARDEN } from './combat';
-import { inPlay, isFree, lose, type PlayerState } from './player';
+import { inPlay, isExposed, isFree, lose, type PlayerState } from './player';
 import { costOf, type Report } from './report';
 import { fullHealth, ROLES, roleIn } from './roles';
+import { blowsOf, goneAt, isStopped, type Spell, type SpellKind } from './specials';
 import {
   cellAhead,
   directWarden,
@@ -94,12 +95,15 @@ export class Fight {
   changesUntil = -Infinity;
   circles: Circle[] = [];
   lastBreak: Break | undefined;
+  /** The special skills that are under way. */
+  spells: Spell[] = [];
   weakSpot: WeakSpot | undefined;
   /** How many Slams and breaths there have been, and how many of them the tank stood up to, which makes the Warden reel. */
   openings = { won: 0, total: 0 };
   readonly arena = createArena();
   /** The steps on which parried rocks hit the Warden. */
   private returningRocks: number[] = [];
+  private lastSpell = 0;
 
   constructor(
     /** The current step on the clock that everyone shares. */
@@ -109,6 +113,11 @@ export class Fight {
   ) {
     this.arena.time = time;
     this.phases = tuning.bosses[warden.boss].phases;
+  }
+
+  /** What multiplies all the damage that the boss does. */
+  get power(): number {
+    return tuning.bosses[this.warden.boss].power;
   }
 
   /** The ground changes between two phases. Until that is over, the Warden does nothing and nobody can hurt it. */
@@ -131,11 +140,17 @@ export class Fight {
     return this.arena.standingStones.length > 0 && !this.isBlastDue;
   }
 
+  /** Time stands still for the boss. */
+  get isStopped(): boolean {
+    return isStopped(this.spells, this.time);
+  }
+
   step(): void {
     this.time += 1;
     const { warden, arena, time } = this;
     arena.time = time;
     if (this.outcome === 'fighting' && !this.paused) this.fightOn();
+    this.spells = this.spells.filter((spell) => time <= goneAt(spell));
 
     warden.attacks = warden.attacks.filter(({ landsAt }) => time <= landsAt + AFTERMATH);
     for (const attack of warden.attacks) {
@@ -164,10 +179,11 @@ export class Fight {
     const strike = strikes.find(isAnswered);
     // A stand-in may have answered it first, while they were taking over or handing back.
     if (attack?.result || strike?.results[fighter.seat]) return;
-    lose(fighter, costOf(report));
+    lose(fighter, costOf(report, this.power));
     if (report.type === 'hit') this.hit(fighter, report);
     if (report.type === 'skill') this.useSkill(fighter, report);
     if (report.type === 'second') this.useSecond(fighter, report.targets);
+    if (report.type === 'special') this.beginSpell(fighter, report.kind);
     if (report.type !== 'answer') return;
     if (strike) this.settleStrike(strike, fighter, report);
     if (!attack) return;
@@ -260,6 +276,43 @@ export class Fight {
     }
   }
 
+  private beginSpell({ seat }: Fighter, kind: SpellKind): void {
+    const { spells, time } = this;
+    // Nobody can fill their meter this quickly.
+    if (spells.some((one) => one.seat === seat)) return;
+    this.lastSpell += 1;
+    spells.push({ id: this.lastSpell, kind, seat, startsAt: time, dealt: 0 });
+  }
+
+  /** Does what the special skills do on this step. */
+  private castOn(): void {
+    const { warden, fighters, arena, time } = this;
+    for (const spell of this.spells) {
+      const { kind, startsAt } = spell;
+      const isAt = (seconds: number) => time === startsAt + steps(seconds);
+      const { worldbreaker, stoppedClock, skycleave, zenith, lifewind } = tuning.specials;
+      if (kind === 'stoppedClock' && isAt(stoppedClock.from)) {
+        this.callOff();
+        warden.reelsUntil = startsAt + steps(stoppedClock.to);
+      }
+      for (const { at, damage } of blowsOf(kind)) {
+        if (time !== startsAt + at) continue;
+        const cracks = kind === 'skycleave' ? this.shatter(WARDEN) : 0;
+        spell.dealt += this.hurtBoss(this.boosted(WARDEN, damage + cracks * skycleave.damagePerCrack));
+      }
+      if (kind === 'worldbreaker' && isAt(worldbreaker.at)) {
+        this.crack(WARDEN, worldbreaker.cracks);
+        warden.reelsUntil = Math.max(warden.reelsUntil ?? 0, time + steps(worldbreaker.reels));
+      }
+      if (kind === 'zenith' && isAt(zenith.at)) {
+        for (const one of fighters) if (one.health > 0) heal(one, zenith.healing);
+      }
+      if (kind !== 'lifewind' || !isAt(lifewind.at)) continue;
+      arena.holes = arena.fires = [];
+      for (const one of fighters) Object.assign(one, { health: fullHealth(one.seat), revival: 0 });
+    }
+  }
+
   private fightOn(): void {
     this.duration += 1;
     const { warden, time, fighters } = this;
@@ -269,7 +322,8 @@ export class Fight {
       if (roleIn(seat) === 'tank' && bulwarkLeft > 0) holdAttention(warden, time);
     }
     const free = targets.filter(isFree);
-    if (!this.isChanging) {
+    this.castOn();
+    if (!this.isChanging && !this.isStopped) {
       if (!this.isWaiting) {
         this.clock += 1;
         this.startBigAttack(free);
@@ -305,6 +359,11 @@ export class Fight {
     const { warden, time } = this;
     warden.strikes = warden.strikes.filter(({ landsAt }) => landsAt <= time);
     for (const attack of warden.attacks) if (attack.landsAt > time) attack.result ??= 'avoided';
+  }
+
+  /** What the boss can still lose in this phase. */
+  get healthLeft(): number {
+    return this.warden.health - this.goal;
   }
 
   /** The health at which this phase is over. */
@@ -374,7 +433,7 @@ export class Fight {
     const { x, z } = gridToWorld(q, r);
     const heading = Math.atan2(z, x);
     const { lastRing } = tuning.island;
-    this.setFire(id, cellAhead(heading, lastRing / 2));
+    this.setFire(id, cellAhead(heading, Math.ceil(lastRing / 2)));
     for (const aside of [-20, 20]) this.setFire(id, cellAhead(heading + radians(aside), lastRing - 1));
   }
 
@@ -396,15 +455,15 @@ export class Fight {
     const there = fighters.filter(({ seat }) => results[seat] === 'hurt');
     if (kind === 'meteor') {
       // Those who stood there have already lost their health.
-      strike.share = there.length > 0 ? 0 : tuning.warden.meteor.missed;
+      strike.share = there.length > 0 ? 0 : tuning.warden.meteor.missed * this.power;
       if (there.length > 0) return;
       this.setFire(strike.id, strike);
-      for (const one of fighters.filter(inPlay)) lose(one, strike.share);
+      for (const one of fighters.filter(isExposed)) lose(one, strike.share);
       return;
     }
     const { shared, missed } = tuning.warden.skyfall;
-    strike.share = there.length > 0 ? shared / there.length : missed;
-    for (const one of there.length > 0 ? there : fighters.filter(inPlay)) {
+    strike.share = (there.length > 0 ? shared / there.length : missed) * this.power;
+    for (const one of there.length > 0 ? there : fighters.filter(isExposed)) {
       lose(one, strike.share);
     }
   }
@@ -427,7 +486,7 @@ export class Fight {
     for (const stone of this.arena.standingStones) {
       const caught = this.fighters.find(({ seat }) => seat === stone.holds);
       if (!caught) continue;
-      lose(caught, drain * STEP);
+      lose(caught, drain * this.power * STEP);
       // Their own computer decides when it throws them, and says so in their state.
       const isOver = this.time > stone.risesAt + steps(holds) + ANSWER_WITHIN;
       if (caught.health === 0 || caught.heldLeft === 0 || isOver) stone.goneAt = this.time;
@@ -439,7 +498,7 @@ export class Fight {
     const { arena, fighters } = this;
     for (const fighter of fighters) {
       const { x, z } = fighter.position;
-      if (!inPlay(fighter) || !fighter.grounded || !arena.isBurning(worldToGrid(x, z))) continue;
+      if (!isExposed(fighter) || !fighter.grounded || !arena.isBurning(worldToGrid(x, z))) continue;
       lose(fighter, tuning.fire.damagePerSecond * STEP);
     }
   }
@@ -497,11 +556,16 @@ export class Fight {
     return cracks;
   }
 
+  /** A weak spot adds to all damage. */
+  private boosted(target: number, damage: number): number {
+    const { time, weakSpot } = this;
+    const isWeak = weakSpot?.target === target && time <= weakSpot.until;
+    return damage * (isWeak ? 1 + tuning.weakSpot.bonus : 1);
+  }
+
   /** Gives the damage that it did. */
   private hurt(target: number, damage: number): number {
-    const { warden, time, weakSpot } = this;
-    const isWeak = weakSpot?.target === target && time <= weakSpot.until;
-    const full = damage * (isWeak ? 1 + tuning.weakSpot.bonus : 1);
+    const full = this.boosted(target, damage);
     if (target !== WARDEN) {
       const stone = this.arena.standingStones.find(({ id }) => id === target);
       if (!stone) return 0;
@@ -509,9 +573,14 @@ export class Fight {
       if (stone.health === 0) this.breakStone(stone);
       return full;
     }
-    if (this.isShielded) return 0;
+    return this.isShielded ? 0 : this.hurtBoss(full);
+  }
+
+  /** The same for the boss, whatever protects it. */
+  private hurtBoss(damage: number): number {
+    const { warden, time } = this;
     const bonus = isReeling(warden, time - LATE_NEWS) ? tuning.warden.reeling.bonus : 0;
-    const dealt = full * (1 + bonus);
+    const dealt = damage * (1 + bonus);
     warden.health = Math.max(this.goal, warden.health - dealt);
     return dealt;
   }

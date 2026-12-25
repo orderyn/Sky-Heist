@@ -23,6 +23,7 @@ export function stepBeside(fight: Fight, seat: number, player: Player, actions: 
     // These are copies. The fight settles the attacks itself, once it has the report.
     attacks: attacksOn(warden, seat),
     teammates: fighters.filter((one) => one !== fighter && inPlay(one) && one.playedBy !== 'nobody'),
+    power: fight.power,
     fighting: fight.outcome === 'fighting',
     shielded: fight.isShielded,
     freed: !arena.standingStones.some(({ holds }) => holds === seat),

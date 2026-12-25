@@ -47,7 +47,7 @@ describe('finding a way', () => {
   it('leads around holes, from anywhere to anywhere', () => {
     const arena = islandWith({ q: 4, r: 0 }, { q: -5, r: 2 }, { q: 0, r: -4 });
     const standing = arena.tiles.filter(({ q, r }) => arena.standing(q, r));
-    expect(standing.length).toBeLessThan(105);
+    expect(standing.length).toBeLessThan(arena.tiles.length - 15);
     for (const [i, from] of standing.entries()) {
       const goal = standing[(i * 37 + 11) % standing.length]!;
       expect(apart(walk(arena, from, goal).at, goal)).toBeLessThan(1e-6);
@@ -84,11 +84,11 @@ describe('finding a way', () => {
 
   it('knows what is cut off', () => {
     // A ring of patches around the edge of the island leaves the tile at its very end alone.
-    const arena = islandWith({ q: 4, r: 0 }, { q: 5, r: -3 }, { q: 4, r: 2 });
+    const arena = islandWith({ q: 7, r: 0 }, { q: 8, r: -3 }, { q: 7, r: 2 });
     const reached = reachFrom(arena, { x: -8, z: 0 }, everywhere);
     const standing = arena.tiles.filter(({ q, r }) => arena.standing(q, r));
     expect(reached.length).toBeLessThan(standing.length);
-    const alone = gridToWorld(6, 0);
+    const alone = gridToWorld(9, 0);
     expect(arena.tileAt(alone.x, alone.z)).toBeDefined();
     const { end } = findWay(arena, { x: -8, z: 0 }, alone, everywhere);
     expect(reached.some(({ tile }) => tile === end)).toBe(true);
@@ -132,7 +132,7 @@ describe('finding a way', () => {
       const arena = split();
       arena.losses.push({ island: 0, fallsAt: 0 });
       // The patches along both sides of the first island that is left.
-      arena.holes = [[-3, 0], [-6, 1], [-1, 2], [-2, 5]].map(([q, r], id) => ({ id, q: q!, r: r!, fallsAt: 0, growsAt: 1e9 }));
+      arena.holes = [[-3, 0], [-6, 1], [-9, 1], [-1, 2], [-2, 5], [-2, 8]].map(([q, r], id) => ({ id, q: q!, r: r!, fallsAt: 0, growsAt: 1e9 }));
       const reached = reachFrom(arena, gridToWorld(-4, 3), everywhere);
       expect(new Set(reached.map(({ tile }) => tile.island))).toEqual(new Set([1]));
     });

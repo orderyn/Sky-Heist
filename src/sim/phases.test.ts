@@ -19,8 +19,8 @@ const duelAt = (share: number, role: 'tank' | 'dps' = 'tank') => {
 const last = tuning.bosses.warden.phases.length - 1;
 
 describe('the phases', () => {
-  it('change when the Warden has 70% and 30% of its 40,000 health left', () => {
-    expect(FULL).toBe(40_000);
+  it('change when the Warden has 70% and 30% of its 42,000 health left', () => {
+    expect(FULL).toBe(42_000);
     const duel = new Duel(1, 'dps');
     const { fight, warden } = duel;
     warden.swipeCooldown = warden.rockCooldown = Infinity;
@@ -33,7 +33,7 @@ describe('the phases', () => {
       duel.run(CHANGE);
     }
     // The last blow does no more than it takes to get there.
-    expect(changes).toEqual([28_000, 12_000]);
+    expect(changes).toEqual([0.7 * FULL, 0.3 * FULL]);
     expect(fight.phase).toBe(last);
   });
 
@@ -56,7 +56,7 @@ describe('the phases', () => {
     const { heading } = warden;
     duel.player.position.z = 6;
     duel.run(CHANGE - 1, () => ({ attack: true }));
-    expect(warden.health).toBe(28_000);
+    expect(warden.health).toBe(0.7 * FULL);
     expect(warden.heading).toBe(heading);
     expect(warden.attacks.filter(({ result }) => !result)).toEqual([]);
     expect(warden.cracks).toBe(4);
@@ -65,7 +65,7 @@ describe('the phases', () => {
     expect(fight).toMatchObject({ isChanging: false, isShielded: false });
     Object.assign(duel.player.position, { x: 3.8, z: 0 });
     duel.run(steps(tuning.roles.tank.interval), () => ({ attack: true }));
-    expect(warden.health).toBeLessThan(28_000);
+    expect(warden.health).toBeLessThan(0.7 * FULL);
   });
 
   /** When each big attack of a phase starts and lands, in seconds since the phase began, while the team breaks everything at once. */
@@ -97,7 +97,7 @@ describe('the phases', () => {
   };
 
   it('each have the big attacks of the design doc, in its order', () => {
-    const [slam, mark] = [1.5, 4];
+    const [slam, mark] = [1.6, 4];
     expect(watch(0, 45)).toEqual([
       { kind: 'slam', start: 8, land: 8 + slam },
       { kind: 'mark', start: 22.5, land: 22.5 + mark },
@@ -141,15 +141,15 @@ describe('the split', () => {
   };
   const standing = ({ fight: { arena } }: Duel) => arena.tiles.filter(({ q, r }) => arena.standing(q, r));
 
-  it('leaves three islands of 35 tiles after 5 s', () => {
+  it('leaves three islands of 80 tiles after 5 s', () => {
     const duel = split();
     duel.run(CHANGE - 1);
-    expect(standing(duel)).toHaveLength(120);
+    expect(standing(duel)).toHaveLength(264);
     duel.run(1);
     const left = standing(duel);
-    expect(left).toHaveLength(105);
+    expect(left).toHaveLength(240);
     for (const island of [0, 1, 2]) {
-      expect(left.filter((tile) => tile.island === island)).toHaveLength(35);
+      expect(left.filter((tile) => tile.island === island)).toHaveLength(80);
     }
     // No two tiles of different islands touch.
     const { arena } = duel.fight;
@@ -299,7 +299,7 @@ describe('the ground', () => {
   it('has a pillar on each of the lines along which it splits later', () => {
     const { tiles } = createArena();
     for (const pillar of PILLARS) {
-      expect(ringOf(pillar)).toBe(3);
+      expect(ringOf(pillar)).toBe(4);
       expect(islandOf(pillar)).toBeUndefined();
       expect(tiles.some(({ q, r }) => q === pillar.q && r === pillar.r)).toBe(true);
     }

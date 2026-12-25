@@ -286,7 +286,7 @@ export function startStrike(kind: StrikeKind, warden: Warden, targets: Target[],
     case 'slam': {
       // These tiles reach from the Warden to the edge of the island.
       const { firstRing, lastRing } = tuning.island;
-      add(cellAhead(warden.heading, (firstRing + lastRing) / 2));
+      add(cellAhead(warden.heading, Math.floor((firstRing + lastRing) / 2)));
       return;
     }
     case 'mark':
@@ -375,10 +375,11 @@ export function directWarden(warden: Warden, targets: Target[], time: number, la
     return true;
   };
 
+  const { pace } = tuning.bosses[warden.boss];
   warden.swipeCooldown = countDown(warden.swipeCooldown);
   const canSwipe = swipeReaches(watched.position) && Math.abs(off) <= radians(swipe.arc);
   if (warden.swipeCooldown === 0 && canSwipe && start('swipe', watched.seat, 0)) {
-    warden.swipeCooldown = steps(swipe.interval);
+    warden.swipeCooldown = steps(swipe.interval / pace);
   }
 
   warden.rockCooldown = countDown(warden.rockCooldown);
@@ -387,7 +388,7 @@ export function directWarden(warden: Warden, targets: Target[], time: number, la
   const others = targets.filter((target) => !isTank(target));
   const inRange = others.length > 0 ? others : targets;
   const { seat } = inRange[Math.floor(warden.random() * inRange.length)]!;
-  if (start('rock', seat, rock.windUp)) warden.rockCooldown = steps(rock.interval);
+  if (start('rock', seat, rock.windUp)) warden.rockCooldown = steps(rock.interval / pace);
 }
 
 const isTank = ({ seat }: Target) => roleIn(seat) === 'tank';

@@ -43,7 +43,7 @@ describe('a breath of fire', () => {
   });
 
   it('leaves burning ground, which hurts until it has burnt out', () => {
-    const duel = new Duel(3).calm();
+    const duel = new Duel(6).calm();
     duel.strikeIn('breath', 10, AHEAD);
     duel.run(10 + steps(breath.burnsAfter) + 1);
     const { fight, player } = duel;

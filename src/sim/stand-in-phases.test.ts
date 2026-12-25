@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { STEP, steps, tuning } from '../tuning';
 import { type Drill, drill } from './drill';
+import { withoutSpecials } from './duel';
 import { inPlay } from './player';
 import { ROLES, roleIn } from './roles';
 import { type AttackResult, distanceFromWarden, type StrikeKind } from './warden';
+
+// The special skills have tests of their own.
+afterAll(withoutSpecials());
 
 /**
  * Plays a fight and gives how each big attack of one kind ended for everyone.

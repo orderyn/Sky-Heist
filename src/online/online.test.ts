@@ -2,11 +2,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { distanceBetween } from '../math';
 import { createArena, tilesApart, worldToGrid } from '../sim/arena';
 import { WARDEN } from '../sim/combat';
+import { withoutSpecials } from '../sim/duel';
 import { fullHealth, type Role, ROLES, TEAM_SIZE } from '../sim/roles';
 import { distanceFromWarden, isRed } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import { readPlayerUpdate, readRoomUpdate } from './messages';
 import { type Act, Network, type Visitor } from './network';
+
+// The special skills have tests of their own.
+afterAll(withoutSpecials());
 
 const { cutOffAfter, goneAfter } = tuning.online;
 const WARDEN_HEALTH = tuning.bosses.warden.health;
@@ -389,11 +393,11 @@ describe('big attacks', () => {
   const lags = [{ lag: 20 }, { lag: 150, jitter: 30 }, { lag: 80, loss: 0.05 }, { lag: 250 }];
   const time = (visitor: Visitor) => visitor.session.me.time;
   const cellOf = ({ session }: Visitor) => worldToGrid(session.me.at.x, session.me.at.z);
-  /** Runs along a wide circle, away from the Warden. */
+  /** Runs along a wide circle, past the ground that a Slam breaks. */
   const patrol: Act = (visitor) => {
     const { x, z } = visitor.session.player.position;
     const [distance, speed] = [Math.hypot(x, z), 0.6];
-    const inOrOut = (9 - distance) * 0.5;
+    const inOrOut = (15.4 - distance) * 0.5;
     const move = { x: (-z + x * inOrOut) / distance, z: (x + z * inOrOut) / distance };
     return { move: { x: move.x * speed, z: move.z * speed } };
   };
@@ -434,17 +438,18 @@ describe('big attacks', () => {
   it('follow a player to where they see themselves, however late the others hear of it', () => {
     harmless('swipe', 'rock', 'slam', 'mark');
     const network = new Network();
-    const [runner, watcher] = network.joinAll({ lag: 300, jitter: 40 }, { lag: 100 });
+    // The one whom the Warden watches gets no Shockmark.
+    const [watcher, runner] = network.joinAll({ lag: 100 }, { lag: 300, jitter: 40 });
     runner.act = patrol;
     const trail = new Map<number, { q: number; r: number }>();
-    const markOf = ({ session }: Visitor) => session.strikes.find(({ follows }) => follows === 0);
+    const markOf = ({ session }: Visitor) => session.strikes.find(({ follows }) => follows === 1);
     network.run(mark.lands + 0.1, () => {
       trail.set(Math.round(time(runner)), cellOf(runner));
       for (const viewer of [runner, watcher]) {
         const strike = markOf(viewer);
         if (!strike || time(viewer) >= strike.landsAt - 1) continue;
         // The red tiles go with the player as this person sees them.
-        const figure = viewer === runner ? runner.session.me : figureOf(watcher, 'An')!;
+        const figure = viewer === runner ? runner.session.me : figureOf(watcher, 'Binh')!;
         expect(tilesApart(strike, worldToGrid(figure.at.x, figure.at.z))).toBe(0);
       }
     });
@@ -521,7 +526,7 @@ describe('big attacks', () => {
     network.run(1.2);
     const [strike] = watched!.session.strikes;
     expect(team.filter((one) => isRed(cellOf(one), strike!, createArena())).length).toBeGreaterThan(1);
-    network.run(0.9);
+    network.run(1);
     const hurt = watched!.sees('hurt').filter(({ attack: { kind } }) => kind === 'slam');
     expect(hurt).toMatchObject([{ seat: watched!.session.seat }]);
   });
@@ -714,7 +719,7 @@ describe('stand-ins', () => {
   it('do not fight on by themselves: the fight waits for the last player', () => {
     const network = new Network();
     const player = network.join('An', { role: 'tank', lag: 40 });
-    network.run(8);
+    network.run(6);
     awayFor(network, player, 0.5);
     const { warden, duration, fighters } = player.session.room!;
     network.run(30);
@@ -876,7 +881,7 @@ describe('trouble', () => {
       away: false,
       sentAt: 1e9,
       time: 5,
-      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       reports: [],
     };
     expect(readPlayerUpdate(good)).toBeDefined();

@@ -7,6 +7,7 @@ import { chooseGoal, type Goal, goalsOf, isTimeToFinish, isWorthHitting } from '
 import { findWay, reachFrom, type Way } from './paths';
 import { type Actions, createPlayer, inPlay, isFree, type Player, standStill } from './player';
 import { fullHealth, type Role, roleIn } from './roles';
+import { isHarmful, SPECIALS, type SpellKind } from './specials';
 import {
   type Attack,
   attacksOn,
@@ -24,8 +25,8 @@ import {
 const POSTS: Record<Role, { angle: number; distance: number }> = {
   tank: { angle: 0, distance: 1.1 },
   dps: { angle: 180, distance: 1.1 },
-  subDps: { angle: 115, distance: 6.2 },
-  healer: { angle: -115, distance: 5.6 },
+  subDps: { angle: 115, distance: 8 },
+  healer: { angle: -115, distance: 7 },
 };
 
 /** A stand-in sets off when they are this far from their place, and stops when they are this close to it. */
@@ -60,13 +61,16 @@ const GET_GOING = steps(1);
 /** A Barrier goes up this long before something that hits everybody, or for someone with less than this share of their health. */
 const SHELTER = steps(0.8);
 const BADLY_HURT = 0.4;
+/** A special skill is wasted on a boss that has less than this left to lose in a phase. */
+const WORTH_A_SPECIAL = 1200;
+
 /** An opening that lasts no longer than this is the last chance for a Breaker. */
 const LAST_CHANCE = steps(1);
 
 /** It takes them this long to see that tiles have turned red, or that the Warden reels. */
 const REACTION = steps(0.35);
 /** They set off for the edge with their Shockmark this long before it lands. */
-const CARRY = steps(2.6);
+const CARRY = steps(3.1);
 /** They stay out of the way of someone else's for this long before it lands. */
 const MAKE_WAY = steps(1);
 /** They run behind a pillar this long before the blast. */
@@ -141,6 +145,7 @@ export class StandIn {
       ...this.answerAttacks(),
       ...this.useSkill(canHit ? ahead : undefined),
       ...this.useSecond(aim, canHit ? ahead : undefined),
+      ...this.useSpecial(goal),
     };
   }
 
@@ -454,6 +459,39 @@ export class StandIn {
         return { second: target !== undefined && this.isTimeForWeakSpot(target) };
       case 'healer':
         return { second: this.isTimeForBarrier() };
+    }
+  }
+
+  /** Whoever has a full meter uses it, unless the team needs them for something else in the next moment. */
+  private useSpecial({ kind }: Goal): Partial<Actions> {
+    const { fight, player } = this;
+    const { role, charge } = player;
+    if (charge < 1 || kind === 'hand' || this.markToCarry()) return {};
+    const { strikes } = fight.warden;
+    const isNeeded = strikes.some(
+      (one) =>
+        fight.time <= one.landsAt &&
+        (one.kind === 'skyfall' || one.kind === 'meteor' || (role === 'tank' && TURNED.includes(one.kind))),
+    );
+    const wanted = isNeeded ? undefined : this.chooseSpecial();
+    const isUseful = wanted && (!isHarmful(wanted) || (!fight.isShielded && fight.healthLeft > WORTH_A_SPECIAL));
+    return isUseful ? { special: SPECIALS[role][0] === wanted ? 0 : 1 } : {};
+  }
+
+  private chooseSpecial(): SpellKind {
+    const { warden, fighters, spells } = this.fight;
+    const { role } = this.player;
+    const low = fighters.filter(({ seat, health }) => health < BADLY_HURT * fullHealth(seat)).length;
+    switch (role) {
+      case 'tank':
+        // Time to breathe, for a team that needs it.
+        return low > 1 ? 'stoppedClock' : SPECIALS.tank[spells.length % 2]!;
+      case 'dps':
+        return warden.cracks >= ENOUGH_CRACKS ? 'skycleave' : 'crimsonDomain';
+      case 'subDps':
+        return SPECIALS.subDps[Math.floor(warden.random() * 2)]!;
+      case 'healer':
+        return low > 1 || fighters.some(({ health }) => health === 0) ? 'lifewind' : 'zenith';
     }
   }
 

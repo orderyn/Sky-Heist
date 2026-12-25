@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { apart, gridToWorld, ISLANDS, islandOf, PILLARS, type Point, worldToGrid } from '../sim/arena';
+import { withoutSpecials } from '../sim/duel';
 import { middleOf } from '../sim/fight';
 import { fullHealth } from '../sim/roles';
 import type { StrikeKind } from '../sim/warden';
@@ -8,11 +9,14 @@ import { readRoomUpdate } from './messages';
 import { type Act, type Connection, Network, type Visitor } from './network';
 import type { SessionEvent } from './session';
 
+// The special skills have tests of their own.
+afterAll(withoutSpecials());
+
 const { phases } = tuning.bosses.warden;
 const before = structuredClone(tuning.warden);
 const { health } = tuning.bosses.warden;
 afterEach(() => {
-  tuning.bosses.warden = { health, phases };
+  Object.assign(tuning.bosses.warden, { health, phases });
   Object.assign(tuning.warden, structuredClone(before));
 });
 
@@ -351,7 +355,7 @@ describe('the phases', () => {
   /** Stands on one of the islands and hits the Warden from there. */
   const fromIsland = (seat: number): Act => {
     const { x, z } = gridToWorld(ISLANDS[seat % 3]!.q, ISLANDS[seat % 3]!.r);
-    const near = seat < 2 ? 0.45 : 0.9;
+    const near = seat < 2 ? 0.3 : 0.6;
     return hitFrom({ x: x * near, z: z * near + (seat === 3 ? 1 : 0) }, { x: 0, z: 0 }, () => true);
   };
 

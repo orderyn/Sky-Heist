@@ -118,8 +118,8 @@ export class Room {
     const { fight } = room;
     const { outcome, duration, phase, clock, changesUntil = -Infinity } = update;
     const { attacks, strikes, holes, losses, fires, stones, openings } = update;
-    const { circles, lastBreak, weakSpot } = update;
-    Object.assign(fight, { outcome, duration, phase, clock, changesUntil, openings, circles, lastBreak, weakSpot });
+    const { circles, lastBreak, weakSpot, spells } = update;
+    Object.assign(fight, { outcome, duration, phase, clock, changesUntil, openings, circles, lastBreak, weakSpot, spells });
     Object.assign(fight.arena, { holes, losses, fires, stones });
     const used = [...attacks, ...strikes, ...holes, ...fires, ...stones].map(({ id }) => id);
     // Leaves out some numbers, in case the other computer used them after its last update.
@@ -215,7 +215,7 @@ export class Room {
   update(now: number): object {
     const { id: room, round, fight, nextBoss, members, fighters } = this;
     const { outcome, duration, phase, clock, changesUntil } = fight;
-    const { warden, arena, openings, circles, lastBreak, weakSpot } = fight;
+    const { warden, arena, openings, circles, lastBreak, weakSpot, spells } = fight;
     const { health, fullHealth: full, cracks, heading, eyesOn, reelsUntil, attacks, strikes } = warden;
     return packRoomUpdate({
       room,
@@ -243,6 +243,7 @@ export class Room {
       circles,
       ...(lastBreak && { lastBreak }),
       ...(weakSpot && { weakSpot }),
+      spells,
       members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, ...member }) => {
         const isShown = ping && isFresh(ping, this.clock(now));
         return { ...member, held: now - cameAt, ...(isShown && { ping }) };

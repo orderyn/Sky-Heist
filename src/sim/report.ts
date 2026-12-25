@@ -1,6 +1,7 @@
 import { tuning } from '../tuning';
 import type { Cell, Point } from './arena';
 import { damageOf, type PlayerEvent } from './combat';
+import type { SpellKind } from './specials';
 import type { AttackKind, AttackResult } from './warden';
 
 /** What a player's own computer tells the fight, once each. */
@@ -9,6 +10,7 @@ export type Report =
   | { type: 'hit'; target: number; behind: boolean }
   | { type: 'skill'; targets: number[]; behind: boolean; spot: Point }
   | { type: 'second'; targets: number[] }
+  | { type: 'special'; kind: SpellKind }
   | {
       type: 'answer';
       attack: number;
@@ -28,6 +30,7 @@ export function reportOf(event: PlayerEvent): Report | undefined {
     }
     case 'skill':
     case 'second':
+    case 'special':
       return event;
     case 'parried':
     case 'blocked':
@@ -43,9 +46,9 @@ export function reportOf(event: PlayerEvent): Report | undefined {
   }
 }
 
-/** Health that a player loses by what they report. */
-export function costOf(report: Report): number {
+/** Health that a player loses by what they report, in a fight with a boss of this strength. */
+export function costOf(report: Report, power: number): number {
   if (report.type === 'fell') return tuning.fall.damage;
-  if (report.type === 'answer' && report.result === 'hurt') return damageOf(report.kind);
+  if (report.type === 'answer' && report.result === 'hurt') return damageOf(report.kind, power);
   return 0;
 }

@@ -4,6 +4,7 @@ import type { Break, Circle, Outcome, PlayedBy, WeakSpot } from '../sim/fight';
 import type { PlayerState } from '../sim/player';
 import type { Report } from '../sim/report';
 import { TEAM_SIZE } from '../sim/roles';
+import { type Spell, SPELLS } from '../sim/specials';
 import { type Attack, type Strike, STRIKES } from '../sim/warden';
 import { tuning } from '../tuning';
 import {
@@ -149,6 +150,8 @@ export interface RoomUpdate {
   circles: Circle[];
   lastBreak?: Break;
   weakSpot?: WeakSpot;
+  /** The special skills that are under way. */
+  spells: Spell[];
   members: MemberUpdate[];
   /** All four, in the order of their seats. */
   fighters: FighterUpdate[];
@@ -179,8 +182,10 @@ type PackedState = [
   heldLeft: number,
   thrown: number,
   respawnLeft: number,
+  charge: number,
+  castLeft: number,
 ];
-const PACKED_LENGTH: PackedState['length'] = 20;
+const PACKED_LENGTH: PackedState['length'] = 22;
 
 const packState = ({ position, velocity, facing, ...rest }: PlayerState): PackedState => [
   round(position.x, 3),
@@ -203,6 +208,8 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
   rest.heldLeft,
   Number(rest.thrown),
   rest.respawnLeft,
+  round(rest.charge, 2),
+  rest.castLeft,
 ];
 
 const readState: Check<PlayerState> = (value) => {
@@ -211,7 +218,7 @@ const readState: Check<PlayerState> = (value) => {
   const [x, y, z, speedX, speedY, speedZ, facingX, facingZ, grounded, ...timers] =
     numbers as PackedState;
   const [dashLeft, attackCooldown, skillCooldown, secondCooldown, bulwarkLeft, ...more] = timers;
-  const [frenzyLeft, parryLeft, stuckLeft, heldLeft, thrown, respawnLeft] = more;
+  const [frenzyLeft, parryLeft, stuckLeft, heldLeft, thrown, respawnLeft, charge, castLeft] = more;
   return {
     position: { x, y, z },
     velocity: { x: speedX, y: speedY, z: speedZ },
@@ -228,12 +235,15 @@ const readState: Check<PlayerState> = (value) => {
     heldLeft,
     thrown: thrown === 1,
     respawnLeft,
+    charge,
+    castLeft,
   };
 };
 
 const strikeKind = oneOf(...STRIKES);
 const attackKind = oneOf('swipe', 'rock', ...STRIKES);
 const boss = oneOf(...BOSSES);
+const spellKind = oneOf(...SPELLS);
 const attackResult = oneOf('hurt', 'parried', 'blocked', 'avoided');
 const seat = whole(0, TEAM_SIZE - 1);
 const place = number(-1000, 1000);
@@ -244,7 +254,7 @@ const cell = { q: whole(-20, 20), r: whole(-20, 20) };
 const MOST_STONES = 5;
 
 const readReport: Check<Report> = (value) => {
-  const { type } = shape({ type: oneOf('hit', 'skill', 'second', 'answer', 'fell') })(value);
+  const { type } = shape({ type: oneOf('hit', 'skill', 'second', 'special', 'answer', 'fell') })(value);
   switch (type) {
     case 'fell':
       return { type };
@@ -256,6 +266,8 @@ const readReport: Check<Report> = (value) => {
     }
     case 'second':
       return { type, ...shape({ targets: list(count, 1) })(value) };
+    case 'special':
+      return { type, ...shape({ kind: spellKind })(value) };
     case 'answer':
       return {
         type,
@@ -329,6 +341,18 @@ const stoneRow = row<Stone>({
   holds: optional(seat),
 });
 const circleRow = row<Circle>({ id: count, x: place, z: place, endsAt: count });
+/** A special skill goes by its number, because a message on Claude cannot be long. */
+const spellRow = row<Omit<Spell, 'kind'> & { kind: number }>({
+  id: count,
+  kind: whole(0, SPELLS.length - 1),
+  seat,
+  startsAt: count,
+  dealt: count,
+});
+const readSpell: Check<Spell> = (value) => {
+  const { kind, ...spell } = spellRow.read(value);
+  return { ...spell, kind: SPELLS[kind]! };
+};
 const memberRow = row<MemberUpdate>({
   id: text(100),
   name: text(100),
@@ -388,6 +412,7 @@ const roomUpdate = shape<RoomUpdate>({
   circles: list(circleRow.read, 10),
   lastBreak: optional(shape<Break>({ id: count, seat, target: count, damage: count })),
   weakSpot: optional(shape<WeakSpot>({ target: count, until: count })),
+  spells: list(readSpell, 2 * TEAM_SIZE),
   members: list(memberRow.read, TEAM_SIZE),
   fighters: readFighters,
 });
@@ -415,6 +440,9 @@ export const packRoomUpdate = (update: RoomUpdate): object => ({
   stones: update.stones.map((stone) => stoneRow.pack({ ...stone, health: round(stone.health, 1) })),
   circles: update.circles.map((circle) =>
     circleRow.pack({ ...circle, x: round(circle.x, 2), z: round(circle.z, 2) }),
+  ),
+  spells: update.spells.map((spell) =>
+    spellRow.pack({ ...spell, kind: SPELLS.indexOf(spell.kind), dealt: round(spell.dealt, 0) }),
   ),
   members: update.members.map(({ ping, held, ...member }) =>
     memberRow.pack({ ...member, held: round(held, 1), ping: ping && packPing(ping) }),

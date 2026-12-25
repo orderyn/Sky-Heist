@@ -16,11 +16,11 @@ describe('arena', () => {
     }
   });
 
-  it('builds the island in the design doc: 120 tiles, 26 m across, around the Warden', () => {
+  it('builds the island in the design doc: 264 tiles, 38 m across, around the Warden', () => {
     const arena = new Arena({ ...tuning.island, core: tuning.warden.radius });
-    expect(arena.tiles).toHaveLength(120);
-    expect(arena.tileAt(12.99, 0)).toBeDefined();
-    expect(arena.tileAt(13.01, 0)).toBeUndefined();
+    expect(arena.tiles).toHaveLength(264);
+    expect(arena.tileAt(18.99, 0)).toBeDefined();
+    expect(arena.tileAt(19.01, 0)).toBeUndefined();
     expect(arena.tileAt(0, 0)).toBeUndefined();
     // Everywhere a player can stand next to the Warden has ground under it.
     for (let degree = 0; degree < 360; degree++) {

@@ -32,7 +32,7 @@ const { phases } = tuning.bosses.warden;
 const { health: wardenHealth } = tuning.bosses.warden;
 const { pillars, swipe, rock } = tuning.warden;
 afterEach(() => {
-  tuning.bosses.warden = { health: wardenHealth, phases };
+  Object.assign(tuning.bosses.warden, { health: wardenHealth, phases });
   Object.assign(tuning.warden, { pillars, swipe, rock });
 });
 
@@ -392,6 +392,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
     circles: Array(2).fill({ id: 99, x: -12.34, z: -12.34, endsAt: time }),
     lastBreak: { id: 99, seat: 1, target: 9999, damage: 1350 },
     weakSpot: { target: 9999, until: time },
+    spells: Array(4).fill({ id: 99, kind: 'crimsonDomain', seat: 3, startsAt: time, dealt: 1234.5 }),
     members: Array(4).fill({
       ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, bossPicked: 99, wants: 99 },
       ...{ away: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },

@@ -144,7 +144,7 @@ describe('two players', () => {
   const arena = new Arena({ firstRing: 0, lastRing: 9, core: 0 });
   /** One walks into the other for a second. */
   const meet = (health: number) => {
-    const around = { time: 1, arena, heading: 0, attacks: [], fighting: false, shielded: false, freed: false };
+    const around = { time: 1, arena, heading: 0, attacks: [], fighting: false, power: 1, shielded: false, freed: false };
     const left = createPlayer({ x: -4, z: 0 }, 'tank');
     const right = { ...createPlayer({ x: -1, z: 0 }, 'dps'), health };
     const walk = (player: typeof left, teammates: (typeof left)[], x: number) =>

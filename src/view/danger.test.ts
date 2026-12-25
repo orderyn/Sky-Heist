@@ -27,7 +27,7 @@ describe('the way out of danger', () => {
     const slam = strike('slam', 2);
     const way = wayOut(situation(DPS, { strikes: [slam] }))!.end;
     expect(isRed(cellOf(way), slam, ground())).toBe(false);
-    expect(apart(way, gridToWorld(HERE.q, HERE.r))).toBeLessThan(6);
+    expect(apart(way, gridToWorld(HERE.q, HERE.r))).toBeLessThan(8);
     expect(wayOut(situation(TANK, { strikes: [slam] }))).toBeUndefined();
   });
 

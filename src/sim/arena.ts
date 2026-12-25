@@ -124,7 +124,7 @@ export function worldToGrid(x: number, z: number): Cell {
 
 /** Where the player in each seat starts: near the edge, side by side and two tiles apart. */
 export function startingPlace(seat: number): Point {
-  const ring = tuning.island.lastRing - 1;
+  const ring = tuning.island.lastRing - 2;
   const places = [[ring, 0], [ring - 2, 2], [ring, -2], [ring - 4, 4]] as const;
   const [q, r] = places[seat % places.length]!;
   return gridToWorld(q, r);
@@ -138,10 +138,12 @@ export const isPartOf = (tile: Tile, { ring, island }: Pick<Loss, 'ring' | 'isla
   ring === undefined ? island === tile.island : tile.ring >= ring;
 
 /** The tile in the middle of each of the three islands. They lie at 0, 120 and 240 degrees. */
+const { firstRing, lastRing } = tuning.island;
+const HALFWAY = Math.ceil((firstRing + lastRing) / 2);
 export const ISLANDS: readonly Cell[] = [
-  { q: 4, r: 0 },
-  { q: -4, r: 4 },
-  { q: 0, r: -4 },
+  { q: HALFWAY, r: 0 },
+  { q: -HALFWAY, r: HALFWAY },
+  { q: 0, r: -HALFWAY },
 ];
 
 /** Which island a tile is part of once the ground has split along the three lines between them. */
@@ -154,9 +156,9 @@ export function islandOf({ q, r }: Cell): number | undefined {
 
 /** The tiles that the pillars rise from, on the lines between the islands. */
 export const PILLARS: readonly Cell[] = [
-  { q: 0, r: 3 },
-  { q: -3, r: 0 },
-  { q: 3, r: -3 },
+  { q: 0, r: 4 },
+  { q: -4, r: 0 },
+  { q: 4, r: -4 },
 ];
 
 /** Whether a tile lies behind a pillar as seen from the Warden, in a straight line. */

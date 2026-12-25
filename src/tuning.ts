@@ -13,7 +13,7 @@ export const tuning = {
   tile: { width: 2 },
 
   /** Rings of tiles around the middle one. The Warden stands on the rings before the first. */
-  island: { firstRing: 2, lastRing: 6 },
+  island: { firstRing: 2, lastRing: 9 },
 
   /** Ground falls away one patch at a time: a tile and this many rings around it. */
   patch: { rings: 1, growsBackAfter: 20 },
@@ -46,9 +46,9 @@ export const tuning = {
     /** Swings a blade. */
     dps: { health: 100, damage: 24, interval: 0.4, reach: 2, parryWindow: 0.2, skillWait: 10, secondWait: 16 },
     /** Shoots a bow. Every hit adds a crack. */
-    subDps: { health: 100, damage: 15, interval: 0.5, reach: 12, parryWindow: 0.2, skillWait: 12, secondWait: 18 },
+    subDps: { health: 100, damage: 15, interval: 0.5, reach: 16, parryWindow: 0.2, skillWait: 12, secondWait: 18 },
     /** Throws orbs of light. Every hit also heals the teammate who is hurt the most. */
-    healer: { health: 100, damage: 8, interval: 0.5, reach: 8, parryWindow: 0.2, skillWait: 12, secondWait: 20 },
+    healer: { health: 100, damage: 8, interval: 0.5, reach: 11, parryWindow: 0.2, skillWait: 12, secondWait: 20 },
   },
 
   /** How far past the edge of a target the aim can be and still hit it. */
@@ -73,10 +73,10 @@ export const tuning = {
   orbHealing: 5,
 
   /** The healer's skill: a circle on the ground that heals everyone in it, and brings back the ground. */
-  mend: { radius: 3, distance: 8, healingPerSecond: 12, duration: 5 },
+  mend: { radius: 3, distance: 11, healingPerSecond: 12, duration: 5 },
 
   /** The tank's second skill: a hit from afar that also cracks the target, and holds the Warden's attention for longer than a bash does. */
-  shieldThrow: { damage: 80, reach: 14, cracks: 2, attention: 8 },
+  shieldThrow: { damage: 80, reach: 18, cracks: 2, attention: 8 },
 
   /** The DPS's second skill: for this long, they attack this many times as fast. */
   frenzy: { duration: 4, speed: 2 },
@@ -86,6 +86,45 @@ export const tuning = {
 
   /** The healer's second skill: for this long, everyone who is up loses no health until they have taken this much damage. */
   barrier: { duration: 8, amount: 40 },
+
+  /**
+   * Everyone fills a meter by fighting well, up to 1. Once it is full, they can
+   * use it up for one of the two special skills of their role.
+   */
+  charge: {
+    /** What one attack that hits adds. */
+    hit: { tank: 0.0135, dps: 0.0095, subDps: 0.012, healer: 0.0135 },
+    parry: 0.08,
+    block: 0.05,
+    skill: 0.05,
+  },
+
+  /**
+   * The special skills. Whoever casts one stands still for `cast` seconds, and
+   * nothing can hurt them in the meantime. The rest of the times run from the
+   * start of the cast. They do their damage once `at` a moment, or in equal
+   * parts `every` so often `from` one moment `to` another. One that is under
+   * way hurts the boss whatever happens around it.
+   */
+  specials: {
+    cast: 1.6,
+    /** The tank tears up the ground and drops it on the boss, which staggers it. */
+    worldbreaker: { damage: 2200, at: 4.6, cracks: 5, reels: 3, lasts: 7 },
+    /** The tank stops time for the boss: its attacks are gone, and it can only take the hits, which do more damage. */
+    stoppedClock: { from: 1.5, to: 8, lasts: 8.6 },
+    /** The DPS locks the boss into a dome and cuts it to pieces. The end does as much damage as five of the cuts. */
+    crimsonDomain: { damage: 2900, from: 2, to: 6.2, every: 0.2, end: 5, lasts: 8 },
+    /** The DPS cuts through everything at once, and through every crack. */
+    skycleave: { damage: 1500, at: 2.6, damagePerCrack: 240, lasts: 5.5 },
+    /** The sub-DPS opens a black hole over the boss. */
+    singularity: { damage: 2500, from: 1.8, to: 6.8, every: 0.25, end: 4, lasts: 8.6 },
+    /** The sub-DPS blows up everything around the boss. */
+    explosion: { damage: 2500, at: 4, lasts: 8 },
+    /** The healer drops a sun on the boss, which also heals the team. */
+    zenith: { damage: 1700, at: 4.2, healing: 60, lasts: 7.6 },
+    /** The healer calls a storm of light: everyone gets back up at full health, and the ground is whole again. */
+    lifewind: { at: 1.7, lasts: 6.5 },
+  },
 
   revive: {
     /** A teammate this close brings someone back. */
@@ -148,7 +187,7 @@ export const tuning = {
      * middle and this many rings around it, and the patch in the middle falls
      * `fallsAfter` seconds later.
      */
-    slam: { damage: 100, warning: 1.5, rings: 2, fallsAfter: 0.5 },
+    slam: { damage: 100, warning: 1.6, rings: 3, fallsAfter: 0.5 },
     mark: { damage: 30, warning: 4, rings: 1, fallsAfter: 2 },
     /**
      * Three pillars protect the Warden for as long as one of them stands. At
@@ -179,7 +218,7 @@ export const tuning = {
       drain: 10,
       /** After this time it throws them off the island, this fast. */
       holds: 8,
-      throwSpeed: { out: 16, up: 9 },
+      throwSpeed: { out: 26, up: 9 },
     },
     /** A rock falls on a whole island. Everyone there shares the damage. If nobody is there, everyone takes `missed`. */
     skyfall: { shared: 240, missed: 80, warning: 6, fallsAfter: 3 },
@@ -193,9 +232,9 @@ export const tuning = {
      * One burning rock for each of the team. Whoever stands where it lands
      * takes the damage. If nobody does, it hurts everyone and the ground burns.
      */
-    meteor: { damage: 25, missed: 35, warning: 5, rings: 1, ring: 4 },
+    meteor: { damage: 25, missed: 35, warning: 5, rings: 1, ring: 5 },
     /** Waves run over the ground from the Warden to the edge, where they arrive at the end of the warning. A jump clears one. */
-    quake: { damage: 35, warning: 3.4, speed: 9, waves: 2, apart: 1.3 },
+    quake: { damage: 30, warning: 3.8, speed: 9.5, waves: 2, apart: 1.3 },
     /** A wind that pushes everyone away from the Warden for the last part of the warning. A Bulwark stops it. */
     gale: { warning: 5.5, blows: 3.5, push: 4.4 },
     /** A Slam that the tank parries makes it reel, and so does a breath that they block. It does nothing then, and takes this much more damage. */
@@ -203,6 +242,10 @@ export const tuning = {
   },
 
   /**
+   * How strong each boss is: `power` multiplies all the damage that it does, and
+   * its swipes and rocks come `pace` times as often. Each one is harder than the
+   * one before.
+   *
    * Each phase lasts until the boss is down to `until` of its health. It goes
    * round and round, with the same big attacks every time: `at` is how many
    * seconds into a round each one starts. The clock for that stands still while
@@ -212,7 +255,9 @@ export const tuning = {
    */
   bosses: {
     warden: {
-      health: 40_000,
+      health: 42_000,
+      power: 1,
+      pace: 1,
       phases: [
         {
           until: 0.7,
@@ -244,7 +289,9 @@ export const tuning = {
       ],
     },
     ember: {
-      health: 44_000,
+      health: 70_000,
+      power: 1.45,
+      pace: 1.15,
       phases: [
         {
           until: 0.7,
@@ -276,7 +323,9 @@ export const tuning = {
       ],
     },
     storm: {
-      health: 46_000,
+      health: 100_000,
+      power: 1.85,
+      pace: 1.3,
       phases: [
         {
           until: 0.7,
@@ -310,7 +359,7 @@ export const tuning = {
         },
       ],
     },
-  } as Record<Boss, { health: number; phases: Phase[] }>,
+  } as Record<Boss, { health: number; power: number; pace: number; phases: Phase[] }>,
 
   /** Between two phases, the ground changes for this long. The Warden does nothing then, and nobody can hurt it. */
   phaseChange: 5,

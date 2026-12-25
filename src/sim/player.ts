@@ -15,6 +15,8 @@ export interface Actions {
   /** True only on the step the button goes down. `second` is the second skill. */
   skill: boolean;
   second: boolean;
+  /** Which of the two special skills, on the step that its button goes down. */
+  special: 0 | 1 | undefined;
   parry: boolean;
   jump: boolean;
   dash: boolean;
@@ -48,6 +50,10 @@ export interface PlayerState {
   thrown: boolean;
   /** Steps until the player comes back after a fall, or 0 while they are in play. */
   respawnLeft: number;
+  /** How full the meter for the special skills is, from 0 to 1. */
+  charge: number;
+  /** Steps left of casting a special skill. Until then they float on the spot, and nothing can hurt them. */
+  castLeft: number;
 }
 
 /** A player as their own computer knows them. */
@@ -95,14 +101,16 @@ export function createPlayer(spawn: Point, role: Role): Player {
     thrown: false,
     sinceHurt: Infinity,
     respawnLeft: 0,
+    charge: 0,
+    castLeft: 0,
     spawn,
   };
 }
 
 /** Puts a player who fell off back on the ground. */
 export function returnToIsland(player: Player, place: Point): void {
-  const { spawn, role, health, guard, skillCooldown, secondCooldown } = player;
-  const kept = { spawn, health, guard, skillCooldown, secondCooldown };
+  const { spawn, role, health, guard, skillCooldown, secondCooldown, charge } = player;
+  const kept = { spawn, health, guard, skillCooldown, secondCooldown, charge };
   Object.assign(player, createPlayer(place, role), kept);
 }
 
@@ -130,7 +138,11 @@ export const inPlay = (player: PlayerState & { health: number }) =>
   player.health > 0 && player.respawnLeft === 0 && !player.thrown && player.position.y >= 0;
 
 /** Whether a player can do anything. */
-export const isFree = (player: PlayerState & { health: number }) => inPlay(player) && player.heldLeft === 0;
+export const isFree = (player: PlayerState & { health: number }) =>
+  inPlay(player) && player.heldLeft === 0 && player.castLeft === 0;
+
+/** Whether anything can hurt a player. */
+export const isExposed = (player: PlayerState & { health: number }) => inPlay(player) && player.castLeft === 0;
 
 /** What a player does when they ask for nothing, or are not able to act. */
 export const standStill = (aim: Point): Actions => ({
@@ -140,6 +152,7 @@ export const standStill = (aim: Point): Actions => ({
   attack: false,
   skill: false,
   second: false,
+  special: undefined,
   parry: false,
   jump: false,
   dash: false,
@@ -156,6 +169,11 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena, wind:
   player.dashCooldown = countDown(player.dashCooldown);
   if (player.heldLeft > 0) {
     player.facing = actions.aim;
+    return;
+  }
+  if (player.castLeft > 0) {
+    Object.assign(velocity, { x: 0, y: 0, z: 0 });
+    player.dashLeft = 0;
     return;
   }
   if (actions.jump) player.jumpPressLeft = steps(tuning.jump.earlyPress) + 1;

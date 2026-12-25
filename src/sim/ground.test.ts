@@ -11,7 +11,7 @@ const { slam, mark, reeling } = tuning.warden;
 const { growsBackAfter } = tuning.patch;
 const TANK = ROLES.indexOf('tank');
 /** The middle of a Slam straight ahead of a Warden that faces along +x. */
-const AHEAD: Cell = { q: 4, r: 0 };
+const AHEAD: Cell = { q: 5, r: 0 };
 
 const standsAt = (duel: Duel, { q, r }: Cell) => Boolean(duel.fight.arena.standing(q, r));
 const cellOf = ({ player: { position } }: Duel) => worldToGrid(position.x, position.z);
@@ -40,9 +40,9 @@ describe('the order of big attacks', () => {
     const notice = steps(tuning.warden.notice);
     const { strikes } = watch(70);
     expect(strikes).toEqual([
-      { kind: 'slam', start: 8, land: 9.5, notice },
+      { kind: 'slam', start: 8, land: 9.6, notice },
       { kind: 'mark', start: 22.5, land: 26.5, notice },
-      { kind: 'slam', start: 42.5, land: 44, notice },
+      { kind: 'slam', start: 42.5, land: 44.1, notice },
       { kind: 'mark', start: 57, land: 61, notice },
     ]);
   });
@@ -57,12 +57,12 @@ describe('the order of big attacks', () => {
 });
 
 describe('a Slam', () => {
-  it('covers 19 tiles from the Warden to the edge, in any direction it faces', () => {
+  it('covers 37 tiles from the Warden nearly to the edge, in any direction it faces', () => {
     const { tiles } = createArena();
     for (let degree = 0; degree < 360; degree += 3) {
       const heading = (degree * Math.PI) / 180;
-      const middle = cellAhead(heading, 4);
-      expect(tiles.filter((tile) => tilesApart(tile, middle) <= slam.rings)).toHaveLength(19);
+      const middle = cellAhead(heading, 5);
+      expect(tiles.filter((tile) => tilesApart(tile, middle) <= slam.rings)).toHaveLength(37);
       const { x, z } = gridToWorld(middle.q, middle.r);
       expect(Math.cos(Math.atan2(z, x) - heading)).toBeGreaterThan(Math.cos(Math.PI / 20));
     }
