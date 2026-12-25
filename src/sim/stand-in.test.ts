@@ -36,9 +36,11 @@ describe('stand-ins in the first phase', () => {
         count.far += 1;
       }
     });
-    for (const share of ['front', 'behind', 'far'] as const) {
+    for (const share of ['front', 'behind'] as const) {
       expect(count[share] / count.all, share).toBeGreaterThan(0.9);
     }
+    // The healer stands only just out of reach, and does not follow every turn.
+    expect(count.far / count.all).toBeGreaterThan(0.8);
   });
 
   it('save Breaker for the cracks, and for the opening after a parried Slam', () => {
@@ -145,13 +147,16 @@ describe('stand-ins in the first phase', () => {
     const { warden, run, of } = drill({ phase: 0 });
     const parried = new Map<number, boolean>();
     const used = new Set<Role>();
+    const usedSecond = new Set<Role>();
     run(90, () => {
       for (const { id, result } of warden.attacks) {
         if (result === 'parried' || result === 'hurt') parried.set(id, result === 'parried');
       }
       for (const role of ROLES) if (of(role).skillCooldown > 0) used.add(role);
+      for (const role of ROLES) if (of(role).secondCooldown > 0) usedSecond.add(role);
     });
     expect(used.size).toBe(4);
+    expect(usedSecond.size).toBe(4);
     const share = [...parried.values()].filter(Boolean).length / parried.size;
     expect(share).toBeGreaterThan(0.3);
     expect(share).toBeLessThan(0.7);

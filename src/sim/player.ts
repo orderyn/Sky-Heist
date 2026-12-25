@@ -12,8 +12,9 @@ export interface Actions {
   aimDistance: number;
   /** True for as long as the button is held. */
   attack: boolean;
-  /** True only on the step the button goes down. */
+  /** True only on the step the button goes down. `second` is the second skill. */
   skill: boolean;
+  second: boolean;
   parry: boolean;
   jump: boolean;
   dash: boolean;
@@ -32,8 +33,11 @@ export interface PlayerState {
   dashLeft: number;
   attackCooldown: number;
   skillCooldown: number;
+  secondCooldown: number;
   /** Steps that the tank's Bulwark stays up, or 0 while it is down. */
   bulwarkLeft: number;
+  /** Steps that the DPS's Frenzy lasts, or 0 without one. */
+  frenzyLeft: number;
   /** Steps left in which a hit is parried. */
   parryLeft: number;
   /** Steps left of being stuck after a parry that cancelled nothing. */
@@ -51,6 +55,8 @@ export interface Player extends PlayerState {
   readonly role: Role;
   /** A player at 0 is down and cannot act. */
   health: number;
+  /** Damage that a Barrier still takes for them. */
+  guard: number;
   jumpPressLeft: number;
   edgeGraceLeft: number;
   dashDirection: Point;
@@ -72,6 +78,7 @@ export function createPlayer(spawn: Point, role: Role): Player {
     facing,
     grounded: true,
     health: tuning.roles[role].health,
+    guard: 0,
     jumpPressLeft: 0,
     edgeGraceLeft: 0,
     dashLeft: 0,
@@ -79,7 +86,9 @@ export function createPlayer(spawn: Point, role: Role): Player {
     dashCooldown: 0,
     attackCooldown: 0,
     skillCooldown: 0,
+    secondCooldown: 0,
     bulwarkLeft: 0,
+    frenzyLeft: 0,
     parryLeft: 0,
     stuckLeft: 0,
     heldLeft: 0,
@@ -92,8 +101,16 @@ export function createPlayer(spawn: Point, role: Role): Player {
 
 /** Puts a player who fell off back on the ground. */
 export function returnToIsland(player: Player, place: Point): void {
-  const { spawn, role, health, skillCooldown } = player;
-  Object.assign(player, createPlayer(place, role), { spawn, health, skillCooldown });
+  const { spawn, role, health, guard, skillCooldown, secondCooldown } = player;
+  const kept = { spawn, health, guard, skillCooldown, secondCooldown };
+  Object.assign(player, createPlayer(place, role), kept);
+}
+
+/** Takes health away, but first whatever is left of a Barrier. */
+export function lose(one: { health: number; guard: number }, damage: number): void {
+  const held = Math.min(one.guard, damage);
+  one.guard -= held;
+  one.health = Math.max(0, one.health - (damage - held));
 }
 
 /** Sends a player over the edge of the island, from wherever they are. */
@@ -122,6 +139,7 @@ export const standStill = (aim: Point): Actions => ({
   aimDistance: 0,
   attack: false,
   skill: false,
+  second: false,
   parry: false,
   jump: false,
   dash: false,

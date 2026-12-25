@@ -323,6 +323,53 @@ describe('sharing a fight', () => {
       expect(viewer.sees('revived', dps.session.seat)).toHaveLength(1);
     }
   });
+
+  it('shows everyone the second skills, and what they do for the team', () => {
+    const network = new Network();
+    const lags = [{ lag: 30 }, { lag: 150 }, { lag: 80 }, { lag: 250 }] as const;
+    const team = network.joinAll(...lags);
+    const [tank, dps, archer, healer] = team;
+    const once = (visitor: Visitor) => ({ ...attack(visitor), attack: false, second: true });
+    network.run(3);
+    archer.act = (visitor) => ({ ...once(visitor), move: { x: 0, z: 0 } });
+    tank.act = healer.act = () => ({ second: true });
+    network.run(1);
+    for (const viewer of team) {
+      const { player, weakSpot, room, isShielded } = viewer.session;
+      for (const { session } of [tank, archer, healer]) {
+        const [seen, ...more] = viewer.sees('second', session.seat);
+        expect(more).toEqual([]);
+        expect(seen).toMatchObject({ targets: session === healer.session ? [] : [WARDEN] });
+      }
+      expect(isShielded).toBe(false);
+      expect(weakSpot).toBe(WARDEN);
+      expect(player.guard).toBe(tuning.barrier.amount);
+      expect(room!.fighters.map(({ guard }) => guard)).toEqual(team.map(() => tuning.barrier.amount));
+    }
+    // It never comes back after a hit, not even before the room has heard of that.
+    let least: number = tuning.barrier.amount;
+    network.run(5, () => {
+      const { guard } = dps.session.player;
+      expect(guard).toBeLessThanOrEqual(least);
+      least = guard;
+    });
+    dps.act = attack;
+    network.run(3);
+    dps.act = () => ({});
+    network.run(1);
+    for (const { session } of team) expect(session.weakSpot).toBeUndefined();
+
+    // Everybody sees each of the faster attacks.
+    const count = (viewer: Visitor) => viewer.sees('attacked', dps.session.seat).length;
+    const before = team.map(count);
+    dps.act = (visitor) => ({ ...attack(visitor), second: true });
+    network.run(tuning.frenzy.duration);
+    dps.act = () => ({});
+    network.run(1);
+    const [own, ...others] = [dps, tank, archer, healer].map((viewer) => count(viewer) - before[team.indexOf(viewer)]!);
+    expect(own).toBeGreaterThan((1.8 * tuning.frenzy.duration) / tuning.roles.dps.interval);
+    for (const seen of others) expect(Math.abs(seen - own!)).toBeLessThanOrEqual(1);
+  });
 });
 
 describe('big attacks', () => {
@@ -780,7 +827,7 @@ describe('trouble', () => {
       away: false,
       sentAt: 1e9,
       time: 5,
-      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       reports: [],
     };
     expect(readPlayerUpdate(good)).toBeDefined();
@@ -809,6 +856,7 @@ describe('trouble', () => {
       { ...good, reports: [{ number: 1, report: { type: 'hit', behind: true } }] },
       { ...good, reports: [{ number: 1, report: { type: 'skill', targets: [], behind: true } }] },
       { ...good, reports: [{ number: 1, report: { type: 'skill', targets: Array(99).fill(1), behind: true, spot: { x: 0, z: 0 } } }] },
+      { ...good, reports: [{ number: 1, report: { type: 'second', targets: [1, 2] } }] },
       { ...good, reports: Array(1000).fill({ number: 1, report: { type: 'fell' } }) },
     ];
     for (const message of bad) {

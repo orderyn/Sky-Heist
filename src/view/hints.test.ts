@@ -40,6 +40,10 @@ describe('hints for a new player', () => {
     expect(wait(hints, 2)).toBe('Shift');
     hints.move({ figure: running, kind: 'dashed' });
     expect(wait(hints, 2)).toBe('E');
+    hints.react({ type: 'skill', seat: DPS, targets: [], behind: false, spot: { x: 0, z: 0 } });
+    expect(wait(hints, 2)).toBe('R');
+    hints.react({ type: 'second', seat: DPS, targets: [] });
+    expect(wait(hints, 2)).toBeUndefined();
   });
 
   it('do not come back on the next visit', () => {
@@ -59,7 +63,7 @@ describe('hints for a new player', () => {
   });
 
   it('teach a jump only when there is something to jump over', () => {
-    kept.set('learned', 'move attack dash skill');
+    kept.set('learned', 'move attack dash skill second');
     expect(wait(new Hints(), 2)).toBeUndefined();
     expect(wait(new Hints(), 2, situation(DPS, { arena: ground({ holes: [hole] }) }))).toBe('Space');
   });

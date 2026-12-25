@@ -75,6 +75,27 @@ export const EFFECTS = {
     notes(synth, [523, 659, 784, 1047, 1319], 0.055, 0.7, 0.1);
     synth.noise({ from: 2400, to: 6000, time: 0.8, attack: 0.2, gain: 0.03, narrow: 2 });
   },
+  /** The shield flies off, hits, and is caught again after 0.56 s. */
+  shieldThrow(synth) {
+    synth.noise({ from: 500, to: 2100, time: 0.24, attack: 0.05, gain: 0.42, narrow: 1.6 });
+    synth.noise({ from: 2100, to: 500, time: 0.22, attack: 0.05, gain: 0.26, narrow: 1.6, delay: 0.32 });
+    ring(synth.moved({ later: 0.28 }), 620, 0.5, 0.3);
+    synth.tone({ from: 170, to: 60, time: 0.16, gain: 0.7, delay: 0.28 });
+    ring(synth.moved({ later: 0.55 }), 940, 0.16, 0.12);
+  },
+  frenzy(synth) {
+    synth.tone({ from: 110, to: 330, time: 0.4, attack: 0.05, gain: 0.24, type: 'sawtooth' });
+    synth.tone({ from: 165, to: 495, time: 0.45, attack: 0.08, gain: 0.14, type: 'sawtooth' });
+    synth.noise({ from: 500, to: 3200, time: 0.45, attack: 0.08, gain: 0.45, narrow: 0.8 });
+  },
+  weakSpot(synth) {
+    synth.tone({ from: 1760, to: 620, time: 0.16, gain: 0.2, type: 'triangle' });
+    notes(synth.moved({ later: 0.14 }), [988, 1480, 1976], 0.05, 0.5, 0.17);
+  },
+  barrier(synth) {
+    notes(synth, [392, 587, 784, 1175], 0.045, 0.9, 0.12, 'triangle');
+    synth.noise({ from: 1400, to: 5200, time: 0.7, attack: 0.14, gain: 0.07, narrow: 2.4 });
+  },
   parry(synth) {
     ring(synth, 1180, 0.75, 0.423);
     synth.tone({ from: 260, to: 90, time: 0.14, gain: 1.06 });

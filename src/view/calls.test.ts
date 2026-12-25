@@ -73,14 +73,19 @@ describe('what the screen asks of a player', () => {
     expect(callFor({ ...situation('dps', THERE), strikes })?.mood).toBe('calm');
   });
 
-  test('while the Warden reels, a DPS is told to use Breaker if it is ready', () => {
+  test('while the Warden reels, those with a skill for it are told which one is ready', () => {
     const reelsUntil = NOW + 100;
+    const jobOf = (role: Role, state: Parameters<typeof situation>[2] = {}) =>
+      callFor({ ...situation(role, HERE, state), reelsUntil })?.job;
     expect(callFor({ ...situation('dps'), reelsUntil })).toMatchObject({
       mood: 'opening',
       job: 'Use Breaker now, from behind',
     });
-    const spent = situation('dps', HERE, { skillCooldown: 60 });
-    expect(callFor({ ...spent, reelsUntil })?.job).toContain('50% more damage');
+    expect(jobOf('dps', { skillCooldown: 60 })).toBe('Use Frenzy now, from behind');
+    expect(jobOf('dps', { skillCooldown: 60, secondCooldown: 60 })).toContain('50% more damage');
+    expect(jobOf('subDps')).toBe('Use Weak Spot now');
+    expect(jobOf('subDps', { secondCooldown: 60 })).toContain('50% more damage');
+    expect(jobOf('tank')).toContain('50% more damage');
   });
 
   test('getting off breaking ground comes before everything else', () => {

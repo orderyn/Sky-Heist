@@ -13,6 +13,7 @@ export function stepBeside(fight: Fight, seat: number, player: Player, actions: 
   const { warden, fighters, arena } = fight;
   const fighter = fighters.find((one) => one.seat === seat)!;
   player.health = fighter.health;
+  player.guard = fighter.guard;
   const time = fight.time + 1;
   arena.time = time;
   const events = stepPlayer(player, actions, {
@@ -26,7 +27,7 @@ export function stepBeside(fight: Fight, seat: number, player: Player, actions: 
     shielded: fight.isShielded,
     freed: !arena.standingStones.some(({ holds }) => holds === seat),
   });
-  const { health, ...state } = player;
+  const { health, guard, ...state } = player;
   Object.assign(fighter, state);
   for (const event of events) {
     const report = reportOf(event);

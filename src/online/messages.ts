@@ -1,5 +1,5 @@
 import { type Cell, type Hole, ISLANDS, type Loss, type Stone } from '../sim/arena';
-import type { Break, Circle, Outcome, PlayedBy } from '../sim/fight';
+import type { Break, Circle, Outcome, PlayedBy, WeakSpot } from '../sim/fight';
 import type { PlayerState } from '../sim/player';
 import type { Report } from '../sim/report';
 import { TEAM_SIZE } from '../sim/roles';
@@ -89,6 +89,9 @@ export interface MemberUpdate {
 /** One of the four on the team, whoever plays them. */
 export interface FighterUpdate {
   health: number;
+  /** Damage that a Barrier still takes for them, and the step on which it is gone. */
+  guard: number;
+  guardUntil: number;
   revival: number;
   playedBy: PlayedBy;
   /** The step at which they were in this state. */
@@ -130,6 +133,7 @@ export interface RoomUpdate {
   slams: { parried: number; total: number };
   circles: Circle[];
   lastBreak?: Break;
+  weakSpot?: WeakSpot;
   members: MemberUpdate[];
   /** All four, in the order of their seats. */
   fighters: FighterUpdate[];
@@ -152,14 +156,16 @@ type PackedState = [
   dashLeft: number,
   attackCooldown: number,
   skillCooldown: number,
+  secondCooldown: number,
   bulwarkLeft: number,
+  frenzyLeft: number,
   parryLeft: number,
   stuckLeft: number,
   heldLeft: number,
   thrown: number,
   respawnLeft: number,
 ];
-const PACKED_LENGTH: PackedState['length'] = 18;
+const PACKED_LENGTH: PackedState['length'] = 20;
 
 const packState = ({ position, velocity, facing, ...rest }: PlayerState): PackedState => [
   round(position.x, 3),
@@ -174,7 +180,9 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
   rest.dashLeft,
   rest.attackCooldown,
   rest.skillCooldown,
+  rest.secondCooldown,
   rest.bulwarkLeft,
+  rest.frenzyLeft,
   rest.parryLeft,
   rest.stuckLeft,
   rest.heldLeft,
@@ -183,13 +191,12 @@ const packState = ({ position, velocity, facing, ...rest }: PlayerState): Packed
 ];
 
 const readState: Check<PlayerState> = (value) => {
-  const numbers = list(number(-1000, 1000), PACKED_LENGTH)(value);
+  const numbers = list(number(-10_000, 10_000), PACKED_LENGTH)(value);
   if (numbers.length !== PACKED_LENGTH) throw new TypeError();
   const [x, y, z, speedX, speedY, speedZ, facingX, facingZ, grounded, ...timers] =
     numbers as PackedState;
-  const [dashLeft, attackCooldown, skillCooldown, bulwarkLeft, parryLeft, stuckLeft, ...more] =
-    timers;
-  const [heldLeft, thrown, respawnLeft] = more;
+  const [dashLeft, attackCooldown, skillCooldown, secondCooldown, bulwarkLeft, ...more] = timers;
+  const [frenzyLeft, parryLeft, stuckLeft, heldLeft, thrown, respawnLeft] = more;
   return {
     position: { x, y, z },
     velocity: { x: speedX, y: speedY, z: speedZ },
@@ -198,7 +205,9 @@ const readState: Check<PlayerState> = (value) => {
     dashLeft,
     attackCooldown,
     skillCooldown,
+    secondCooldown,
     bulwarkLeft,
+    frenzyLeft,
     parryLeft,
     stuckLeft,
     heldLeft,
@@ -219,7 +228,7 @@ const cell = { q: whole(-20, 20), r: whole(-20, 20) };
 const MOST_STONES = 5;
 
 const readReport: Check<Report> = (value) => {
-  const { type } = shape({ type: oneOf('hit', 'skill', 'answer', 'fell') })(value);
+  const { type } = shape({ type: oneOf('hit', 'skill', 'second', 'answer', 'fell') })(value);
   switch (type) {
     case 'fell':
       return { type };
@@ -229,6 +238,8 @@ const readReport: Check<Report> = (value) => {
       const spot = shape({ x: place, z: place });
       return { type, ...shape({ targets: list(count, MOST_STONES + 1), behind: flag, spot })(value) };
     }
+    case 'second':
+      return { type, ...shape({ targets: list(count, 1) })(value) };
     case 'answer':
       return {
         type,
@@ -315,6 +326,8 @@ const memberRow = row<MemberUpdate>({
 });
 const fighterRow = row<FighterUpdate>({
   health: number(0, 1000),
+  guard: number(0, 1000),
+  guardUntil: count,
   revival: number(0, 1),
   playedBy: oneOf('person', 'standIn', 'nobody'),
   time: count,
@@ -352,6 +365,7 @@ const roomUpdate = shape<RoomUpdate>({
   slams: shape({ parried: count, total: count }),
   circles: list(circleRow.read, 10),
   lastBreak: optional(shape<Break>({ id: count, seat, target: count, damage: count })),
+  weakSpot: optional(shape<WeakSpot>({ target: count, until: count })),
   members: list(memberRow.read, TEAM_SIZE),
   fighters: readFighters,
 });
@@ -386,6 +400,7 @@ export const packRoomUpdate = (update: RoomUpdate): object => ({
     fighterRow.pack({
       ...fighter,
       health: round(fighter.health, 2),
+      guard: round(fighter.guard, 1),
       revival: round(fighter.revival, 3),
       state: packState(fighter.state),
     }),

@@ -122,6 +122,7 @@ const fighterAt = (role: Role, x: number, z: number): Fighter => ({
   ...createPlayer({ x, z }, role),
   seat: ROLES.indexOf(role),
   revival: 0,
+  guardUntil: 0,
   playedBy: 'person',
 });
 

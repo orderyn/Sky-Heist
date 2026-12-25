@@ -5,9 +5,10 @@ import type { AttackKind, AttackResult } from './warden';
 
 /** What a player's own computer tells the fight, once each. */
 export type Report =
-  /** Their attack or their skill hit something. What that does depends on their role. */
+  /** Their attack or one of their skills hit something. What that does depends on their role. */
   | { type: 'hit'; target: number; behind: boolean }
   | { type: 'skill'; targets: number[]; behind: boolean; spot: Point }
+  | { type: 'second'; targets: number[] }
   | {
       type: 'answer';
       attack: number;
@@ -26,6 +27,7 @@ export function reportOf(event: PlayerEvent): Report | undefined {
       return target === undefined ? undefined : { type: 'hit', target, behind };
     }
     case 'skill':
+    case 'second':
       return event;
     case 'parried':
     case 'blocked':

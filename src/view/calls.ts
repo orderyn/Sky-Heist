@@ -124,6 +124,7 @@ const secondsTo = (step: number, time: number) => Math.max(1, Math.ceil((step - 
 const roleOf = ({ me }: Situation) => roleIn(me.seat);
 const placeOf = ({ me }: Situation) => worldToGrid(me.at.x, me.at.z);
 const isReady = ({ me }: Situation) => me.state.skillCooldown === 0;
+const isSecondReady = ({ me }: Situation) => me.state.secondCooldown === 0;
 
 /** The big attacks whose tiles are red right now. */
 const coming = ({ strikes, me: { time } }: Situation) =>
@@ -173,11 +174,16 @@ function inAChange({ me, phase, changesUntil }: Situation): Call | undefined {
 
 function whileReeling(situation: Situation): Call | undefined {
   if (!isReeling(situation, situation.me.time)) return undefined;
-  const job =
-    roleOf(situation) === 'dps' && isReady(situation)
-      ? 'Use Breaker now, from behind'
-      : `Every hit does ${tuning.warden.reeling.bonus * 100}% more damage`;
-  return { mood: 'opening', title: 'The Warden is reeling', job };
+  return { mood: 'opening', title: 'The Warden is reeling', job: inAnOpening(situation) };
+}
+
+/** What someone can add while it lasts. */
+function inAnOpening(situation: Situation): string {
+  const role = roleOf(situation);
+  if (role === 'subDps' && isSecondReady(situation)) return 'Use Weak Spot now';
+  if (role === 'dps' && isReady(situation)) return 'Use Breaker now, from behind';
+  if (role === 'dps' && isSecondReady(situation)) return 'Use Frenzy now, from behind';
+  return `Every hit does ${tuning.warden.reeling.bonus * 100}% more damage`;
 }
 
 function underAStrike(situation: Situation): Call | undefined {
@@ -211,7 +217,8 @@ function underAStrike(situation: Situation): Call | undefined {
     case 'skyfall': {
       if (!onRed) return { mood: 'urgent', title, job: 'Get to the island with the arrows' };
       const isLast = isLastIsland(situation);
-      const then = isLast ? ', and attack with all you have' : role === 'healer' ? ', then use Mend' : '';
+      const help = isSecondReady(situation) ? ', and use Barrier now' : ', then use Mend';
+      const then = isLast ? ', and attack with all you have' : role === 'healer' ? help : '';
       return { mood: 'calm', title, job: `Stay to share the hit${then}` };
     }
   }

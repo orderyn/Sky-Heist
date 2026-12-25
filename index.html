@@ -74,6 +74,7 @@
         <span id="warden-name">The Warden</span>
         <div id="warden-health" class="bar" role="meter" aria-labelledby="warden-name">
           <span id="shield">Shielded</span>
+          <span id="weak"></span>
         </div>
         <span id="cracks-name">Cracks</span>
         <div id="cracks" class="cracks" role="meter" aria-labelledby="cracks-name" aria-valuemax="5">
@@ -93,6 +94,7 @@
               </p>
               <div class="bar" role="meter" aria-label="Health"></div>
             </div>
+            <span class="slot"></span>
             <span class="slot"></span>
           </li>
         </template>
@@ -128,6 +130,10 @@
           <small id="skill-name"></small>
         </div>
         <div class="action">
+          <span id="second" class="slot"></span>
+          <small id="second-name"></small>
+        </div>
+        <div class="action">
           <span id="dash" class="slot"></span>
           <small>Dash</small>
         </div>
@@ -158,7 +164,8 @@
                   <span class="name"></span>
                   <span class="status"></span>
                   <span class="job"></span>
-                  <span class="skill"><kbd>E</kbd> <span></span></span>
+                  <span class="skill"><kbd></kbd> <span></span></span>
+                  <span class="skill"><kbd></kbd> <span></span></span>
                 </button>
               </li>
             </template>
@@ -218,8 +225,8 @@
               <dd>Hold the left button</dd>
               <dt>Parry</dt>
               <dd>Right button</dd>
-              <dt>Skill</dt>
-              <dd><kbd>E</kbd></dd>
+              <dt>Skills</dt>
+              <dd><kbd>E</kbd> <kbd>R</kbd></dd>
               <dt>Move</dt>
               <dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd>
               <dt>Dash</dt>

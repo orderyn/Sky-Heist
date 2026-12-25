@@ -1,11 +1,11 @@
 import { radians, steps, tuning } from '../tuning';
 import { apart, gridToWorld, nearest, type Point, startingPlace, type Tile, tilesApart } from './arena';
 import { stepBeside } from './beside';
-import { breakerDamage, canParry, shelters, targetsAhead } from './combat';
+import { breakerDamage, canParry, secondTargets, shelters, targetsAhead } from './combat';
 import { type Fight, type Fighter, middleOf, mostHurt } from './fight';
 import { chooseGoal, type Goal, goalsOf, isTimeToFinish, isWorthHitting } from './goals';
 import { findWay, reachFrom, type Way } from './paths';
-import { type Actions, createPlayer, isFree, type Player, standStill } from './player';
+import { type Actions, createPlayer, inPlay, isFree, type Player, standStill } from './player';
 import { fullHealth, type Role, roleIn } from './roles';
 import { type Attack, attacksOn, cellAhead, hits, isRed, isReeling, type Strike } from './warden';
 
@@ -44,6 +44,11 @@ const HURT = 0.65;
 const SOON_WHOLE = steps(5);
 /** Breaker is worth its wait with this many cracks. Volley fills up fewer than that. */
 const ENOUGH_CRACKS = 4;
+/** Nobody uses their second skill this soon after the start. */
+const GET_GOING = steps(1);
+/** A Barrier goes up this long before something that hits everybody, or for someone with less than this share of their health. */
+const SHELTER = steps(0.8);
+const BADLY_HURT = 0.4;
 /** An opening that lasts no longer than this is the last chance for a Breaker. */
 const LAST_CHANCE = steps(1);
 
@@ -88,7 +93,7 @@ export class StandIn {
     private readonly fight: Fight,
     private readonly seat: number,
   ) {
-    const { health, seat: _, revival, playedBy, ...state } = structuredClone(this.fighter);
+    const { health, guard, guardUntil, seat: _, revival, playedBy, ...state } = structuredClone(this.fighter);
     this.player = { ...createPlayer(startingPlace(seat), roleIn(seat)), ...state, health };
   }
 
@@ -118,6 +123,7 @@ export class StandIn {
       ...this.walk(goal, canHit),
       ...this.answerAttacks(),
       ...this.useSkill(canHit ? ahead : undefined),
+      ...this.useSecond(aim, canHit ? ahead : undefined),
     };
   }
 
@@ -367,6 +373,52 @@ export class StandIn {
     }
   }
 
+  /** The same for the second skill, which the tank and the sub-DPS use on what lies along `aim`. */
+  private useSecond(aim: Point, ahead: Goal | undefined): Partial<Actions> {
+    const { fight, player } = this;
+    const { position, role } = player;
+    if (player.secondCooldown > 0 || fight.duration < GET_GOING) return {};
+    const [first] = secondTargets(role, position, aim, fight.arena, fight.isShielded) ?? [];
+    const target = goalsOf(fight).find(({ id }) => id === first);
+    switch (role) {
+      case 'tank':
+        return { second: target !== undefined && this.isTimeForThrow(target) };
+      case 'dps':
+        return { second: ahead !== undefined && this.isTimeForFrenzy(ahead) };
+      case 'subDps':
+        return { second: target !== undefined && this.isTimeForWeakSpot(target) };
+      case 'healer':
+        return { second: this.isTimeForBarrier() };
+    }
+  }
+
+  /** The tank throws to get the Warden's attention, or when there is room for the cracks. */
+  private isTimeForThrow(goal: Goal): boolean {
+    const { damage, cracks } = tuning.shieldThrow;
+    if (goal.kind !== 'warden') return isWorthHitting(this.fight, goal, damage);
+    return this.fight.warden.eyesOn !== this.seat || goal.cracks <= tuning.mostCracks - cracks;
+  }
+
+  private isTimeForFrenzy({ kind }: Goal): boolean {
+    if (kind === 'hand') return true;
+    if (kind === 'pillar') return !this.fight.isBlastDue;
+    return this.isOpening || !this.isOpeningNear(tuning.roles.dps.secondWait);
+  }
+
+  private isTimeForWeakSpot({ kind, cracks }: Goal): boolean {
+    if (kind === 'pillar') return false;
+    if (kind === 'hand') return this.isThere('dps');
+    return this.isOpening || (cracks >= ENOUGH_CRACKS && !this.isOpeningNear(tuning.roles.subDps.secondWait));
+  }
+
+  private isTimeForBarrier(): boolean {
+    const { warden, time, fighters } = this.fight;
+    const isComing = warden.strikes.some(
+      ({ kind, landsAt }) => (kind === 'mark' || kind === 'skyfall') && time < landsAt && landsAt - time <= SHELTER,
+    );
+    return isComing || fighters.some((one) => inPlay(one) && one.health < BADLY_HURT * fullHealth(one.seat));
+  }
+
   private isTimeForBulwark(): boolean {
     const { warden, arena, time } = this.fight;
     const { x, z } = this.player.position;
@@ -391,12 +443,18 @@ export class StandIn {
 
     const isWorthIt = cracks >= (this.isThere('subDps') ? ENOUGH_CRACKS : 0);
     if (this.isOpening) return isWorthIt || !isReeling(warden, time + LAST_CHANCE);
+    return isWorthIt && !this.isOpeningNear(tuning.roles.dps.skillWait);
+  }
+
+  /** Whether the tank may parry a Slam within `seconds` from now. */
+  private isOpeningNear(seconds: number): boolean {
+    const { fight } = this;
+    const { warden, time } = fight;
     const slam = warden.strikes.find((one) => one.kind === 'slam');
     // The news of a parry takes a moment too.
     const isUnderWay = slam && time <= slam.landsAt + 2 * REACTION;
     const landsIn = fight.untilBigAttack('slam') + steps(tuning.warden.slam.warning);
-    const isNear = isUnderWay || landsIn < steps(tuning.roles.dps.skillWait);
-    return isWorthIt && !(isNear && this.isThere('tank'));
+    return this.isThere('tank') && (isUnderWay || landsIn < steps(seconds));
   }
 
   private isTimeForVolley({ kind, cracks }: Goal): boolean {

@@ -36,20 +36,24 @@ export interface Doing {
   parrying: boolean;
   stuck: boolean;
   shielding: boolean;
+  frenzied: boolean;
   sinceAttack: number;
   sinceSkill: number;
+  sinceSecond: number;
   elapsed: number;
 }
 
 export const doingOf = (figure: Figure, elapsed: number): Doing => {
-  const { state, sinceAttack, sinceSkill } = figure;
-  const { parryLeft, stuckLeft, bulwarkLeft } = state;
+  const { state, sinceAttack, sinceSkill, sinceSecond } = figure;
+  const { parryLeft, stuckLeft, bulwarkLeft, frenzyLeft } = state;
   return {
     parrying: parryLeft > 0,
     stuck: stuckLeft > 0,
     shielding: bulwarkLeft > 0,
+    frenzied: frenzyLeft > 0,
     sinceAttack,
     sinceSkill,
+    sinceSecond,
     elapsed,
   };
 };
@@ -128,6 +132,9 @@ const WOOD = 0x80552f;
 const STEEL = 0xd5dee8;
 const BRASS = 0xd9b45c;
 
+/** A thrown shield is back after this time, in seconds. Half of it is the way there. */
+export const THROW_TIME = 0.56;
+
 /** A tall six-sided shield, and a flanged mace. */
 function shieldAndMace(rig: Rig, body: Bone): Gear {
   const CARRIED = hold(0.55, 1, 0.42, -14);
@@ -170,7 +177,9 @@ function shieldAndMace(rig: Rig, body: Bone): Gear {
 
   return {
     grips: [mace.grip(0, -0.24), shield.grip(-0.12, 0)],
-    pose({ parrying, stuck, shielding, sinceAttack, elapsed }) {
+    pose({ parrying, stuck, shielding, sinceAttack, sinceSecond, elapsed }) {
+      // It is in the air. A shot shows where.
+      shield.bone.scale.setScalar(sinceSecond < THROW_TIME ? 0.001 : 1);
       if (parrying) shield.move(GUARDING, QUICK, elapsed);
       else if (stuck) shield.move(LOWERED, CALM, elapsed);
       else if (shielding) shield.move(RAISED, 25, elapsed);
@@ -295,8 +304,8 @@ function bow(rig: Rig, body: Bone): Gear {
 
   return {
     grips,
-    pose({ parrying, stuck, sinceAttack, sinceSkill, elapsed }) {
-      const shot = Math.min(sinceAttack, sinceSkill);
+    pose({ parrying, stuck, sinceAttack, sinceSkill, sinceSecond, elapsed }) {
+      const shot = Math.min(sinceAttack, sinceSkill, sinceSecond);
       const aims = shot < AIMS_FOR;
       if (parrying) held.move(GUARDING, QUICK, elapsed);
       else if (stuck) held.move(LOWERED, CALM, elapsed);
@@ -341,14 +350,15 @@ function staff(rig: Rig, body: Bone): Gear {
 
   return {
     grips: [undefined, held.grip(0, 0.04)],
-    pose({ parrying, stuck, sinceAttack, sinceSkill, elapsed }) {
+    pose({ parrying, stuck, sinceAttack, sinceSkill, sinceSecond, elapsed }) {
+      const sinceCast = Math.min(sinceSkill, sinceSecond);
       if (parrying) held.move(GUARDING, QUICK, elapsed);
       else if (stuck) held.move(LOWERED, CALM, elapsed);
-      else if (sinceSkill < 0.5) held.move(LIFTED, 22, elapsed);
+      else if (sinceCast < 0.5) held.move(LIFTED, 22, elapsed);
       else if (sinceAttack < 0.12) held.set(between(CARRIED, THROWN, smooth(sinceAttack / 0.12)));
       else held.move(CARRIED, 12, elapsed);
       // The light leaves with the orb and grows back.
-      const size = sinceSkill < 0.5 ? 1.9 : mix(0.35, 1, clamp01(sinceAttack / 0.4));
+      const size = sinceCast < 0.5 ? 1.9 : mix(0.35, 1, clamp01(sinceAttack / 0.4));
       light.scale.setScalar(size);
       light.rotation.y += 2.4 * elapsed;
     },

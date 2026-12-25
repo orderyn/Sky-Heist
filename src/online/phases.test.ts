@@ -430,7 +430,7 @@ describe('the phases', () => {
 
 describe('a whole fight', () => {
   it('never sends a message that the others cannot read', () => {
-    tuning.warden.health = 16_000;
+    tuning.warden.health = 26_000;
     const network = new Network();
     // The stand-ins get far enough on their own.
     const player = network.join('An', { role: 'tank' });

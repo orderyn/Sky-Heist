@@ -30,7 +30,7 @@ export class Duel {
     this.seat = ROLES.indexOf(role);
     this.player = createPlayer({ x: tuning.warden.radius + distance, z: 0 }, role);
     this.warden.heading = 0;
-    this.fighter = { ...this.player, seat: this.seat, revival: 0, playedBy: 'person' };
+    this.fighter = { ...this.player, seat: this.seat, revival: 0, guardUntil: 0, playedBy: 'person' };
     this.fight = new Fight(0, this.warden, [this.fighter]);
     this.fight.outcome = 'fighting';
   }
@@ -50,7 +50,7 @@ export class Duel {
   /** Puts someone else on the team, who does nothing by themselves. */
   addTeammate(role: Role, x: number, z: number): Fighter {
     const seat = ROLES.indexOf(role);
-    const fighter: Fighter = { ...createPlayer({ x, z }, role), seat, revival: 0, playedBy: 'person' };
+    const fighter: Fighter = { ...createPlayer({ x, z }, role), seat, revival: 0, guardUntil: 0, playedBy: 'person' };
     this.fight.fighters.push(fighter);
     return fighter;
   }
@@ -89,7 +89,7 @@ export class Duel {
       const before = fight.outcome;
       const events = stepBeside(fight, seat, player, { ...standStill(TO_WARDEN), ...act(i) });
       fight.step();
-      player.health = fighter.health;
+      Object.assign(player, { health: fighter.health, guard: fighter.guard });
       all.push(...events.map((event) => ({ ...event, at: fight.time })));
       if (fight.outcome !== before) all.push({ type: fight.outcome, at: fight.time });
     }

@@ -1,4 +1,5 @@
 import {
+  Color,
   EqualStencilFunc,
   GreaterDepth,
   Group,
@@ -14,6 +15,7 @@ import { clamp01, mix } from '../math';
 import type { Figure } from '../online/teammate';
 import { type Role, ROLES } from '../sim/roles';
 import { STEP, tuning } from '../tuning';
+import { Bubble } from './bubble';
 import { Bulwark } from './bulwark';
 import { gapTo } from './camera';
 import { figureFor, type Joints, ROLE_COLORS } from './figures';
@@ -26,6 +28,9 @@ import { Trails } from './trails';
 
 const GOLD = 0xffc21a;
 const HURT = 0xff4030;
+const FRENZY = 0xff4a10;
+/** Far brighter than any color on a screen, so that it glows. */
+const BLAZE = new Color(FRENZY).multiplyScalar(4);
 /** How solid someone looks who is in a menu or cut off, and someone who is in the way of the camera. */
 const AWAY = 0.3;
 const IN_THE_WAY = 0.14;
@@ -47,7 +52,10 @@ export class Hero {
   private readonly gear: Gear;
   private readonly trails: Trails | undefined;
   private readonly wall: Bulwark | undefined;
+  private readonly bubble = new Bubble();
   private readonly tints: Tints;
+  /** The color of the light around the edges of this figure. */
+  private readonly rim: Color;
   private readonly materials = new Set<Material>();
   /** The outline that shows through the Warden. */
   private readonly outline: SkinnedMesh;
@@ -72,6 +80,7 @@ export class Hero {
 
     const { material, tints } = paint(color);
     tints.rim.value.multiplyScalar(0.75);
+    this.rim = tints.rim.value.clone();
     tints.flashColor.value.set(HURT);
     this.tints = tints;
     const shape = rig.sculpture.build();
@@ -105,6 +114,7 @@ export class Hero {
     if (this.gear instanceof Blade) this.trails = new Trails(this.gear);
     if (role === 'tank') this.wall = new Bulwark();
     for (const extra of [this.trails, this.wall]) if (extra) this.group.add(extra.group);
+    this.group.add(this.bubble.mesh);
   }
 
   /** Starts the movement of an attack. */
@@ -172,11 +182,13 @@ export class Hero {
     this.moveArms();
     this.trails?.draw(doing);
     this.wall?.draw(doing.shielding, elapsed);
+    this.bubble.draw(figure.guard, elapsed);
 
     this.flash *= Math.exp(-9 * elapsed);
     tints.flash.value = this.flash * 0.65;
     tints.gray.value = mix(tints.gray.value, stuck || health === 0 ? 0.85 : 0, 1 - Math.exp(-18 * elapsed));
-    tints.glint.value.set(doing.parrying ? GOLD : 0);
+    tints.rim.value.lerp(doing.frenzied ? BLAZE : this.rim, 1 - Math.exp(-10 * elapsed));
+    tints.glint.value.set(doing.parrying ? GOLD : doing.frenzied ? FRENZY : 0);
   }
 
   private moveLegs({ state, health, time }: Figure, ahead: number, aside: number, rate: number): void {

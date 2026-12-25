@@ -33,6 +33,12 @@ const SWINGS: Record<ReturnType<typeof roleIn>, EffectName> = {
   subDps: 'shootArrow',
   healer: 'shootOrb',
 };
+const SECONDS: typeof SWINGS = {
+  tank: 'shieldThrow',
+  dps: 'frenzy',
+  subDps: 'weakSpot',
+  healer: 'barrier',
+};
 /** How long an arrow and an orb are in the air, in seconds for each metre. */
 const FLIGHT = { tank: 0, dps: 0, subDps: 1 / 55, healer: 1 / 26 };
 const LANDINGS: Record<StrikeKind, EffectName> = {
@@ -145,6 +151,8 @@ export class Sound {
         if (role === 'healer') this.play('mend', own);
         return;
       }
+      case 'second':
+        return this.play(SECONDS[roleIn(event.seat)], { ...own, gain: isMine ? 1 : 0.6 });
       case 'broke':
         return this.play('breaker', { gain: isMine ? 1 : 0.8, strength: Math.min(1, event.damage / 750) });
       case 'parried':

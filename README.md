@@ -22,12 +22,12 @@ Then open the address it prints. `npm test` checks the rules of the fight, the o
 
 A fight always has all four. The computer plays every role that nobody picked, so any role can be tried alone.
 
-| Role | Attack | Skill |
-| --- | --- | --- |
-| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks everything but Shockmarks, Grasp and Skyfall for the people behind it |
-| DPS | Blade. Half as much damage again from behind | Breaker: one heavy blow that shatters the cracks, for 100 more damage each |
-| Sub-DPS | Bow. Every arrow leaves a crack in what it hits, up to five | Volley: three cracks at once in everything ahead |
-| Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there |
+| Role | Attack | First skill (E) | Second skill (R) |
+| --- | --- | --- | --- |
+| Tank | Shield. Every hit keeps the Warden's eyes on the tank | Bulwark: a wide shield that blocks everything but Shockmarks, Grasp and Skyfall for the people behind it | Shield Throw: hits from afar, makes two cracks and holds the Warden's eyes for 8 seconds |
+| DPS | Blade. Half as much damage again from behind | Breaker: one heavy blow that shatters the cracks, for 100 more damage each | Frenzy: attacks twice as fast for 4 seconds |
+| Sub-DPS | Bow. Every arrow leaves a crack in what it hits, up to five | Volley: three cracks at once in everything ahead | Weak Spot: everyone does 30% more damage to one target for 6 seconds |
+| Healer | Light. Every hit also heals the teammate who needs it most | Mend: a circle that heals everyone in it and brings back the ground there | Barrier: takes the next 40 damage for everyone on the team, for up to 8 seconds |
 
 A player at zero health is down. A teammate who stays inside the ring around them for three seconds gets them back up, and the healer needs half that time.
 
@@ -84,7 +84,7 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 | Look and aim | Mouse |
 | Attack | Hold the left button |
 | Parry | Right button |
-| Skill | E |
+| Skills | E and R |
 | Move | W A S D |
 | Dash | Shift |
 | Jump | Space |

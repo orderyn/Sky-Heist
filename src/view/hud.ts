@@ -16,7 +16,7 @@ import { SmallMap } from './map';
 import type { Move } from './moves';
 import { LEAST_LAG, phaseOf } from './results';
 import type { Spot } from './scene';
-import { mention, nameOf, namesOf, ROLE_NAMES, SKILL_NAMES } from './words';
+import { mention, nameOf, namesOf, ROLE_NAMES, SKILL_KEYS, SKILL_NAMES } from './words';
 
 /** Gives the place on screen that is `height` metres above somewhere, or where the name of a player goes who stands there. */
 type TagSpot = (at: Place, height?: number) => Spot;
@@ -37,6 +37,7 @@ export class Hud {
   private readonly hints = new Hints();
 
   constructor() {
+    setText(find('weak'), `+${tuning.weakSpot.bonus * 100}% damage`);
     find('aim').style.top = `${tuning.camera.aimHeight * 100}%`;
     // Marks on the Warden's health show where the next phases begin.
     for (const { until } of tuning.phases.filter((phase) => phase.until > 0)) {
@@ -52,10 +53,11 @@ export class Hud {
 
   /** `turn` is the angle that the player looks along. */
   draw(session: Session, turn: number, tagSpot: TagSpot, elapsed: number): void {
-    const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn } = session;
+    const { player, seat, team, room, lag, cracks, phase, isShielded, eyesOn, weakSpot } = session;
     const { health, fullHealth: full } = room?.warden ?? { health: 1, fullHealth: 1 };
     setBar(find('warden-health'), health, full);
     find('warden').classList.toggle('shielded', isShielded);
+    find('warden').classList.toggle('weak', weakSpot === WARDEN);
     drawCracks(find('cracks'), cracks);
     setText(find('phase'), `Phase ${phaseOf(phase)}`);
 
@@ -64,11 +66,16 @@ export class Hud {
     find('player').dataset.seat = String(seat);
     setIcon(find('player-icon'), role);
     setText(find('player-name'), ROLE_NAMES[role]);
-    setText(find('player-number'), `${Math.ceil(player.health)} / ${most}`);
-    setBar(find('player-health'), player.health, most);
-    setText(find('skill-name'), SKILL_NAMES[role]);
+    const guard = Math.ceil(player.guard);
+    setText(find('player-number'), `${Math.ceil(player.health)}${guard > 0 ? ` + ${guard}` : ''} / ${most}`);
+    setBar(find('player-health'), player.health, most, player.guard);
+    const [skill, second] = SKILL_NAMES[role];
+    setText(find('skill-name'), skill);
+    setText(find('second-name'), second);
     const isDown = player.health === 0;
-    drawSlot(find('skill'), player.skillCooldown, 'E', isDown);
+    drawSlot(find('skill'), player.skillCooldown, SKILL_KEYS[0], isDown);
+    drawSlot(find('second'), player.secondCooldown, SKILL_KEYS[1], isDown);
+    find('second').classList.toggle('on', player.frenzyLeft > 0);
     drawSlot(find('dash'), player.dashCooldown, 'Shift', isDown);
 
     find('watched').toggleAttribute('hidden', eyesOn !== seat);
@@ -86,8 +93,11 @@ export class Hud {
       const trouble = figure.health === 0 ? 'Down' : state.heldLeft > 0 ? 'Caught' : '';
       setText(part(row, 'status'), trouble || (away ? 'Away' : standIn ? 'Stand-in' : ''));
       part(row, 'eye').toggleAttribute('hidden', eyesOn !== place);
-      setBar(part(row, 'bar'), figure.health, fullHealth(place));
-      drawSlot(part(row, 'slot'), state.skillCooldown, '✓', figure.health === 0);
+      setBar(part(row, 'bar'), figure.health, fullHealth(place), figure.guard);
+      const waits = [state.skillCooldown, state.secondCooldown];
+      row.querySelectorAll<HTMLElement>('.slot').forEach((slot, index) => {
+        drawSlot(slot, waits[index]!, SKILL_KEYS[index]!, figure.health === 0);
+      });
     });
 
     this.drawStones(session, tagSpot);

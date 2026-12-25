@@ -24,6 +24,7 @@ export function drill({ phase, without, seed = 1, health }: Drill = {}) {
       ...createPlayer(startingPlace(seat), role),
       seat,
       revival: 0,
+      guardUntil: 0,
       playedBy: role === without ? 'person' : 'standIn',
     }),
   );

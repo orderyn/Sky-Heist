@@ -1,4 +1,5 @@
 import { type Role, roleIn } from '../sim/roles';
+import { tuning } from '../tuning';
 
 const list = new Intl.ListFormat('en');
 
@@ -23,29 +24,45 @@ export const nameOf = ({ name, seat }: Named) => name || ROLE_NAMES[roleIn(seat)
 /** The same for the middle of a sentence. */
 export const mention = (one: Named) => (one.name ? one.name : `the ${nameOf(one)}`);
 
-export const SKILL_NAMES: Record<Role, string> = {
-  tank: 'Bulwark',
-  dps: 'Breaker',
-  subDps: 'Volley',
-  healer: 'Mend',
+/** The two skills of each role, in the order of these keys. */
+export const SKILL_KEYS = ['E', 'R'] as const;
+export const SKILL_NAMES: Record<Role, readonly [string, string]> = {
+  tank: ['Bulwark', 'Shield Throw'],
+  dps: ['Breaker', 'Frenzy'],
+  subDps: ['Volley', 'Weak Spot'],
+  healer: ['Mend', 'Barrier'],
 };
 
-/** What each role is for, and what its skill does. */
-export const ROLE_TEXTS: Record<Role, { job: string; skill: string }> = {
+const { frenzy, weakSpot, barrier } = tuning;
+
+/** What each role is for, and what its skills do. */
+export const ROLE_TEXTS: Record<Role, { job: string; skills: readonly [string, string] }> = {
   tank: {
     job: 'Shield. Keeps the Warden on you, and parries its Slam to stun it.',
-    skill: 'raises a wide shield that blocks hits for everyone behind it.',
+    skills: [
+      'raises a wide shield that blocks hits for everyone behind it.',
+      'hits from afar, and keeps the Warden on you for longer.',
+    ],
   },
   dps: {
     job: 'Blade. Does half as much damage again from behind the Warden.',
-    skill: 'shatters every crack in one heavy blow, for 100 more damage each.',
+    skills: [
+      'shatters every crack in one heavy blow, for 100 more damage each.',
+      `attacks ${frenzy.speed === 2 ? 'twice' : `${frenzy.speed} times`} as fast for ${frenzy.duration} seconds.`,
+    ],
   },
   subDps: {
     job: 'Bow. Every arrow leaves a crack in the Warden, up to five.',
-    skill: 'makes three cracks at once.',
+    skills: [
+      'makes three cracks at once.',
+      `everyone does ${weakSpot.bonus * 100}% more damage to your target for ${weakSpot.duration} seconds.`,
+    ],
   },
   healer: {
     job: 'Light. Every hit also heals the teammate who needs it most.',
-    skill: 'heals everyone in a circle, and brings back the ground there.',
+    skills: [
+      'heals everyone in a circle, and brings back the ground there.',
+      `takes the next ${barrier.amount} damage for everyone on the team.`,
+    ],
   },
 };

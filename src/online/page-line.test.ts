@@ -363,7 +363,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
   const name = '\u{1f98a}'.repeat(16);
   const state = createPlayer({ x: -10.123, z: -10.123 }, 'dps');
   Object.assign(state.velocity, { x: -12.34, y: -12.34, z: -12.34 });
-  Object.assign(state, { attackCooldown: 24, skillCooldown: 600, bulwarkLeft: 300, respawnLeft: 180 });
+  Object.assign(state, { attackCooldown: 24, skillCooldown: 600, secondCooldown: 1200, bulwarkLeft: 300, respawnLeft: 180 });
   const update: RoomUpdate = {
     room: 2 ** 32,
     time: time + 0.12,
@@ -387,12 +387,13 @@ it('has space for the busiest moment there can be, with the longest names', () =
     slams: { parried: 99, total: 99 },
     circles: Array(2).fill({ id: 99, x: -12.34, z: -12.34, endsAt: time }),
     lastBreak: { id: 99, seat: 1, target: 9999, damage: 1350 },
+    weakSpot: { target: 9999, until: time },
     members: Array(4).fill({
       ...{ id: '01234567-89ab-cdef-0123-456789abcdef', name, seat: 3, picked: 99, wants: 99 },
       ...{ away: false, cutOff: false, heard: 9999, echo: 12_345_678.9, held: 1234.5 },
       ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
     }),
-    fighters: Array(4).fill({ health: 199.99, revival: 0.123, playedBy: 'standIn', time, state }),
+    fighters: Array(4).fill({ health: 199.99, guard: 39.9, guardUntil: time, revival: 0.123, playedBy: 'standIn', time, state }),
   };
   const spot = { x: -1.2345678901234567, z: -1.2345678901234567 };
   const player: PlayerUpdate = {

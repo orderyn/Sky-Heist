@@ -3,10 +3,10 @@ import { type Role, roleIn } from '../sim/roles';
 import { tuning } from '../tuning';
 import { recall, store } from './dom';
 import type { Move } from './moves';
-import { SKILL_NAMES } from './words';
+import { SKILL_KEYS, SKILL_NAMES } from './words';
 
 /** What there is to learn, in this order. */
-const LESSONS = ['move', 'attack', 'dash', 'skill', 'jump', 'ping'] as const;
+const LESSONS = ['move', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'] as const;
 type Lesson = (typeof LESSONS)[number];
 
 /** What to press, which is a mouse button or a key, and what it is good for. */
@@ -36,6 +36,12 @@ const TO_USE_SKILL: Record<Role, string> = {
   subDps: 'three cracks at once',
   healer: 'heal everyone in a circle',
 };
+const TO_USE_SECOND: Record<Role, string> = {
+  tank: 'hit the Warden from afar, and keep it on you',
+  dps: 'attack faster for a few seconds',
+  subDps: 'your target takes more damage from everyone',
+  healer: 'protect the whole team from the next hits',
+};
 
 type Situation = Pick<Session, 'me' | 'fighting' | 'room' | 'arena'>;
 
@@ -63,6 +69,7 @@ export class Hints {
     if (event.type === 'began') this.shown.clear();
     if (event.type === 'attacked' && event.target !== undefined) this.learn('attack');
     if (event.type === 'skill') this.learn('skill');
+    if (event.type === 'second') this.learn('second');
     if (event.type === 'pinged') this.learn('ping');
     if (event.type === 'parried' && this.teachesParry) {
       this.parries += 1;
@@ -106,6 +113,8 @@ function isUseful(lesson: Lesson, { me, fighting, room, arena }: Situation): boo
       return fighting;
     case 'skill':
       return fighting && me.state.skillCooldown === 0;
+    case 'second':
+      return fighting && me.state.secondCooldown === 0;
     // There is nothing to jump over while the ground is whole.
     case 'jump':
       return arena.holes.length + arena.losses.length > 0;
@@ -125,7 +134,9 @@ function hintFor(lesson: Lesson, role: Role): Hint {
     case 'dash':
       return { keys: ['Shift'], text: 'Dash out of danger' };
     case 'skill':
-      return { keys: ['E'], text: `${SKILL_NAMES[role]}: ${TO_USE_SKILL[role]}` };
+      return { keys: [SKILL_KEYS[0]], text: `${SKILL_NAMES[role][0]}: ${TO_USE_SKILL[role]}` };
+    case 'second':
+      return { keys: [SKILL_KEYS[1]], text: `${SKILL_NAMES[role][1]}: ${TO_USE_SECOND[role]}` };
     case 'jump':
       return { keys: ['Space'], text: 'Jump over gaps in the ground' };
     case 'ping':

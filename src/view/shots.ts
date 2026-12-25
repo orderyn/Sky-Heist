@@ -1,6 +1,7 @@
 import {
   ConeGeometry,
   CylinderGeometry,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
@@ -24,9 +25,11 @@ interface Shot {
   onArrive: (() => void) | undefined;
 }
 
-export type Kind = 'arrow' | 'orb' | 'mote';
+export type Kind = 'arrow' | 'orb' | 'mote' | 'shield' | 'mark';
 
 const FORWARD = new Vector3(1, 0, 0);
+/** How fast a thrown shield turns, in radians a second. */
+const SPIN = 24;
 
 const make: Record<Kind, () => Object3D> = {
   arrow: () => {
@@ -58,13 +61,37 @@ const make: Record<Kind, () => Object3D> = {
     return orb;
   },
   mote: () => new Mesh(new SphereGeometry(0.13, 10, 8), new MeshBasicMaterial({ color: 0x8dffb0 })),
+  /** The tank's shield, which spins as it flies. */
+  shield: () => {
+    const shield = new Group();
+    const glow = new MeshBasicMaterial({ color: 0x8fc4ff, transparent: true, opacity: 0.4, side: DoubleSide, depthWrite: false });
+    shield.add(
+      new Mesh(new CylinderGeometry(0.66, 0.7, 0.1, 6), flat(0x2b5ca8)),
+      new Mesh(new CylinderGeometry(0.54, 0.58, 0.16, 6), flat(0xd5dee8)),
+      new Mesh(new CylinderGeometry(0.3, 0.32, 0.2, 6), flat(0x2b5ca8)),
+      new Mesh(new CylinderGeometry(1.05, 0.72, 0.02, 20, 1, true), glow),
+    );
+    return shield;
+  },
+  /** The arrow that finds a weak spot. */
+  mark: () => {
+    const mark = new Group();
+    const light = new MeshBasicMaterial({ color: 0xff7ae0 });
+    const streak = new MeshBasicMaterial({ color: 0xff7ae0, transparent: true, opacity: 0.55, depthWrite: false });
+    mark.add(
+      new Mesh(new CylinderGeometry(0.06, 0.06, 1.2, 6).rotateZ(Math.PI / 2), light),
+      new Mesh(new ConeGeometry(0.17, 0.42, 6).rotateZ(-Math.PI / 2).translate(0.75, 0, 0), flat(0xffffff)),
+      new Mesh(new CylinderGeometry(0, 0.11, 3, 6).rotateZ(Math.PI / 2).translate(-2, 0, 0), streak),
+    );
+    return mark;
+  },
 };
 
 /** Everything that flies through the air between people and the Warden, apart from its rocks. */
 export class Shots {
   readonly group = new Group();
   private flying: Shot[] = [];
-  private readonly spare: Record<Kind, Object3D[]> = { arrow: [], orb: [], mote: [] };
+  private readonly spare: Record<Kind, Object3D[]> = { arrow: [], orb: [], mote: [], shield: [], mark: [] };
 
   /** Sends something off at a speed in metres a second. */
   send(
@@ -96,7 +123,8 @@ export class Shots {
         const along = place(shot.portion + 0.02).sub(at);
         thing.position.copy(at);
         onFly(thing.userData.kind as Kind, at);
-        if (along.lengthSq() > 0) thing.quaternion.setFromUnitVectors(FORWARD, along.normalize());
+        if (thing.userData.kind === 'shield') thing.rotation.set(0.25, thing.rotation.y + SPIN * elapsed, 0);
+        else if (along.lengthSq() > 0) thing.quaternion.setFromUnitVectors(FORWARD, along.normalize());
         continue;
       }
       this.group.remove(thing);

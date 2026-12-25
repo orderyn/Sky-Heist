@@ -16,6 +16,7 @@ export function figure(seat: number, tile: Cell, state: Partial<PlayerState> = {
     seat,
     name,
     health: 100,
+    guard: 0,
     revival: 0,
     away: false,
     standIn: false,
@@ -24,6 +25,7 @@ export function figure(seat: number, tile: Cell, state: Partial<PlayerState> = {
     time: NOW,
     sinceAttack: Infinity,
     sinceSkill: Infinity,
+    sinceSecond: Infinity,
   };
 }
 

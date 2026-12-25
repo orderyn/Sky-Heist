@@ -14,6 +14,7 @@ import {
   type Actions,
   countDown,
   inPlay,
+  lose,
   movePlayer,
   type Player,
   type PlayerState,
@@ -33,7 +34,9 @@ export type PlayerEvent =
   | { type: 'attacked'; target?: number; behind: boolean }
   /** The same for the skill. `spot` is where a healer puts their circle. */
   | { type: 'skill'; targets: number[]; behind: boolean; spot: Point }
-  /** There was nothing in reach for the skill to hit, so it was not used up. */
+  /** The player used their second skill. */
+  | { type: 'second'; targets: number[] }
+  /** There was nothing in reach for a skill to hit, so it was not used up. */
   | { type: 'outOfReach' }
   | { type: 'parried'; attack: Attack }
   /** A Bulwark took the hit. */
@@ -81,6 +84,7 @@ const ROOM = 1.5;
 export function stepPlayer(player: Player, asked: Actions, around: Surroundings): PlayerEvent[] {
   const { parryWindow } = tuning.roles[player.role];
   player.skillCooldown = countDown(player.skillCooldown);
+  player.secondCooldown = countDown(player.secondCooldown);
   if (player.respawnLeft > 0) {
     player.respawnLeft -= 1;
     if (player.respawnLeft > 0) return land(player, around);
@@ -114,12 +118,12 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   if (player.health > 0 && player.heldLeft === 0 && !player.thrown) makeWay(player.position, around.teammates);
   if (player.position.y < -tuning.fall.depth) {
     player.respawnLeft = steps(tuning.fall.respawnDelay);
-    player.health = Math.max(0, player.health - tuning.fall.damage);
+    lose(player, tuning.fall.damage);
     events.push({ type: 'fell' });
   }
 
   events.push(...land(player, around));
-  if (!inPlay(player)) player.bulwarkLeft = 0;
+  if (!inPlay(player)) player.bulwarkLeft = player.frenzyLeft = 0;
 
   // A parry that runs out has cancelled nothing, and leaves the player stuck.
   if (player.parryLeft > 0) {
@@ -151,15 +155,17 @@ function placeToReturn({ position, spawn }: Player, { arena, attacks, teammates 
   return { x: place.x, z: place.z };
 }
 
-/** Uses the attack and the skill of the player's role, if they ask for it and can. */
+/** Uses the attack and the skills of the player's role, if they ask for it and can. */
 function strike(player: Player, actions: Actions, around: Surroundings): PlayerEvent[] {
   const { role, position } = player;
-  const { interval, reach, skillWait } = tuning.roles[role];
+  const { interval, reach, skillWait, secondWait } = tuning.roles[role];
   const { arena, fighting, shielded } = around;
   const events: PlayerEvent[] = [];
   const behind = role === 'dps' && isBehind(position, around.heading);
-  player.attackCooldown = countDown(player.attackCooldown);
+  // In a Frenzy, the wait for the next attack runs down faster.
+  player.attackCooldown = Math.max(0, player.attackCooldown - paceOf(player));
   player.bulwarkLeft = countDown(player.bulwarkLeft);
+  player.frenzyLeft = countDown(player.frenzyLeft);
   if (player.parryLeft > 0) return events;
 
   if (actions.skill && player.bulwarkLeft > 0) {
@@ -181,6 +187,17 @@ function strike(player: Player, actions: Actions, around: Surroundings): PlayerE
   }
 
   // The tank holds the Bulwark with both hands.
+  if (actions.second && player.secondCooldown === 0 && player.bulwarkLeft === 0 && fighting) {
+    const targets = secondTargets(role, position, actions.aim, arena, shielded);
+    if (targets?.length === 0) {
+      events.push({ type: 'outOfReach' });
+    } else {
+      player.secondCooldown = steps(secondWait);
+      if (role === 'dps') player.frenzyLeft = steps(tuning.frenzy.duration);
+      events.push({ type: 'second', targets: targets ?? [] });
+    }
+  }
+
   if (actions.attack && player.attackCooldown === 0 && player.bulwarkLeft === 0) {
     player.attackCooldown = steps(interval);
     const [target] = fighting ? targetsAhead(position, actions.aim, reach, arena, shielded) : [];
@@ -263,7 +280,7 @@ function land(player: Player, { attacks, teammates, arena, time }: Surroundings)
     }
     attack.result = 'hurt';
     if (kind === 'grasp') hold(player, attack);
-    player.health = Math.max(0, player.health - damageOf(kind));
+    lose(player, damageOf(kind));
     player.sinceHurt = 0;
     return { type: 'hurt', attack, early: canParry(kind) && player.stuckLeft > 0 };
   });
@@ -289,6 +306,9 @@ function hold(player: Player, attack: Attack): void {
     heldLeft: steps(tuning.warden.grasp.holds),
   });
 }
+
+/** How many times as fast as usual someone attacks. */
+export const paceOf = ({ frenzyLeft }: PlayerState) => (frenzyLeft > 0 ? tuning.frenzy.speed : 1);
 
 /** What a Breaker does to a target with this many cracks. */
 export const breakerDamage = (cracks: number) =>
@@ -380,4 +400,18 @@ export function skillTargets(
   const useful = targets.filter((target) => target !== WARDEN || !shielded);
   // Breaker is a single blow, and Volley a lot of arrows.
   return role === 'dps' ? useful.slice(0, 1) : useful;
+}
+
+/** The same for the second skill. A shield and the arrow for a weak spot hit one target. */
+export function secondTargets(
+  role: Role,
+  position: Point,
+  aim: Point,
+  arena: Arena,
+  shielded: boolean,
+): number[] | undefined {
+  if (role !== 'tank' && role !== 'subDps') return undefined;
+  const { reach } = role === 'tank' ? tuning.shieldThrow : tuning.roles.subDps;
+  const targets = targetsAhead(position, aim, reach, arena, shielded);
+  return targets.filter((target) => target !== WARDEN || !shielded).slice(0, 1);
 }

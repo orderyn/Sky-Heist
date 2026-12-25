@@ -36,11 +36,11 @@ export function isTimeToFinish({ arena, isBlastDue }: Fight): boolean {
   return pillars.length > 0 && !isBlastDue && (isBroken || pillars.every(({ health }) => health <= LOW));
 }
 
-/** Whether it helps the team to hit something at the moment. */
-export function isWorthHitting(fight: Fight, { kind, health }: Goal): boolean {
+/** Whether it helps the team to hit something at the moment, with this much damage or a little. */
+export function isWorthHitting(fight: Fight, { kind, health }: Goal, damage = 0): boolean {
   if (kind === 'warden') return !fight.isShielded;
   if (kind === 'hand') return true;
-  return health > (fight.isBlastDue ? COVER : LOW) || isTimeToFinish(fight);
+  return health - damage > (fight.isBlastDue ? COVER : LOW) || isTimeToFinish(fight);
 }
 
 /** What someone in this place goes for: the hand while it holds a teammate, then the closest pillar, and otherwise the Warden. */

@@ -90,7 +90,7 @@ describe('stand-ins in the second phase', () => {
 describe('stand-ins in the last phase', () => {
   it.each([1, 2, 3])('share every Skyfall, and are off the island before it falls (seed %i)', (seed) => {
     const there: number[] = [];
-    const { ends, fight } = play({ phase: 2, seed, health: 16_500 }, 'skyfall', 200, ({ fight, warden, fighters }) => {
+    const { ends, fight } = play({ phase: 2, seed, health: 20_000 }, 'skyfall', 200, ({ fight, warden, fighters }) => {
       const { arena, time } = fight;
       const onTheirFeet = fighters.filter(inPlay);
       if (warden.strikes.some(({ kind, landsAt }) => kind === 'skyfall' && landsAt === time + 1)) {

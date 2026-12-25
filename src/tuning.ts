@@ -32,18 +32,19 @@ export const tuning = {
 
   /**
    * What sets the roles apart. `reach` is measured to the edge of the target,
-   * `skillWait` runs from one use of the skill to the next, and a hit is
-   * cancelled if it lands within the `parryWindow` after the button press.
+   * `skillWait` and `secondWait` run from one use of each skill to the next,
+   * and a hit is cancelled if it lands within the `parryWindow` after the button
+   * press.
    */
   roles: {
     /** Bashes with a shield. */
-    tank: { health: 200, damage: 12, interval: 0.6, reach: 2, parryWindow: 0.3, skillWait: 12 },
+    tank: { health: 200, damage: 12, interval: 0.6, reach: 2, parryWindow: 0.3, skillWait: 12, secondWait: 15 },
     /** Swings a blade. */
-    dps: { health: 100, damage: 24, interval: 0.4, reach: 2, parryWindow: 0.2, skillWait: 10 },
+    dps: { health: 100, damage: 24, interval: 0.4, reach: 2, parryWindow: 0.2, skillWait: 10, secondWait: 16 },
     /** Shoots a bow. Every hit adds a crack. */
-    subDps: { health: 100, damage: 15, interval: 0.5, reach: 12, parryWindow: 0.2, skillWait: 12 },
+    subDps: { health: 100, damage: 15, interval: 0.5, reach: 12, parryWindow: 0.2, skillWait: 12, secondWait: 18 },
     /** Throws orbs of light. Every hit also heals the teammate who is hurt the most. */
-    healer: { health: 100, damage: 8, interval: 0.5, reach: 8, parryWindow: 0.2, skillWait: 12 },
+    healer: { health: 100, damage: 8, interval: 0.5, reach: 8, parryWindow: 0.2, skillWait: 12, secondWait: 20 },
   },
 
   /** How far past the edge of a target the aim can be and still hit it. */
@@ -69,6 +70,18 @@ export const tuning = {
 
   /** The healer's skill: a circle on the ground that heals everyone in it, and brings back the ground. */
   mend: { radius: 3, distance: 8, healingPerSecond: 12, duration: 5 },
+
+  /** The tank's second skill: a hit from afar that also cracks the target, and holds the Warden's attention for longer than a bash does. */
+  shieldThrow: { damage: 80, reach: 14, cracks: 2, attention: 8 },
+
+  /** The DPS's second skill: for this long, they attack this many times as fast. */
+  frenzy: { duration: 4, speed: 2 },
+
+  /** The sub-DPS's second skill: for this long, everyone does this much more damage to one target. */
+  weakSpot: { duration: 6, bonus: 0.3 },
+
+  /** The healer's second skill: for this long, everyone who is up loses no health until they have taken this much damage. */
+  barrier: { duration: 8, amount: 40 },
 
   revive: {
     /** A teammate this close brings someone back. */

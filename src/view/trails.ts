@@ -11,6 +11,10 @@ import { clamp01, mix } from '../math';
 import { radians, tuning } from '../tuning';
 import { type Blade, type Doing, SMASH_TILT } from './gear';
 
+/** The color of a swing, and of one in a Frenzy. */
+const CALM = 0xfff0d6;
+const FRENZY = 0xff6a2c;
+
 /** An arc that is bright where the blade is now, and gone where it began. `to` is the end with the blade. */
 function arc(inner: number, outer: number, start: number, length: number, to: 0 | 1): BufferGeometry {
   const geometry = new RingGeometry(inner, outer, 28, 3, radians(start), radians(length));
@@ -39,7 +43,7 @@ export class Trails {
 
   constructor(private readonly blade: Blade) {
     const outer = tuning.roles.dps.reach + 0.55;
-    this.swing = new Mesh(arc(0.8, outer, -85, 170, 1).rotateX(-Math.PI / 2), glow(0xfff0d6));
+    this.swing = new Mesh(arc(0.8, outer, -85, 170, 1).rotateX(-Math.PI / 2), glow(CALM));
     this.swing.position.y = 1;
     this.smash = new Mesh(arc(0.9, outer + 0.35, -18, 140, 0), glow(0xffa640));
     this.smash.position.set(0.25, 1.15, 0);
@@ -48,7 +52,7 @@ export class Trails {
     this.group.add(this.swing, this.smash);
   }
 
-  draw({ parrying, sinceAttack, sinceSkill }: Doing): void {
+  draw({ parrying, frenzied, sinceAttack, sinceSkill }: Doing): void {
     const { swing, smash } = this;
     const { swingTo } = this.blade;
     const smashed = 1 - clamp01(sinceSkill / 0.4);
@@ -58,6 +62,7 @@ export class Trails {
     const fading = 1 - clamp01(sinceAttack / 0.26);
     swing.visible = fading > 0 && !parrying && !smash.visible;
     swing.material.opacity = 0.85 * fading;
+    swing.material.color.set(frenzied ? FRENZY : CALM);
     // The arc opens in the direction of the swing.
     swing.scale.z = swingTo;
     swing.rotation.y = swingTo * mix(-0.7, 0.25, clamp01(sinceAttack / 0.17));

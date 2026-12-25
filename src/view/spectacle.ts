@@ -11,6 +11,7 @@ import { Particles } from './particles';
 const DUST = 0xb9a88e;
 const EARTH = 0x8f735e;
 const FIRE = 0xff7a28;
+const RAGE = 0xff3c0a;
 const EMBER = 0xffa24a;
 const GOLD = 0xffc63a;
 const HEALING = 0x6dffa0;
@@ -103,6 +104,23 @@ export class Spectacle {
   streak({ x, y, z }: Place, color: ColorRepresentation, elapsed: number, seat: number): void {
     const count = this.count(`dash ${seat}`, 110, elapsed);
     this.glow.add({ at: new Vector3(x, y + 0.85, z), count, color, spread: 0.55, scatter: 0.5, size: [0.42, 0.04], life: [0.2, 0.42], alpha: 0.8 });
+  }
+
+  /** A Frenzy begins. */
+  enrage({ x, y, z }: Place): void {
+    const at = new Vector3(x, y + 1, z);
+    this.flash(at, FIRE, 3.2, 0.3);
+    this.sparks(at, FIRE, 30, upward(5), 6);
+  }
+
+  /** Fire around somebody in a Frenzy. */
+  rage({ x, y, z }: Place, elapsed: number, seat: number): void {
+    // Flames that lick up all around, not inside, where nobody would see them.
+    for (let i = this.count(`rage ${seat}`, 110, elapsed); i > 0; i--) {
+      const angle = Math.random() * Math.PI * 2;
+      const at = new Vector3(x + 0.55 * Math.cos(angle), y + 0.15 + 0.9 * Math.random(), z + 0.55 * Math.sin(angle));
+      this.glow.add({ at, count: 1, color: RAGE, push: upward(2.8), scatter: 0.4, size: [0.62, 0.2], life: [0.3, 0.6] });
+    }
   }
 
   /** Dust that runs outward over the ground. */
@@ -209,6 +227,13 @@ export class Spectacle {
       const at = new Vector3(x + Math.cos(angle) * out, 0.1, z + Math.sin(angle) * out);
       this.glow.add({ at, count: 1, color: HEALING, push: upward(1.3), scatter: 0.25, size: [0.24, 0.05], life: [0.7, 1.4] });
     }
+  }
+
+  /** Light that spreads from a healer who protects everyone. */
+  protect({ x, y, z }: Place): void {
+    const at = new Vector3(x, y + 1.9, z);
+    this.flash(at, 0x9fe8ff, 4, 0.35);
+    this.glow.add({ at, count: 40, color: 0x9fe8ff, scatter: 7, size: [0.4, 0.05], life: [0.4, 0.9], drag: 2 });
   }
 
   revive({ x, y, z }: Place): void {

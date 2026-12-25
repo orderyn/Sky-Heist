@@ -25,6 +25,7 @@ import { Chips, Circles, GOLD, Preview, Revivals, Shocks, Warnings, Wave } from 
 import { Giant } from './giant';
 import { Ground } from './ground';
 import { ROLE_COLORS } from './figures';
+import { THROW_TIME } from './gear';
 import { createHeroes } from './hero';
 import { Guide, PingLights } from './markers';
 import { Moods } from './mood';
@@ -36,13 +37,14 @@ import { Sky, SUN } from './sky';
 import { RADIUS, Skyfall } from './skyfall';
 import { Spectacle } from './spectacle';
 import { Stones, WARD } from './stones';
+import { WEAK, WeakMark } from './weak-mark';
 
 const STONE = 0x8b857b;
 const EARTH = 0x8d7561;
 const SPARK = 0xffd23c;
 const SHIELD = 0x9fcfff;
 /** How fast things fly, in metres a second. */
-const SPEED = { arrow: 55, orb: 26, mote: 16 };
+const SPEED = { arrow: 55, orb: 26, mote: 16, mark: 45 };
 /** The arrows of a Volley that go past everything fly this many degrees to either side. */
 const STRAY = [-34, -22, 22, 34];
 /** How hard each big attack shakes the view of someone right next to it. */
@@ -68,6 +70,8 @@ export interface Picture {
   isShielded: boolean;
   /** The last step on which the Warden reels. */
   reelsUntil: number;
+  /** What takes more damage from everyone right now. */
+  weakSpot: number | undefined;
   /** How many cracks the Warden has. */
   cracks: number;
   /** The seat of the player that the Warden is watching. */
@@ -125,6 +129,9 @@ export class SceneView {
   /** Runs over the whole island when the Warden begins to reel, and when a phase begins. */
   private readonly opening = new Wave(GOLD, 13, 0.75, 1.3);
   private readonly turning = new Wave(WARD, 13, 1.1, 1.8);
+  /** Runs over the whole island when a healer protects everyone on it. */
+  private readonly protecting = new Wave(0x9fe8ff, 11, 0.6, 1);
+  private readonly weakMark = new WeakMark();
   private readonly chips = new Chips();
   private readonly shots = new Shots();
   private readonly circles = new Circles();
@@ -180,6 +187,8 @@ export class SceneView {
       this.shocks.group,
       this.opening.mesh,
       this.turning.mesh,
+      this.protecting.mesh,
+      this.weakMark.group,
       ...this.heroes.map(({ group }) => group),
       ...this.bursts.map(({ mesh }) => mesh),
     );
@@ -247,6 +256,9 @@ export class SceneView {
         break;
       case 'skill':
         if (roleIn(figure.seat) === 'subDps') this.showVolley(figure, event.targets);
+        break;
+      case 'second':
+        this.showSecond(figure, event.targets);
         break;
       case 'broke': {
         const struck = this.placeOn(event.target, figure.at);
@@ -432,6 +444,44 @@ export class SceneView {
     for (const aside of STRAY) this.shootPast('subDps', from, aim + radians(aside));
   }
 
+  private showSecond({ seat, at }: Figure, [target]: number[]): void {
+    const { shots, spectacle } = this;
+    const { x, y, z } = at;
+    const role = roleIn(seat);
+    const from = this.heroes[seat]!.muzzle();
+    if (role === 'dps') spectacle.enrage(at);
+    if (role === 'healer') {
+      this.protecting.start({ x, y: y + 0.3, z });
+      spectacle.protect(at);
+    }
+    if (target === undefined) return;
+    const struck = target === WARDEN && role === 'tank' ? this.giant.chest(at).setY(3) : this.markOn(target, at);
+    const back = new Vector3(x - struck.x, 0, z - struck.z).setLength(3);
+    if (role === 'subDps') {
+      const onArrive = () => {
+        this.showStruck(target);
+        spectacle.strike(struck, WEAK, back, 1.6);
+      };
+      shots.send('mark', from, () => struck, SPEED.mark, { onArrive });
+      return;
+    }
+    // There and back takes the same time from everywhere, so that it is in hand again when it should be.
+    const speed = Math.max(1, from.distanceTo(struck)) / (THROW_TIME / 2);
+    const onArrive = () => {
+      this.showStruck(target);
+      spectacle.strike(struck, SHIELD, back, 1.8);
+      this.chips.burst(struck, STONE, 14, back, 0.2);
+      if (seat === this.picture!.me.seat) this.follow.shake(0.12);
+      const hand = () => {
+        const figure = [this.picture!.me, ...this.picture!.team].find((one) => one.seat === seat);
+        const { at: now } = figure ?? { at };
+        return new Vector3(now.x, now.y + 1.1, now.z);
+      };
+      shots.send('shield', struck, hand, speed, { curve: 0.25 });
+    };
+    shots.send('shield', from, () => struck, speed, { curve: 0.1, onArrive });
+  }
+
   /** Something that hits nothing flies on to the end of its reach. */
   private shootPast(role: Role, from: Vector3, aim: number): void {
     const { reach } = tuning.roles[role];
@@ -473,16 +523,31 @@ export class SceneView {
     this.pings.draw(picture.pings, [me, ...team], arena, me.time);
     this.shots.update(elapsed, this.lightUp);
     this.fillAir(picture, moves, elapsed);
+    this.markWeakSpot(picture, elapsed);
     this.shocks.update(elapsed);
-    for (const wave of [this.opening, this.turning, ...this.bursts]) wave.update(elapsed);
+    for (const wave of [this.opening, this.turning, this.protecting, ...this.bursts]) wave.update(elapsed);
     this.chips.update(elapsed);
     this.renderer.render(this.scene, this.camera);
     if (this.sharpness.look(elapsed)) this.fitWindow();
   }
 
+  /** Everyone sees where to hit for more. */
+  private markWeakSpot({ weakSpot, me }: Picture, elapsed: number): void {
+    const eye = this.camera.position;
+    const isWarden = weakSpot === WARDEN;
+    // On the side of the Warden that this player sees.
+    const spot = weakSpot === undefined ? undefined : isWarden ? this.giant.chest(eye) : this.placeOn(weakSpot, eye, 1.6);
+    if (spot && isWarden && me.health > 0) spot.y = 4;
+    this.weakMark.draw(spot, isWarden ? 1 : 0.65, eye, elapsed);
+  }
+
   /** Whatever a healer sends off leaves light behind. */
   private readonly lightUp = (kind: Kind, at: Vector3): void => {
     if (kind === 'arrow') return;
+    if (kind === 'shield' || kind === 'mark') {
+      this.spectacle.flash(at.clone(), kind === 'shield' ? SHIELD : WEAK, 0.8, 0.22);
+      return;
+    }
     const color = kind === 'orb' ? 0x7ff0cf : 0x8dffb0;
     this.spectacle.flash(at.clone().add(jitter(0.12)), color, kind === 'orb' ? 0.9 : 0.55, 0.3);
   };
@@ -495,6 +560,7 @@ export class SceneView {
     for (const move of moves) spectacle.move(move, ROLE_COLORS[roleIn(move.figure.seat)]);
     for (const { seat, at, state } of figures) {
       if (state.dashLeft > 0) spectacle.streak(at, ROLE_COLORS[roleIn(seat)], elapsed, seat);
+      if (state.frenzyLeft > 0) spectacle.rage(at, elapsed, seat);
     }
     for (const { kind, landsAt } of strikes) {
       const left = (landsAt - me.time) * STEP;

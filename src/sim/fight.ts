@@ -9,7 +9,7 @@ import {
   type Stone,
 } from './arena';
 import { breakerDamage, WARDEN } from './combat';
-import { inPlay, isFree, type PlayerState } from './player';
+import { inPlay, isFree, lose, type PlayerState } from './player';
 import { costOf, type Report } from './report';
 import { fullHealth, ROLES, roleIn } from './roles';
 import {
@@ -31,6 +31,9 @@ export type PlayedBy = 'person' | 'standIn' | 'nobody';
 export interface Fighter extends PlayerState {
   seat: number;
   health: number;
+  /** Damage that a Barrier still takes for them, and the step on which it is gone. */
+  guard: number;
+  guardUntil: number;
   /** How much of a teammate's help they have had to get back up, from 0 to 1. */
   revival: number;
   /** The Warden leaves someone alone while nobody plays them. */
@@ -49,6 +52,12 @@ export interface Break {
   seat: number;
   target: number;
   damage: number;
+}
+
+/** What the sub-DPS has laid bare, where every hit does more damage for a while. */
+export interface WeakSpot {
+  target: number;
+  until: number;
 }
 
 export type Outcome = 'waiting' | 'fighting' | 'won' | 'lost';
@@ -81,6 +90,7 @@ export class Fight {
   changesUntil = -Infinity;
   circles: Circle[] = [];
   lastBreak: Break | undefined;
+  weakSpot: WeakSpot | undefined;
   /** How many Slams have landed, and how many of them the tank parried. */
   slams = { parried: 0, total: 0 };
   readonly arena = createArena();
@@ -148,9 +158,10 @@ export class Fight {
     const strike = strikes.find(isAnswered);
     // A stand-in may have answered it first, while they were taking over or handing back.
     if (attack?.result || strike?.results[fighter.seat]) return;
-    fighter.health = Math.max(0, fighter.health - costOf(report));
+    lose(fighter, costOf(report));
     if (report.type === 'hit') this.hit(fighter, report);
     if (report.type === 'skill') this.useSkill(fighter, report);
+    if (report.type === 'second') this.useSecond(fighter, report.targets);
     if (report.type !== 'answer') return;
     if (strike) this.settleStrike(strike, fighter, report);
     if (!attack) return;
@@ -218,9 +229,33 @@ export class Fight {
     }
   }
 
+  private useSecond({ seat }: Fighter, [target = WARDEN]: number[]): void {
+    const { warden, time, fighters } = this;
+    switch (roleIn(seat)) {
+      case 'tank': {
+        const { damage, cracks, attention } = tuning.shieldThrow;
+        this.hurt(target, damage);
+        this.crack(target, cracks);
+        return holdAttention(warden, time, attention);
+      }
+      case 'dps':
+        // The Frenzy itself is part of the DPS's state.
+        return;
+      case 'subDps':
+        this.weakSpot = { target, until: time + steps(tuning.weakSpot.duration) };
+        return;
+      case 'healer': {
+        const { amount, duration } = tuning.barrier;
+        const guardUntil = time + steps(duration);
+        for (const one of fighters) if (one.health > 0) Object.assign(one, { guard: amount, guardUntil });
+      }
+    }
+  }
+
   private fightOn(): void {
     this.duration += 1;
     const { warden, time, fighters } = this;
+    for (const one of fighters) if (one.health === 0 || time >= one.guardUntil) one.guard = 0;
     const targets = fighters.filter((one) => inPlay(one) && one.playedBy !== 'nobody');
     for (const { seat, bulwarkLeft } of targets) {
       if (roleIn(seat) === 'tank' && bulwarkLeft > 0) holdAttention(warden, time);
@@ -275,6 +310,7 @@ export class Fight {
     this.changesUntil = time + steps(tuning.phaseChange);
     this.callOff();
     delete warden.reelsUntil;
+    this.weakSpot = undefined;
     for (const stone of arena.standingStones) stone.goneAt = time;
     arena.holes = [];
     if (this.phases[this.phase]!.splits) arena.losses.push({ fallsAt: this.changesUntil });
@@ -328,7 +364,7 @@ export class Fight {
     const there = fighters.filter(({ seat }) => results[seat] === 'hurt');
     strike.share = there.length > 0 ? shared / there.length : missed;
     for (const one of there.length > 0 ? there : fighters.filter(inPlay)) {
-      one.health = Math.max(0, one.health - strike.share);
+      lose(one, strike.share);
     }
   }
 
@@ -350,7 +386,7 @@ export class Fight {
     for (const stone of this.arena.standingStones) {
       const caught = this.fighters.find(({ seat }) => seat === stone.holds);
       if (!caught) continue;
-      caught.health = Math.max(0, caught.health - drain * STEP);
+      lose(caught, drain * STEP);
       // Their own computer decides when it throws them, and says so in their state.
       const isOver = this.time > stone.risesAt + steps(holds) + ANSWER_WITHIN;
       if (caught.health === 0 || caught.heldLeft === 0 || isOver) stone.goneAt = this.time;
@@ -410,17 +446,19 @@ export class Fight {
 
   /** Gives the damage that it did. */
   private hurt(target: number, damage: number): number {
-    const { warden, time } = this;
+    const { warden, time, weakSpot } = this;
+    const isWeak = weakSpot?.target === target && time <= weakSpot.until;
+    const full = damage * (isWeak ? 1 + tuning.weakSpot.bonus : 1);
     if (target !== WARDEN) {
       const stone = this.arena.standingStones.find(({ id }) => id === target);
       if (!stone) return 0;
-      stone.health = Math.max(0, stone.health - damage);
+      stone.health = Math.max(0, stone.health - full);
       if (stone.health === 0) this.breakStone(stone);
-      return damage;
+      return full;
     }
     if (this.isShielded) return 0;
     const bonus = isReeling(warden, time - LATE_NEWS) ? tuning.warden.reeling.bonus : 0;
-    const dealt = damage * (1 + bonus);
+    const dealt = full * (1 + bonus);
     warden.health = Math.max(this.goal, warden.health - dealt);
     return dealt;
   }

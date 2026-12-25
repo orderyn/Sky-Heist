@@ -279,9 +279,9 @@ export function startStrike(kind: StrikeKind, warden: Warden, targets: Target[],
   }
 }
 
-/** Makes the Warden look at the tank for a while. */
-export function holdAttention(warden: Warden, time: number): void {
-  warden.heldUntil = time + steps(tuning.warden.attention);
+/** Makes the Warden look at the tank for a while, in seconds. */
+export function holdAttention(warden: Warden, time: number, seconds = tuning.warden.attention): void {
+  warden.heldUntil = Math.max(warden.heldUntil, time + steps(seconds));
 }
 
 /**

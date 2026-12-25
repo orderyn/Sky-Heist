@@ -4,7 +4,7 @@ import type { Session } from '../online/session';
 import { ROLES } from '../sim/roles';
 import { fillList, find, part, remember, setIcon, setText } from './dom';
 import { drawResults } from './results';
-import { namesOf, ROLE_NAMES, ROLE_TEXTS, SKILL_NAMES } from './words';
+import { namesOf, ROLE_NAMES, ROLE_TEXTS, SKILL_KEYS, SKILL_NAMES } from './words';
 
 export type ScreenName = 'start' | 'team' | 'paused' | 'won' | 'lost';
 
@@ -135,9 +135,12 @@ export class Screens {
       setText(part(row, 'name'), own ? (name ? `${name} (you)` : 'You') : name);
       const status = member ? (withFriends ? statusOf(member, session) : '') : own ? '' : 'Stand-in';
       setText(part(row, 'status'), status);
-      const { job, skill } = ROLE_TEXTS[role];
+      const { job, skills } = ROLE_TEXTS[role];
       setText(part(row, 'job'), job);
-      setText(part(row, 'skill').lastElementChild!, `${SKILL_NAMES[role]} ${skill}`);
+      row.querySelectorAll('.skill').forEach((line, index) => {
+        setText(line.firstElementChild!, SKILL_KEYS[index]!);
+        setText(line.lastElementChild!, `${SKILL_NAMES[role][index]} ${skills[index]}`);
+      });
     });
   }
 }

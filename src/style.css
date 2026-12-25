@@ -73,6 +73,7 @@ dl:not(.with-warden) > .warden {
 }
 
 .bar {
+  position: relative;
   height: 14px;
   overflow: hidden;
   border-radius: 7px;
@@ -86,6 +87,18 @@ dl:not(.with-warden) > .warden {
   height: 100%;
   border-radius: inherit;
   background: var(--fill);
+}
+
+/* What a Barrier still takes. It lies over the end of a full bar. */
+.bar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(min(var(--left, 1), 1 - var(--guard, 0)) * 100%);
+  width: calc(var(--guard, 0) * 100%);
+  height: 100%;
+  border-radius: inherit;
+  background: #a9ecff;
 }
 
 .icon {
@@ -113,6 +126,11 @@ dl:not(.with-warden) > .warden {
   background: var(--gold);
   color: #2a2208;
   text-shadow: none;
+}
+
+/* It is doing its work right now. */
+.slot.on {
+  background: #e8501c;
 }
 
 /* While playing */
@@ -145,7 +163,7 @@ dl:not(.with-warden) > .warden {
   gap: 6px 14px;
   align-items: center;
   /* Leaves room for the team and the map beside it. */
-  width: min(560px, 100vw - 540px);
+  width: min(560px, 100vw - 610px);
   translate: -50%;
   text-shadow: 0 0 4px rgb(10 20 30 / 0.9), 0 1px 2px rgb(10 20 30 / 0.9);
 }
@@ -174,6 +192,24 @@ dl:not(.with-warden) > .warden {
   font-size: 13px;
   line-height: 18px;
   text-align: center;
+}
+
+/* Everyone does more damage to it. */
+#weak {
+  display: none;
+  position: absolute;
+  inset: 0;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+}
+
+#warden.weak:not(.shielded) #weak {
+  display: block;
+}
+
+#warden.weak #warden-health {
+  outline: 2px solid #ff8adf;
 }
 
 .shielded #shield {
@@ -285,14 +321,14 @@ dl:not(.with-warden) > .warden {
   left: 16px;
   display: grid;
   gap: 8px;
-  width: 250px;
+  width: 284px;
 }
 
 #team li {
   --fill: #63c768;
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 10px;
   align-items: center;
   padding: 7px 10px;
@@ -306,6 +342,15 @@ dl:not(.with-warden) > .warden {
 
 #team li.down {
   background: rgb(130 28 22 / 0.8);
+}
+
+#team .slot {
+  min-width: 28px;
+  height: 28px;
+}
+
+#team .slot + .slot {
+  margin-left: -5px;
 }
 
 #team p {
@@ -522,10 +567,10 @@ dl:not(.with-warden) > .warden {
   bottom: 20px;
   left: 50%;
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
+  grid-template-columns: auto 1fr repeat(3, auto);
   gap: 14px;
   align-items: center;
-  width: min(480px, 92vw);
+  width: min(620px, 92vw);
   padding: 10px 14px;
   translate: -50%;
 }
@@ -547,7 +592,7 @@ dl:not(.with-warden) > .warden {
 }
 
 .action {
-  width: 54px;
+  width: 80px;
   text-align: center;
 }
 

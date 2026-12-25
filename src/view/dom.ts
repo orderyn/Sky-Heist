@@ -7,8 +7,10 @@ export function setText(element: Element, text: string): void {
   if (element.textContent !== text) element.textContent = text;
 }
 
-export function setBar(bar: HTMLElement, value: number, full: number): void {
+/** `guard` is what a Barrier takes before the bar gets any shorter. */
+export function setBar(bar: HTMLElement, value: number, full: number, guard = 0): void {
   const portion = full > 0 ? value / full : 0;
+  bar.style.setProperty('--guard', String(full > 0 ? guard / full : 0));
   bar.style.setProperty('--left', String(portion));
   bar.setAttribute('aria-valuenow', String(Math.ceil(portion * 100)));
 }

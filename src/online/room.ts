@@ -58,6 +58,7 @@ const MOST_CATCH_UP = steps(10);
 const atStart = (seat: number) => ({
   ...createPlayer(startingPlace(seat), roleIn(seat)),
   revival: 0,
+  guardUntil: 0,
 });
 
 /**
@@ -108,8 +109,8 @@ export class Room {
     room.fight = room.nextFight(Math.floor(update.time));
     const { fight } = room;
     const { outcome, duration, phase, clock, changesUntil = -Infinity } = update;
-    const { attacks, strikes, holes, losses, stones, slams, circles, lastBreak } = update;
-    Object.assign(fight, { outcome, duration, phase, clock, changesUntil, slams, circles, lastBreak });
+    const { attacks, strikes, holes, losses, stones, slams, circles, lastBreak, weakSpot } = update;
+    Object.assign(fight, { outcome, duration, phase, clock, changesUntil, slams, circles, lastBreak, weakSpot });
     Object.assign(fight.arena, { holes, losses, stones });
     const used = [...attacks, ...strikes, ...holes, ...stones].map(({ id }) => id);
     // Leaves out some numbers, in case the other computer used them after its last update.
@@ -204,7 +205,7 @@ export class Room {
   update(now: number): object {
     const { id: room, round, fight, members, fighters } = this;
     const { outcome, duration, phase, clock, changesUntil } = fight;
-    const { warden, arena, slams, circles, lastBreak } = fight;
+    const { warden, arena, slams, circles, lastBreak, weakSpot } = fight;
     const { health, fullHealth: full, cracks, heading, eyesOn, reelsUntil, attacks, strikes } = warden;
     return packRoomUpdate({
       room,
@@ -228,14 +229,15 @@ export class Room {
       slams,
       circles,
       ...(lastBreak && { lastBreak }),
+      ...(weakSpot && { weakSpot }),
       members: members.map(({ id, name, seat, picked, wants, away, cutOff, heard, echo, cameAt, ping }) => {
         const held = now - cameAt;
         const isShown = ping && isFresh(ping, this.clock(now));
         return { id, name, seat, picked, wants, away, cutOff, heard, echo, held, ...(isShown && { ping }) };
       }),
       fighters: fighters.map((fighter) => {
-        const { health, revival, playedBy, time } = fighter;
-        return { health, revival, playedBy, time, state: fighter };
+        const { health, guard, guardUntil, revival, playedBy, time } = fighter;
+        return { health, guard, guardUntil, revival, playedBy, time, state: fighter };
       }),
     });
   }
@@ -324,7 +326,7 @@ export class Room {
   }
 
   private refresh(seat: number): void {
-    Object.assign(this.fighters[seat]!, { health: fullHealth(seat), revival: 0 });
+    Object.assign(this.fighters[seat]!, { health: fullHealth(seat), guard: 0, revival: 0 });
   }
 
   private hear(member: Member, { round, reports }: PlayerUpdate): void {

@@ -14,6 +14,7 @@ type Button =
   | 'dash'
   | 'attack'
   | 'skill'
+  | 'second'
   | 'parry';
 
 /** Keys go by their place on the keyboard, so the layout works in any language. */
@@ -24,6 +25,7 @@ const BUTTONS: Record<string, Button> = {
   KeyD: 'right',
   Space: 'jump',
   KeyE: 'skill',
+  KeyR: 'second',
   ShiftLeft: 'dash',
   ShiftRight: 'dash',
   Mouse0: 'attack',
@@ -88,6 +90,7 @@ export class Controls {
       aimDistance: aimDistance(this.look.tilt),
       attack: held.has('attack') || pressed.has('attack'),
       skill: pressed.has('skill'),
+      second: pressed.has('second'),
       parry: pressed.has('parry'),
       jump: pressed.has('jump'),
       dash: pressed.has('dash'),

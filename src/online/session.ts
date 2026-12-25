@@ -1,7 +1,9 @@
 import { clamp01, mixAngle, type Place } from '../math';
 import { createArena, type Point, startingPlace, type Stone } from '../sim/arena';
 import {
+  paceOf,
   type PlayerEvent,
+  secondTargets,
   skillTargets,
   spotOf,
   stepPlayer,
@@ -14,6 +16,7 @@ import {
   createPlayer,
   inPlay,
   isFree,
+  lose,
   type Player,
   type PlayerState,
   standStill,
@@ -206,6 +209,12 @@ export class Session {
     return this.fighting || this.watching ? this.room?.warden.eyesOn : undefined;
   }
 
+  /** What takes more damage from everyone right now, because the sub-DPS has found a weak spot. */
+  get weakSpot(): number | undefined {
+    const { weakSpot, outcome } = this.room ?? {};
+    return weakSpot && outcome === 'fighting' && this.me.time <= weakSpot.until ? weakSpot.target : undefined;
+  }
+
   /** The healer's circles on the ground. */
   get circles(): Circle[] {
     return this.room?.circles ?? [];
@@ -374,9 +383,10 @@ export class Session {
     this.reports = this.reports.filter(({ number }) => number > mine.heard);
     // What the room has not heard of yet still counts here.
     const lost = this.reports.reduce((sum, { report }) => sum + costOf(report), 0);
-    const { health, playedBy } = update.fighters[this.seat]!;
+    const { health, guard, playedBy } = update.fighters[this.seat]!;
     const ready = this.wants > this.round;
-    this.player.health = ready ? fullHealth(this.seat) : Math.max(0, health - lost);
+    Object.assign(this.player, ready ? { health: fullHealth(this.seat), guard: 0 } : { health, guard });
+    if (!ready) lose(this.player, lost);
 
     this.turning.add(update.time, update.warden.heading, clock);
     this.reelsUntil = Math.max(this.reelsUntil, update.warden.reelsUntil ?? -Infinity);
@@ -601,10 +611,11 @@ export class Session {
     if (turn) this.heading = mixAngle(turn.from, turn.to, turn.portion);
 
     for (const [seat, teammate] of this.figures) {
-      const { attacked, usedSkill } = teammate.show(clock);
+      const { attacked, usedSkill, usedSecond } = teammate.show(clock);
       if (seat === this.seat && !this.watching) continue;
       if (attacked) this.showAttack(teammate.figure);
       if (usedSkill) this.showSkill(teammate.figure);
+      if (usedSecond) this.showSecond(teammate.figure);
     }
     const standIn = this.watching && this.figures.get(this.seat)?.figure;
     this.me = standIn || this.lookAtMyself(clamp01(clock - this.time));
@@ -642,25 +653,32 @@ export class Session {
     this.events.push({ type: 'skill', seat, targets, behind, spot: position });
   }
 
+  private showSecond({ seat, state: { position, facing } }: Figure): void {
+    const targets = secondTargets(roleIn(seat), position, facing, this.arena, this.isShielded) ?? [];
+    this.events.push({ type: 'second', seat, targets });
+  }
+
   /** `portion` is how far the moment to draw is between the last two steps. */
   private lookAtMyself(portion: number): Figure {
     const { seat, name, player, before, time } = this;
-    const { position, health, attackCooldown, skillCooldown, role } = player;
-    const { interval, skillWait } = tuning.roles[role];
-    const since = (left: number, wait: number) =>
-      left > 0 ? (steps(wait) - left - 1 + portion) * STEP : Infinity;
+    const { position, health, guard, attackCooldown, skillCooldown, secondCooldown, role } = player;
+    const { interval, skillWait, secondWait } = tuning.roles[role];
+    const since = (left: number, wait: number, pace = 1) =>
+      left > 0 ? Math.max(0, steps(wait) - left - pace * (1 - portion)) * STEP : Infinity;
     return {
       seat,
       name,
       health,
+      guard,
       revival: this.room?.fighters[seat]?.revival ?? 0,
       away: false,
       standIn: false,
       state: player,
       at: alongTheWay(before, position, portion),
       time: time - 1 + portion,
-      sinceAttack: since(attackCooldown, interval),
+      sinceAttack: since(attackCooldown, interval, paceOf(player)),
       sinceSkill: since(skillCooldown, skillWait),
+      sinceSecond: since(secondCooldown, secondWait),
     };
   }
 
