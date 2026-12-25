@@ -3,10 +3,10 @@ import { PACKED_TREE } from '../hero/tree';
 import { type Cell, type Fire, type Hole, ISLANDS, type Loss, type Point, type Stone } from '../sim/arena';
 import { type Boss, BOSSES, mostPhases } from '../sim/bosses';
 import type { Break, Circle, Outcome, PlayedBy, WeakSpot } from '../sim/fight';
-import type { Monster, WildSpell } from '../sim/hunt';
+import { type Monster, monsterIn, targetOf, type WildSpell } from '../sim/hunt';
 import type { PlayerState } from '../sim/player';
 import { MOST_TARGETS } from '../sim/combat';
-import type { Report } from '../sim/report';
+import type { Hit, Report } from '../sim/report';
 import { TEAM_SIZE } from '../sim/roles';
 import { type Spell, SPELLS } from '../sim/specials';
 import { type Attack, ATTACKS, type Strike, STRIKES } from '../sim/warden';
@@ -207,6 +207,8 @@ export interface RoomUpdate {
   /** The special skills that are under way. */
   spells: Spell[];
   members: MemberUpdate[];
+  /** The damage that players have just done, and the number of the last of these hits. Each one is in here for a moment, in case an update gets lost. */
+  hits: { last: number; dealt: Hit[] };
   /** All four, in the order of their seats. */
   fighters: FighterUpdate[];
   hunt: HuntUpdate;
@@ -487,6 +489,21 @@ const huntRow = row<HuntUpdate>({
   weakSpot: maybe(row<WeakSpot>({ target: count, until: count })),
 });
 
+/** No more than this many hits are told of at once. */
+export const MOST_HITS = 24;
+/** Monsters have large numbers as targets, so they go out as small ones below zero. */
+const targetCode: Codec<number> = {
+  pack: (target) => {
+    const monster = monsterIn(target);
+    return monster === undefined ? target : -1 - monster;
+  },
+  read: (value) => {
+    const code = whole(-POSTS.length, Number.MAX_SAFE_INTEGER)(value);
+    return code < 0 ? targetOf(-1 - code) : code;
+  },
+};
+const hitRow = row<Hit>({ seat, target: targetCode, damage: rounded(count, 0) });
+
 const roomRow = row<RoomUpdate>({
   room: count,
   time: rounded(count, 2),
@@ -518,6 +535,7 @@ const roomRow = row<RoomUpdate>({
   weakSpot: maybe(row<WeakSpot>({ target: count, until: count })),
   spells: many(spellRow, 2 * TEAM_SIZE),
   members: many(memberRow, TEAM_SIZE),
+  hits: row<RoomUpdate['hits']>({ last: count, dealt: many(hitRow, MOST_HITS) }),
   fighters,
   hunt: huntRow,
 });

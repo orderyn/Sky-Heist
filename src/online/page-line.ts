@@ -33,6 +33,10 @@ interface Other {
 const SETTLE_TIME = 2000;
 /** The others go on without a page that says nothing for this long, in ms. */
 const SILENCE = 2500;
+/** A page cannot tell the others more than this at once. */
+const MOST_BYTES = 4096;
+const encoder = new TextEncoder();
+const bytesIn = (message: object) => encoder.encode(JSON.stringify(message)).length;
 
 /**
  * Leads to a room among the people who have the same Claude page open. There
@@ -48,6 +52,8 @@ export class PageLine implements Line {
   /** Set only while this page runs the room. */
   private room: Room | undefined;
   private lastUpdate: { message: unknown; cameAt: number } | undefined;
+  /** What this page last told of its own player, which goes out together with the room. */
+  private player: object | undefined;
   private readonly heard = new Map<string, { presence: Peer['presence']; at: number }>();
   /** When this page was last drawn, and when it was last connected. */
   private drawnAt = -Infinity;
@@ -62,6 +68,7 @@ export class PageLine implements Line {
   ) {}
 
   send(message: object, now: number): void {
+    this.player = message;
     this.tell({ player: message });
     this.room?.receive(shortName(this.me), message, now);
   }
@@ -150,7 +157,9 @@ export class PageLine implements Line {
     room.advance(now);
     room.keepOnly(connected);
     if (!this.pace.due(now)) return;
-    const message = room.update(now);
+    const { ticket, player } = this;
+    const full = room.update(now);
+    const message = bytesIn({ ticket, player, room: full }) <= MOST_BYTES ? full : room.update(now, false);
     this.lastUpdate = { message, cameAt: now };
     this.tell({ room: message });
     this.onMessage(message, now);

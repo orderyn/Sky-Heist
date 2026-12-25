@@ -5,6 +5,13 @@ import { damageOf, type PlayerEvent } from './combat';
 import type { SpellKind } from './specials';
 import type { AttackKind, AttackResult } from './warden';
 
+/** Damage that somebody has done to a target. */
+export interface Hit {
+  seat: number;
+  target: number;
+  damage: number;
+}
+
 /** What a player's own computer tells the fight, once each. */
 export type Report =
   /** Their attack or one of their skills hit something. What that does depends on their role. */

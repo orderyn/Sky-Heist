@@ -57,7 +57,7 @@ Eight camps lie along the road to the Warden, with four to seven monsters in eac
 - Hits on one player are at least 0.9 seconds apart, however many monsters there are.
 - All skills work out there, the special ones too. While monsters are around, F is a special skill and not a challenge.
 - Health comes back after five seconds without a hit. Whoever goes down gets up in the village a moment later and loses nothing.
-- A camp fills up again 90 seconds after its last loss, once nobody is within 30 metres.
+- Each monster comes back to its camp two minutes after it was beaten, also while players are there. It only waits for someone who stands right on its spot.
 - The tank does 2.5 times, the sub-DPS twice and the healer three times their usual damage to small monsters, so that every role can hunt alone.
 
 The numbers are in `src/tuning.ts` under `hunt`.

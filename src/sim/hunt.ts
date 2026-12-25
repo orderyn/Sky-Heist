@@ -4,7 +4,7 @@ import { apart, type Point } from './arena';
 import { breakerDamage, type Field, marksAhead } from './combat';
 import { backed, type Circle, heal, mostHurt, type WeakSpot } from './fight';
 import { lose } from './player';
-import { costOf, type Report } from './report';
+import { costOf, type Hit, type Report } from './report';
 import { roleIn } from './roles';
 import { blowsOf, goneAt, isHarmful, type Spell, type SpellKind } from './specials';
 import type { Attack } from './warden';
@@ -37,12 +37,17 @@ export interface Monster extends Point {
   dazedUntil: number;
   /** The step on which its own rock comes back at it. */
   rockBackAt?: number | undefined;
-  /** How hard that hits. */
+  /** How hard that hits, and the seat of whoever sent it. */
   rockPower?: number;
+  rockFrom?: number;
   /** What it is doing to someone, or has just done. */
   attack?: Attack | undefined;
   /** Steps since it set off for its post. */
   walked: number;
+  /** The step on which it comes back, once it is gone. */
+  backAt: number;
+  /** It has only just come back, and notices nobody up to this step. */
+  calmUntil: number;
 }
 
 /** A player who is out in the world. */
@@ -101,6 +106,8 @@ const atPost = ({ id, kind, level, x, z, heading }: Post): Monster => ({
   wait: 0,
   dazedUntil: -Infinity,
   walked: 0,
+  backAt: Infinity,
+  calmUntil: -Infinity,
 });
 
 /**
@@ -115,10 +122,10 @@ export class Hunt {
   weakSpot: WeakSpot | undefined;
   /** Those that have been beaten and that nobody has learned from yet. */
   fallen: Monster[] = [];
+  /** What the players have done to them, for whoever runs this to take out. */
+  hits: Hit[] = [];
   /** The most cracks that a monster can have right now. */
   private mostCracks = tuning.mostCracks;
-  /** The step on which each camp last lost a monster. */
-  private readonly lostAt = CAMPS.map(() => -Infinity);
   /** When the last attack on each seat lands. */
   private readonly landing: number[] = [];
   private nextId = 1;
@@ -127,9 +134,9 @@ export class Hunt {
 
   /** Takes over what another computer knew. */
   resume(gone: number[], awake: Pick<Monster, 'id' | 'x' | 'z' | 'heading' | 'health' | 'cracks' | 'attack'>[]): void {
+    const backAt = this.time + steps(tuning.hunt.refill.after);
     for (const [camp, bits] of gone.entries()) {
-      if (bits > 0) this.lostAt[camp] = this.time;
-      for (const { id, place } of CAMPS[camp]!.posts) if (bits & (1 << place)) this.monsters[id]!.mood = 'gone';
+      for (const { id, place } of CAMPS[camp]!.posts) if (bits & (1 << place)) Object.assign(this.monsters[id]!, { mood: 'gone', backAt });
     }
     for (const one of awake) {
       Object.assign(this.monsters[one.id]!, one, { mood: 'returns', walked: 0 });
@@ -208,6 +215,7 @@ export class Hunt {
     if (attack.kind !== 'sling') return;
     monster.rockBackAt = Math.max(attack.landsAt + steps(returnTime), this.time + 1);
     monster.rockPower = hunter.stats.damage;
+    monster.rockFrom = hunter.seat;
   }
 
   /** The monster that somebody hits, unless it is gone by now. */
@@ -292,7 +300,7 @@ export class Hunt {
   private hurt(monster: Monster, damage: number, { seat, stats }: Hunter): void {
     const isWeak = monsterIn(this.weakSpot?.target) === monster.id;
     const chance = (isWeak ? 1 + tuning.weakSpot.bonus : 1) * (this.time <= monster.dazedUntil ? stats.openings : 1);
-    this.wound(monster, damage * stats.damage * tuning.hunt.might[roleIn(seat)] * chance);
+    this.wound(monster, damage * stats.damage * tuning.hunt.might[roleIn(seat)] * chance, seat);
     if (monster.mood !== 'gone') this.wake(monster, monster.mood === 'hunts' ? monster.target : seat);
     for (const { id } of CAMPS[campOf(monster)]!.posts) {
       const one = this.monsters[id]!;
@@ -304,13 +312,14 @@ export class Hunt {
     monster.cracks = Math.min(Math.max(monster.cracks, this.mostCracks), monster.cracks + count);
   }
 
-  private wound(monster: Monster, damage: number): void {
+  private wound(monster: Monster, damage: number, seat: number): void {
     if (monster.mood === 'gone') return;
+    this.hits.push({ seat, target: targetOf(monster.id), damage });
     monster.health = Math.max(0, monster.health - damage);
     if (monster.health > 0) return;
     this.fallen.push({ ...monster });
-    Object.assign(monster, { mood: 'gone', attack: undefined, target: undefined, rockBackAt: undefined });
-    this.lostAt[campOf(monster)] = this.time;
+    const backAt = this.time + steps(tuning.hunt.refill.after);
+    Object.assign(monster, { mood: 'gone', attack: undefined, target: undefined, rockBackAt: undefined, backAt });
   }
 
   private wake(monster: Monster, target: number | undefined): void {
@@ -333,7 +342,7 @@ export class Hunt {
         const damage = usual * might * specials;
         for (const monster of around) {
           spell.dealt += Math.min(damage, monster.health);
-          this.wound(monster, damage);
+          this.wound(monster, damage, seat);
         }
       }
       const isNear = (one: Hunter) => apart(one.position, spell) <= tuning.hunt.near && !(selfless && one === caster);
@@ -357,7 +366,7 @@ export class Hunt {
     if (prey.length === 0) return;
     let count = this.awake.length;
     for (const monster of this.monsters) {
-      if (monster.mood !== 'rests' && monster.mood !== 'returns') continue;
+      if ((monster.mood !== 'rests' && monster.mood !== 'returns') || this.time < monster.calmUntil) continue;
       const camp = CAMPS[campOf(monster)]!;
       const seen = prey
         .filter(({ position }) => apart(position, monster) <= notice && apart(position, camp) <= leash)
@@ -375,7 +384,7 @@ export class Hunt {
     if (attack && time > attack.landsAt + AFTERMATH) monster.attack = undefined;
     if (monster.rockBackAt !== undefined && time >= monster.rockBackAt) {
       monster.rockBackAt = undefined;
-      this.wound(monster, tuning.hunt.slinger.returnDamage * (monster.rockPower ?? 1));
+      this.wound(monster, tuning.hunt.slinger.returnDamage * (monster.rockPower ?? 1), monster.rockFrom ?? 0);
       if (monster.health === 0) return;
     }
     if (monster.mood === 'rests') return;
@@ -460,14 +469,14 @@ export class Hunt {
     if (isDry(next)) Object.assign(monster, next);
   }
 
-  /** Brings back whoever is missing from a camp, once it has been quiet there for long enough. */
+  /** Brings back every monster that has been gone for long enough, but not right on top of somebody. */
   private refill(hunters: Hunter[]): void {
-    const { after, clear } = tuning.hunt.refill;
-    for (const { id: camp, posts } of CAMPS) {
-      if (this.time < this.lostAt[camp]! + steps(after)) continue;
-      const missing = posts.filter(({ id }) => this.monsters[id]!.mood === 'gone');
-      if (missing.length === 0 || hunters.some(({ position }) => apart(position, CAMPS[camp]!) <= clear)) continue;
-      for (const post of missing) this.monsters[post.id] = atPost(post);
+    const { clear, calm } = tuning.hunt.refill;
+    for (const { id, mood, backAt } of this.monsters) {
+      if (mood !== 'gone' || this.time < backAt) continue;
+      const post = POSTS[id]!;
+      if (hunters.some(({ position }) => apart(position, post) <= clear)) continue;
+      this.monsters[id] = { ...atPost(post), calmUntil: this.time + steps(calm) };
     }
   }
 

@@ -396,6 +396,8 @@ it('has space for the busiest moment there can be, with the longest names', () =
     lastBreak: { id: 99, seat: 1, target: 9999, damage: 1350 },
     weakSpot: { target: 9999, until: time },
     spells: Array(4).fill({ id: 99, kind: 'crimsonDomain', seat: 3, startsAt: time, dealt: 1234.5 }),
+    // There may be no space left for these, and then they follow a moment later.
+    hits: { last: 99_999, dealt: [] },
     members: Array(4).fill({
       ...{ id: shortName('01234567-89ab-cdef-0123-456789abcdef'), name, seat: 3, picked: 99, bossPicked: 99, wants: 99 },
       ...{ away: false, roams: false, cutOff: false, health: 499.9, guard: 139.9, earned: 999_999, heard: 9999, echo: 12_345_678.9, held: 1234.5 },

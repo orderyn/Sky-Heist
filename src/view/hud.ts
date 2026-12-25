@@ -14,6 +14,7 @@ import type { StrikeKind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import { device } from '../input/device';
 import { callFor } from './calls';
+import { Floats, sizeOf } from './floats';
 import { fillList, find, part, setBar, setIcon, setMeter, setText } from './dom';
 import { comingAt } from './effects';
 import { Hints } from './hints';
@@ -25,7 +26,8 @@ import type { Spot } from './scene';
 import { SPECIALS } from '../sim/specials';
 import { apart } from '../sim/arena';
 import { BOSSES } from '../sim/bosses';
-import { CAMPS, LAKE, LANDMARKS, SITES, toArena } from '../sim/world';
+import { monsterIn } from '../sim/hunt';
+import { LAKE, LANDMARKS, POSTS, SITES, toArena } from '../sim/world';
 import {
   BOSS_TEXTS,
   mention,
@@ -52,6 +54,8 @@ const calloutEnds = () => (innerHeight < 500 ? 104 : 136);
 const OVER_BOSS = 13;
 /** The health of a small monster shows this far above its head, and from this far away, in metres. */
 const ABOVE_HEAD = 0.45;
+/** A hit that does this many times the damage of an ordinary one stands out. */
+const STRONG = 2.5;
 const BEASTS_WITHIN = 24;
 /** Places with a name that shows when somebody comes there. */
 const REGIONS = [
@@ -69,6 +73,7 @@ export class Hud {
   private readonly map = new SmallMap(find<HTMLCanvasElement>('map'));
   private readonly hints = new Hints();
   private readonly pad = new Pad();
+  private readonly floats = new Floats();
   /** The buttons on a touchscreen that this player should notice now. */
   private glows: string[] = [];
   /** Whose name and phases the health bar shows. */
@@ -172,6 +177,7 @@ export class Hud {
     this.glows = [];
     this.drawStones(session, tagSpot);
     this.drawBeasts(session, tagSpot);
+    this.floats.draw(tagSpot);
     const about = team.filter(({ state }) => state.respawnLeft === 0);
     fillList(find('tags'), about, (tag, figure) => {
       tag.dataset.seat = String(figure.seat);
@@ -238,20 +244,24 @@ export class Hud {
   /** Call for everything that happened. `mine` is for what this player did, or what happened to them. */
   react(event: SessionEvent, mine: boolean, session: Session, tagSpot: TagSpot): void {
     const { arena, seat, player } = session;
-    if (event.type === 'broke') {
+    // Players see the damage of each of their own hits, and of the team only what matters to everyone.
+    if (event.type === 'dealt') this.showDamage(event, session);
+    if (event.type === 'broke' && !mine) {
       const stone = arena.stones.find(({ id }) => id === event.target);
       const at = stone ? middleOf(stone) : { x: 0, z: 0 };
       this.showBlow(event.damage, tagSpot({ ...at, y: 0 }, stone ? 0.6 * ABOVE[stone.kind] : CHEST));
     }
     if (event.type === 'spell') this.showSpell(SPELL_NAMES[event.kind], event.seat);
-    if (event.type === 'struck') {
+    if (event.type === 'struck' && !mine) {
       const spell = session.spells.find((one) => one.seat === event.seat && one.kind === event.kind);
       const at = spell && 'x' in spell ? { x: spell.x, y: session.me.at.y, z: spell.z } : { x: 0, y: 0, z: 0 };
       this.showBlow(event.dealt, tagSpot(at, CHEST + 1));
     }
-    if (event.type === 'slain' && event.isLast) {
-      const empty = CAMPS.filter(({ id }) => session.leftIn(id) === 0).length;
-      this.say(`Camp cleared\n${empty} of ${CAMPS.length} empty now`, 'good', 3000);
+    if (event.type === 'slain' && event.experience > 0) {
+      const { height } = tuning.hunt[event.kind];
+      // Where nobody can see it, it shows next to the experience bar.
+      if (tagSpot(event.at, height).inView) this.floats.add('learned', `+${event.experience} XP`, event.at, height + ABOVE_HEAD, 17);
+      else this.showGain(event.experience);
     }
     if (event.type === 'shared' && (event.seats.includes(seat) || event.seats.length === 0)) {
       this.say(aboutShare(event.kind, event.seats.length, Math.round(event.share)), '', 2600);
@@ -263,7 +273,12 @@ export class Hud {
       if (one) this.say(`${nameOf(one)} is level ${event.level} now`, 'good', 1800);
     }
     if (!mine) return;
-    if (event.type === 'learned') this.showGain(event.experience);
+    if (event.type === 'learned') {
+      const brighter = [{ filter: 'brightness(2.4)' }, { filter: 'brightness(1)' }];
+      find('learning').animate(brighter, { duration: 700, easing: 'ease-out' });
+      // Out in the world, it shows where each monster was.
+      if (!session.roams) this.showGain(event.experience);
+    }
     if (event.type === 'leveled' || event.type === 'mastered') {
       const left = pointsLeft(session.hero, player.role);
       const title = event.type === 'leveled' ? `Level ${event.level}` : `Your first win over the ${BOSS_TEXTS[event.boss].name}`;
@@ -283,6 +298,18 @@ export class Hud {
     }
   }
 
+  /** What one hit of this player did, over whatever it hit. */
+  private showDamage({ target, damage, at }: Extract<SessionEvent, { type: 'dealt' }>, { arena, player: { role, stats } }: Session): void {
+    const post = POSTS[monsterIn(target) ?? -1];
+    const stone = arena.stones.find(({ id }) => id === target);
+    const height = post ? tuning.hunt[post.kind].height * 0.8 : stone ? 0.6 * ABOVE[stone.kind] : CHEST;
+    const ordinary = tuning.roles[role].damage * stats.damage * (post ? tuning.hunt.might[role] : 1);
+    const isStrong = damage >= STRONG * ordinary;
+    const place = at ?? { ...(stone ? middleOf(stone) : { x: 0, z: 0 }), y: 0 };
+    const text = Math.max(1, Math.round(damage)).toLocaleString('en-US');
+    this.floats.add(isStrong ? 'strong' : 'hit', text, place, height, sizeOf(damage));
+  }
+
   /** Several at once make one sign. */
   private showGain(experience: number): void {
     const { gain } = this;
@@ -291,7 +318,7 @@ export class Hud {
     gain.sum += experience;
     gain.at = now;
     const sign = find('gain');
-    sign.textContent = `+${gain.sum} experience`;
+    sign.textContent = `+${gain.sum} XP`;
     sign.animate(
       [{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0', offset: 0.1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }],
       { duration: 2000, easing: 'ease-out' },

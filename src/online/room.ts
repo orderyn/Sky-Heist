@@ -6,6 +6,7 @@ import type { Boss } from '../sim/bosses';
 import { Fight, type Fighter } from '../sim/fight';
 import { Hunt, type Hunter } from '../sim/hunt';
 import { createPlayer, dress } from '../sim/player';
+import type { Hit } from '../sim/report';
 import { type Role, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
 import { StandIn } from '../sim/stand-in';
 import { createWarden } from '../sim/warden';
@@ -15,6 +16,7 @@ import { awakeIn, huntUpdateOf } from './beasts';
 import {
   type BossPick,
   cleanName,
+  MOST_HITS,
   packRoomUpdate,
   type PlayerUpdate,
   readPlayerUpdate,
@@ -82,6 +84,8 @@ export interface HeroBook {
 const { cutOffAfter, standInAfter, goneAfter } = tuning.online;
 /** When the computer that runs a room has been asleep, no more than this gets played through. */
 const MOST_CATCH_UP = steps(10);
+/** Every update tells of a hit for this long. */
+const HIT_NEWS = steps(0.6);
 
 /** Someone fresh at the start of a fight. */
 const atStart = (seat: number, stats: Stats) => ({
@@ -126,6 +130,9 @@ export class Room {
   private standIns: (StandIn | undefined)[] = [];
   private readonly members: Member[] = [];
   private readonly hunt = new Hunt(0);
+  /** What the players have just hit, with the step on which the news of it ends, and how many hits there have been. */
+  private dealt: (Hit & { until: number })[] = [];
+  private lastHit = 0;
 
   constructor(
     /** When the shared clock was at step 0, in ms on this computer's clock. */
@@ -159,6 +166,8 @@ export class Room {
     room.hunt.time = Math.floor(update.time);
     room.hunt.resume(gone, awakeIn(update.hunt, update.time));
     Object.assign(room.hunt, { circles: healing, spells: cast, weakSpot: laidBare });
+    room.lastHit = update.hits.last;
+    room.dealt = update.hits.dealt.map((hit) => ({ ...hit, until: room.hunt.time + HIT_NEWS }));
     room.fight = room.nextFight(Math.floor(update.time));
     room.nextBoss = update.nextBoss;
     const { fight } = room;
@@ -269,6 +278,16 @@ export class Room {
     const present = Math.floor(this.clock(now));
     fight.time = Math.max(fight.time, present - MOST_CATCH_UP);
     while (fight.time < present) this.step();
+    this.noteHits();
+  }
+
+  /** Keeps what the players have hit for a moment, so that each of them can see their damage. */
+  private noteHits(): void {
+    const { fight, hunt, fighters } = this;
+    const fresh = [...fight.hits.splice(0), ...hunt.hits.splice(0)].filter(({ seat }) => fighters[seat]!.playedBy !== 'standIn');
+    this.lastHit += fresh.length;
+    this.dealt.push(...fresh.map((hit) => ({ ...hit, until: fight.time + HIT_NEWS })));
+    this.dealt = this.dealt.filter(({ until }) => fight.time < until).slice(-MOST_HITS);
   }
 
   /** Whom the fight is against. Places in it count from there. */
@@ -276,8 +295,8 @@ export class Room {
     return this.fight.warden.boss;
   }
 
-  /** The message that tells everyone everything. */
-  update(now: number): object {
+  /** The message that tells everyone everything. Where it gets too long, it can go without the hits, which follow a moment later. */
+  update(now: number, withHits = true): object {
     const { id: room, round, fight, nextBoss, members, fighters } = this;
     const { outcome, duration, phase, clock, changesUntil } = fight;
     const { warden, arena, openings, circles, lastBreak, weakSpot, spells } = fight;
@@ -314,6 +333,7 @@ export class Room {
         const { health, guard } = life;
         return { ...member, health, guard, held: now - cameAt, ...(isShown && { ping }) };
       }),
+      hits: withHits ? { last: this.lastHit, dealt: this.dealt } : { last: this.lastHit - this.dealt.length, dealt: [] },
       fighters: fighters.map((fighter) => {
         const { health, guard, guardUntil, revival, lastStand, build, playedBy, time } = fighter;
         const position = { ...fighter.position, ...toWorld(warden.boss, fighter.position) };

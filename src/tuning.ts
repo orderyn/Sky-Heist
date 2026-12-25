@@ -159,8 +159,11 @@ export const tuning = {
     leash: 25,
     /** No more than this many are awake at once, for the whole team. */
     mostAwake: 20,
-    /** Whoever is gone from a camp comes back this long after the last loss, but not while anybody is within `clear` metres. */
-    refill: { after: 90, clear: 30 },
+    /**
+     * Each monster comes back to its post this long after it was beaten, whoever is around. It only waits while
+     * somebody is within `clear` metres of the post, and it takes `calm` seconds to notice anyone.
+     */
+    refill: { after: 120, clear: 2, calm: 2 },
     /** Hits on one player are at least this far apart, however many monsters there are. */
     spacing: 0.9,
     /** Each role does this many times its usual damage to them, so that all four are equally quick on their own. */

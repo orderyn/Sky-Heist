@@ -188,8 +188,7 @@ export class Sound {
       case 'rockReturned':
         return this.play('returned', { at: placeOfBeast(event.by, session) ?? { x: 0, z: 0 }, gain: event.by === undefined ? 1 : 0.6 });
       case 'slain':
-        this.play('beastDown', { at: event.at });
-        return event.isLast ? this.play('cleared', { later: 0.25, gain: 0.9 }) : undefined;
+        return this.play('beastDown', { at: event.at });
       case 'leveled':
         return this.play('leveled', { gain: isMine ? 1 : 0.4 });
       case 'mastered':

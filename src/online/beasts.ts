@@ -2,7 +2,7 @@ import { mixAngle } from '../math';
 import { apart, type Point } from '../sim/arena';
 import { fullHealthOf, type Hunt, type Monster, strengthOf, type WildSpell } from '../sim/hunt';
 import type { Attack } from '../sim/warden';
-import { CAMPS, landAt, type MonsterKind, type Post, POSTS } from '../sim/world';
+import { landAt, type MonsterKind, type Post, POSTS } from '../sim/world';
 import { steps } from '../tuning';
 import type { HuntUpdate, MonsterUpdate } from './messages';
 import { Playback } from './playback';
@@ -26,12 +26,11 @@ export interface BeastAttack extends Attack {
   returned?: boolean;
 }
 
-/** One that has just been beaten, and whether it was the last of its camp. */
+/** One that has just been beaten. */
 export interface Loss {
   id: number;
   kind: MonsterKind;
-  camp: number;
-  isLast: boolean;
+  level: number;
   at: { x: number; y: number; z: number };
 }
 
@@ -63,10 +62,9 @@ export class Beasts {
     const heardOf = this.attacks;
     this.gone = gone;
     const isGone = ({ camp, place }: Post, bits = gone) => ((bits[camp] ?? 0) & (1 << place)) > 0;
-    const losses = POSTS.filter((post) => before && isGone(post) && !isGone(post, before)).map(({ id, kind, camp }): Loss => {
+    const losses = POSTS.filter((post) => before && isGone(post) && !isGone(post, before)).map(({ id, kind, level }): Loss => {
       const { x, y, z } = this.figures.find((one) => one.id === id) ?? { ...POSTS[id]!, y: 0 };
-      const isLast = CAMPS[camp]!.posts.every((post) => isGone(post));
-      return { id, kind, camp, isLast, at: { x, y, z } };
+      return { id, kind, level, at: { x, y, z } };
     });
 
     for (const id of [...this.awake.keys()]) if (!monsters.some((one) => one.id === id)) this.awake.delete(id);

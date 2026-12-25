@@ -90,17 +90,23 @@ describe('the camps', () => {
     expect(most).toBe(hunt.mostAwake);
   });
 
-  it('fill up again after a while, but not while anybody is near', () => {
+  it('come back one by one after a while, also with somebody in their camp, but not right on top of them', () => {
     const wild = new Wild();
     const wanderer = wild.add('dps', beside(FIRST, 9));
     wanderer.act = fighter(FIRST, 1, scatter(3));
     while (!isCleared(wild)) wild.run(0.5);
     expect(wild.hunt.gone).toEqual([15, 0, 0, 0, 0, 0, 0, 0]);
-    wanderer.putAt(beside(FIRST, hunt.refill.clear - 1));
-    wild.run(hunt.refill.after + 2);
+    wanderer.act = () => ({});
+    const [post] = FIRST.posts;
+    wanderer.putAt(post!);
+    const backAt = monstersOf(wild).map((one) => one.backAt);
+    expect(new Set(backAt).size).toBeGreaterThan(1);
+    wild.run((Math.min(...backAt) - wild.hunt.time) * STEP - 0.1);
     expect(isCleared(wild)).toBe(true);
+    wild.run((Math.max(...backAt) - wild.hunt.time) * STEP + 0.1);
+    expect(wild.hunt.gone[0]).toBe(1 << post!.place);
     wanderer.putAt(villagePlace(1));
-    wild.run(0.1);
+    wild.run(20);
     expect(wild.hunt.gone[0]).toBe(0);
     expect(monstersOf(wild).every(({ health }) => health === hunt.mossling.health)).toBe(true);
   });

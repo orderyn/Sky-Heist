@@ -8,6 +8,7 @@ import { apart, type Point } from '../sim/arena';
 import { type Role, roleIn } from '../sim/roles';
 import { type Camp, CAMPS, groundAt, POSTS, toArena, villagePlace } from '../sim/world';
 import { steps, tuning } from '../tuning';
+import { fullHealthOf } from '../sim/hunt';
 import type { BeastFigure } from './beasts';
 import { readRoomUpdate } from './messages';
 import { type Act, type Connection, goToFight, Network, type Visitor } from './network';
@@ -73,7 +74,16 @@ describe('hunting online', () => {
       expect(player.session.leftIn(0)).toBe(0);
       const slain = player.sees('slain');
       expect(slain.map(({ id }) => id).sort()).toEqual([0, 1, 2, 3]);
-      expect(slain.map(({ isLast }) => isLast)).toEqual([false, false, false, true]);
+      // Every hit shows its damage once, over the monster, and every monster what it was worth.
+      const dealt = player.sees('dealt');
+      const most = CAMPS[0]!.posts.reduce((sum, post) => sum + fullHealthOf(post), 0);
+      const all = dealt.reduce((sum, { damage }) => sum + damage, 0);
+      expect(all).toBeGreaterThanOrEqual(most);
+      expect(all).toBeLessThan(most + 4 * hunt.slinger.returnDamage);
+      expect(dealt.every(({ at }) => at !== undefined)).toBe(true);
+      const learned = player.sees('learned').reduce((sum, { experience }) => sum + experience, 0);
+      expect(slain.reduce((sum, { experience }) => sum + experience, 0)).toBe(learned);
+      expect(learned).toBeGreaterThan(0);
       expect(player.sees('parried').length).toBeGreaterThan(0);
       expect(player.sees('hurt')).toEqual([]);
       network.run(1);
@@ -81,6 +91,23 @@ describe('hunting online', () => {
       expect(lifeOf(network, 'An').health).toBe(100);
       expect(player.session.player.health).toBe(100);
     }
+  });
+
+  it('shows each hit once, also when an update had no space for it', () => {
+    const network = new Network();
+    const player = visit(network, 'An', 'dps');
+    const { room } = network;
+    const update = room.update.bind(room);
+    let count = 0;
+    room.update = (now) => update(now, count++ % 3 === 0);
+    player.act = fight(true);
+    let clears = 0;
+    while (player.session.leftIn(0) > 0 && clears++ < 60) network.run(0.5);
+    const all = player.sees('dealt').reduce((sum, { damage }) => sum + damage, 0);
+    const most = FIRST.posts.reduce((sum, post) => sum + fullHealthOf(post), 0);
+    // The last blow may be the one that comes too late to find its monster.
+    expect(all).toBeGreaterThan(most * 0.7);
+    expect(all).toBeLessThan(most + 4 * hunt.slinger.returnDamage);
   });
 
   it('hurts whoever stands still, and the player and the room agree about it', () => {

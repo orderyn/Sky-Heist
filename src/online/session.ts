@@ -1,4 +1,5 @@
 import { type Build, buildOf, type Hero, learn, newHero, noteWin, PLAIN } from '../hero/hero';
+import { fromMonster } from '../hero/levels';
 import { type Stats, statsOf } from '../hero/stats';
 import { clamp01, mixAngle, type Place } from '../math';
 import { apart, createArena, type Point, startingPlace, type Stone } from '../sim/arena';
@@ -15,7 +16,7 @@ import {
   stepPlayer,
 } from '../sim/combat';
 import { type Boss, BOSSES } from '../sim/bosses';
-import { powerOf, wildField, type WildSpell } from '../sim/hunt';
+import { monsterIn, powerOf, wildField, type WildSpell } from '../sim/hunt';
 import { comeBack, stepTraveler, type Trail, wildReport } from '../sim/travel';
 import { bossNear, gatePlace, isInArena, LANDMARKS, POSTS, SITES, toArena, toWorld, villagePlace } from '../sim/world';
 import { type Circle, middleOf } from '../sim/fight';
@@ -68,8 +69,10 @@ export type SessionEvent =
   | (PlayerEvent & { seat: number })
   /** A parried rock is back at whoever threw it, which is the boss or the monster `by` this number. */
   | { type: 'rockReturned'; seat: number; by?: number | undefined }
-  /** A small monster has been beaten. Its place counts from the same boss as the player's. */
-  | ({ type: 'slain' } & BeastLoss)
+  /** A small monster has been beaten, which taught this player so much. Its place counts from the same boss as the player's. */
+  | ({ type: 'slain'; experience: number } & BeastLoss)
+  /** This player has done damage to a target. If that is a small monster, it was at this place. */
+  | { type: 'dealt'; seat: number; target: number; damage: number; at?: Place | undefined }
   /** What a Breaker did to its target. */
   | { type: 'broke'; seat: number; target: number; damage: number }
   /** Somebody casts a special skill, and it hurts the boss, by this much so far. */
@@ -215,6 +218,8 @@ export class Session {
 
   /** How much experience the room had given this player when it last said so. */
   private earned: number | undefined;
+  /** The number of the last hit that the room has told of. */
+  private lastHit: number | undefined;
 
   /** Everyone on the island by their seat. This player is only drawn from here while they watch a stand-in. */
   private readonly figures = new Map<number, Teammate>();
@@ -647,7 +652,8 @@ export class Session {
     if (update.round !== this.round) this.beginRound(update.round);
     else if (before) this.compare(before, update);
 
-    this.learnFrom(mine.earned);
+    const { level } = buildOf(this.hero, roleIn(this.seat));
+    const learned = this.learnFrom(mine.earned);
     this.reports = this.reports.filter(({ number }) => number > mine.heard);
     // What the room has not heard of yet still counts here.
     const { health, guard, lastStand, playedBy } = update.fighters[this.seat]!;
@@ -665,7 +671,8 @@ export class Session {
     this.reelsUntil = Math.max(this.reelsUntil, update.warden.reelsUntil ?? -Infinity);
     this.hearOfStrikes(update, clock);
     this.hearOfAttacks(update.attacks, clock);
-    this.hearOfBeasts(update, clock);
+    this.hearOfHits(update);
+    this.hearOfBeasts(update, clock, learned > 0 ? level : undefined);
     this.hearOfTeam(update, clock);
     this.hearOfPings(update, clock);
 
@@ -681,16 +688,32 @@ export class Session {
     return blow ? powerOf(POSTS[blow.by]!.level) : 1;
   }
 
-  /** Takes in what the room has given this player so far. A new room starts from nothing. */
-  private learnFrom(earned: number): void {
+  /** Takes in what the room has given this player so far, and says how much of it is new. A new room starts from nothing. */
+  private learnFrom(earned: number): number {
     const news = earned - (this.earned ?? earned);
     this.earned = earned;
-    if (news <= 0) return;
+    if (news <= 0) return 0;
     const { seat, hero } = this;
     const levels = learn(hero, news);
     this.gained += news;
     this.events.push({ type: 'learned', seat, experience: news });
     if (levels > 0) this.events.push({ type: 'leveled', seat, level: buildOf(hero, roleIn(seat)).level });
+    return news;
+  }
+
+  /** The room tells of each hit more than once. */
+  private hearOfHits({ hits: { last, dealt } }: RoomUpdate): void {
+    const news = last - (this.lastHit ??= last);
+    if (news <= 0) return;
+    this.lastHit = last;
+    for (const { seat, target, damage } of dealt.slice(-news)) {
+      if (seat !== this.seat) continue;
+      const monster = monsterIn(target);
+      // This comes before the news that the monster is gone.
+      const beast = this.wild.figures.find(({ id }) => id === monster);
+      if (monster !== undefined && !(beast && this.roams)) continue;
+      this.events.push({ type: 'dealt', seat, target, damage, at: beast && { ...toArena(this.home, beast), y: beast.y } });
+    }
   }
 
   /** Finds out what has happened since the last update. */
@@ -740,6 +763,7 @@ export class Session {
     this.wants = !this.roams && this.wants > 0 && this.wants >= this.round ? 1 : 0;
     this.round = 0;
     this.earned = undefined;
+    this.lastHit = undefined;
     this.forgetAttacks();
     this.figures.clear();
     this.wild = new Beasts();
@@ -828,10 +852,15 @@ export class Session {
     });
   }
 
-  private hearOfBeasts({ hunt, time }: RoomUpdate, clock: number): void {
+  /** `learnedAt` is the level this player had when they learned something, if they did. */
+  private hearOfBeasts({ hunt, time }: RoomUpdate, clock: number, learnedAt?: number): void {
     const losses = this.wild.hear(hunt, time, clock);
     if (!this.roams) return;
-    for (const loss of losses) this.events.push({ type: 'slain', ...loss, at: { ...loss.at, ...toArena(this.home, loss.at) } });
+    for (const loss of losses) {
+      const isNear = learnedAt !== undefined && apart(this.place, loss.at) <= tuning.levels.near;
+      const experience = isNear ? fromMonster(learnedAt, loss.level) : 0;
+      this.events.push({ type: 'slain', ...loss, experience, at: { ...loss.at, ...toArena(this.home, loss.at) } });
+    }
     for (const attack of this.wild.fresh) {
       if (this.isAtMe(attack) && attack.landsAt - clock < LEAST_WARNING) this.avoid(attack);
     }

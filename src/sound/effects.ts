@@ -193,11 +193,6 @@ export const EFFECTS = {
   sling(synth) {
     synth.noise({ from: 700, to: 2400, time: 0.2, attack: 0.05, gain: 0.36, narrow: 1.4 });
   },
-  /** Nobody is left in a camp. */
-  cleared(synth) {
-    notes(synth, [523, 659, 784, 1047], 0.09, 0.6, 0.14, 'triangle');
-    ring(synth.moved({ later: 0.27 }), 1047, 0.9, 0.07);
-  },
   /** The next level: a chord that climbs, with a bright ring at the end. */
   leveled(synth) {
     notes(synth, [392, 523, 659, 784, 1047, 1319], 0.075, 0.9, 0.16, 'triangle');

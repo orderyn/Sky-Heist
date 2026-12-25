@@ -12,7 +12,7 @@ import {
 } from './arena';
 import { breakerDamage, WARDEN } from './combat';
 import { drain, inPlay, isExposed, isFree, lose, type PlayerState } from './player';
-import { costOf, type Report } from './report';
+import { costOf, type Hit, type Report } from './report';
 import { ROLES, roleIn } from './roles';
 import { blowsOf, goneAt, isStopped, type Spell, type SpellKind } from './specials';
 import {
@@ -106,6 +106,8 @@ export class Fight {
   /** The special skills that are under way. */
   spells: Spell[] = [];
   weakSpot: WeakSpot | undefined;
+  /** What the team has done to the boss and the stones, for whoever runs this to take out. */
+  hits: Hit[] = [];
   /** How many Slams and breaths there have been, and how many of them the tank stood up to, which makes the Warden reel. */
   openings = { won: 0, total: 0 };
   readonly arena = createArena();
@@ -236,7 +238,7 @@ export class Fight {
   private hit(fighter: Fighter, { target, behind }: Extract<Report, { type: 'hit' }>): void {
     const { seat, stats } = fighter;
     const role = roleIn(seat);
-    this.hurt(target, tuning.roles[role].damage * stats.hits * backed(stats, behind), stats);
+    this.hurt(target, tuning.roles[role].damage * stats.hits * backed(stats, behind), fighter);
     if (role === 'tank') holdAttention(this.warden, this.time);
     if (role === 'subDps') this.crack(target, 1);
     if (role === 'healer') {
@@ -245,8 +247,9 @@ export class Fight {
     }
   }
 
-  private useSkill({ seat, stats }: Fighter, { targets, behind, spot }: Extract<Report, { type: 'skill' }>): void {
+  private useSkill(fighter: Fighter, { targets, behind, spot }: Extract<Report, { type: 'skill' }>): void {
     const { warden, time } = this;
+    const { seat, stats } = fighter;
     switch (roleIn(seat)) {
       case 'tank':
         // The Bulwark itself is part of the tank's state.
@@ -255,7 +258,7 @@ export class Fight {
         const [target = WARDEN] = targets;
         const id = (this.lastBreak?.id ?? 0) + 1;
         const power = breakerDamage(this.shatter(target, stats.keptCracks)) * stats.skills * backed(stats, behind);
-        const damage = this.hurt(target, power, stats);
+        const damage = this.hurt(target, power, fighter);
         this.lastBreak = { id, seat, target, damage };
         return;
       }
@@ -269,12 +272,13 @@ export class Fight {
     }
   }
 
-  private useSecond({ seat, stats }: Fighter, [target = WARDEN]: number[]): void {
+  private useSecond(fighter: Fighter, [target = WARDEN]: number[]): void {
     const { warden, time, fighters } = this;
+    const { seat, stats } = fighter;
     switch (roleIn(seat)) {
       case 'tank': {
         const { damage, attention } = tuning.shieldThrow;
-        this.hurt(target, damage * stats.skills, stats);
+        this.hurt(target, damage * stats.skills, fighter);
         this.crack(target, stats.throwCracks);
         return holdAttention(warden, time, attention);
       }
@@ -304,7 +308,8 @@ export class Fight {
     const { warden, fighters, arena, time } = this;
     for (const spell of this.spells) {
       const { kind, startsAt, seat } = spell;
-      const { stats } = fighters.find((one) => one.seat === seat)!;
+      const caster = fighters.find((one) => one.seat === seat)!;
+      const { stats } = caster;
       const others = stats.selfless ? fighters.filter((one) => one.seat !== seat) : fighters;
       const isAt = (seconds: number) => time === startsAt + steps(seconds);
       const { worldbreaker, stoppedClock, skycleave, zenith, lifewind } = tuning.specials;
@@ -316,7 +321,7 @@ export class Fight {
         if (time !== startsAt + at) continue;
         const cracks = kind === 'skycleave' ? this.shatter(WARDEN) : 0;
         const full = (damage + cracks * skycleave.damagePerCrack) * stats.damage * stats.specials;
-        spell.dealt += this.hurtBoss(this.boosted(WARDEN, full), stats);
+        spell.dealt += this.hurtBoss(this.boosted(WARDEN, full), caster);
       }
       if (kind === 'worldbreaker' && isAt(worldbreaker.at)) {
         this.crack(WARDEN, worldbreaker.cracks);
@@ -356,7 +361,7 @@ export class Fight {
     this.revive(free);
 
     for (const { at, from } of this.returningRocks) {
-      if (at === time) this.hurt(WARDEN, tuning.warden.rock.returnDamage, from.stats);
+      if (at === time) this.hurt(WARDEN, tuning.warden.rock.returnDamage, from);
     }
     this.returningRocks = this.returningRocks.filter(({ at }) => at > time);
 
@@ -583,24 +588,27 @@ export class Fight {
     return damage * (isWeak ? 1 + tuning.weakSpot.bonus : 1);
   }
 
-  /** Somebody with these stats does this damage. Gives what became of it. */
-  private hurt(target: number, damage: number, stats: Stats): number {
+  /** Somebody does this damage. Gives what became of it. */
+  private hurt(target: number, damage: number, by: Fighter): number {
+    const { seat, stats } = by;
     const full = this.boosted(target, damage * stats.damage * (target === WARDEN ? 1 : stats.stones));
     if (target !== WARDEN) {
       const stone = this.arena.standingStones.find(({ id }) => id === target);
       if (!stone) return 0;
       stone.health = Math.max(0, stone.health - full);
       if (stone.health === 0) this.breakStone(stone);
+      this.hits.push({ seat, target, damage: full });
       return full;
     }
-    return this.isShielded ? 0 : this.hurtBoss(full, stats);
+    return this.isShielded ? 0 : this.hurtBoss(full, by);
   }
 
   /** The same for the boss, whatever protects it. */
-  private hurtBoss(damage: number, { openings }: Stats): number {
+  private hurtBoss(damage: number, { seat, stats: { openings } }: Fighter): number {
     const { warden, time } = this;
     const dealt = damage * (isReeling(warden, time - LATE_NEWS) ? (1 + tuning.warden.reeling.bonus) * openings : 1);
     warden.health = Math.max(this.goal, warden.health - dealt);
+    this.hits.push({ seat, target: WARDEN, damage: dealt });
     return dealt;
   }
 

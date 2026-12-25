@@ -441,6 +441,83 @@ dl:not(.with-warden) > .warden {
   text-shadow: 0 0 6px rgb(60 25 0 / 0.9), 0 2px 3px rgb(60 25 0 / 0.9);
 }
 
+/* The damage of each hit, and what a beaten monster was worth. */
+#floats p {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  font-size: calc(var(--size) * 1px);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+#floats span {
+  display: block;
+  animation: fade 0.9s ease-in both;
+  color: #fff;
+  text-shadow: 0 0 4px rgb(10 14 20 / 0.95), 0 2px 2px rgb(10 14 20 / 0.9);
+}
+
+#floats .strong span {
+  animation-duration: 1.3s;
+  color: #ffd35c;
+  text-shadow: 0 0 6px rgb(60 25 0 / 0.95), 0 2px 3px rgb(60 25 0 / 0.9);
+}
+
+/* It comes right after the number of the last hit. */
+#floats .learned span {
+  animation-duration: 1.7s;
+  animation-delay: 0.35s;
+  color: #a9e0ff;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+
+  8%,
+  60% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #floats span {
+    animation-name: float;
+  }
+}
+
+@keyframes float {
+  from {
+    transform: translateY(6px) scale(1.45);
+    opacity: 0;
+  }
+
+  5% {
+    opacity: 1;
+  }
+
+  14% {
+    transform: none;
+  }
+
+  60% {
+    opacity: 1;
+  }
+
+  to {
+    transform: translateY(-46px);
+    opacity: 0;
+  }
+}
+
 #tags span {
   position: absolute;
   top: 0;
@@ -1846,6 +1923,10 @@ html:not(.touch) :is(.by-touch, #touch, #tools, #turn-phone) {
   #learning {
     height: calc(3 * var(--u));
     margin-top: 3px;
+  }
+
+  #floats p {
+    font-size: calc(var(--size) * 0.72 * var(--u));
   }
 
   #gain {
