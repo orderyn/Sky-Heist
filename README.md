@@ -74,14 +74,14 @@ Tiles turn red before the ground is hit. They fill up until the moment it happen
 
 | Attack | What it does | What the team does |
 | --- | --- | --- |
-| Crushing Slam | A fist hits the 19 tiles in front of the Warden for 100 damage, and the seven in the middle fall | The tank parries it. The ground holds, and the Warden reels for four seconds and takes half as much damage again. Everyone else gets off the red tiles |
+| Crushing Slam | A fist hits the 37 tiles in front of the Warden for 100 damage, and the seven in the middle fall | The tank parries it. The ground holds, and the Warden reels for four seconds and takes half as much damage again. Everyone else gets off the red tiles |
 | Shockmarks | A red patch follows every player for four seconds, hits for 30 damage and falls two seconds later. Nothing stops it | Everyone leads their own patch to an edge, and the healer mends the hole that matters most |
 | Pillars | Three pillars keep the Warden from all damage. After eight seconds, a blast hits everyone without cover for 90 damage | Everyone hides behind a pillar. After the blast, the team breaks all three within six seconds of each other, or the first one grows back. The Warden then reels for eight seconds |
 | Grasp | The tile under one player shakes for a second. Then a hand comes up, holds them and takes 10 health a second. It never goes for the tank | A dash gets away from it when the tile turns white. If the hand catches them, the others have eight seconds to break it before it throws them off the island |
 | Skyfall | Arrows light up the island the Warden is facing, and six seconds later a rock lands there for 240 damage. Three seconds after that, the island falls for good | The tank picks the island by where they stand. Everyone gathers there to share the damage, and then jumps to the next one. If nobody is there, all four take 80 damage |
 | Fire Breath | Fire comes out of the Ember King's mouth over everything in front of it, for 80 damage, and the ground there burns for 11 seconds | The tank turns it away from the team and raises Bulwark. The boss then reels as after a Slam, and nothing burns. Everyone else gets out of its sight |
 | Meteors | Four small rocks come down around the Ember King. Each does 25 damage to those under it. One that nobody catches does 35 to everyone, and the ground burns there | One player stands under each. The edge of its tiles takes the color of whoever is there |
-| Shockwaves | Two waves run over the ground from the Storm Herald to the edge, for 35 damage each | Everyone jumps when a wave reaches them. It reaches those who are farther away later |
+| Shockwaves | Two waves run over the ground from the Storm Herald to the edge, for 30 damage each | Everyone jumps when a wave reaches them. It reaches those who are farther away later |
 | Gale | A wind blows everyone away from the Storm Herald for 3.5 seconds, while it goes on swiping and throwing | Everyone gets close before it starts and runs toward the boss, or stands behind the tank's Bulwark |
 
 A fallen patch grows back after 20 seconds, or at once under a Mend. All of them come back when a new phase starts and when the pillars rise. What the split or a Skyfall takes is gone for good. A fall costs 30 health.
