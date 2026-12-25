@@ -42,6 +42,7 @@ export class Sky {
   private readonly cloud: ShaderMaterial;
   private readonly star: ShaderMaterial;
   private readonly clouds = new Group();
+  private readonly puffs = { full: cloudShape(2), simple: cloudShape(1) };
 
   constructor(mood: Mood) {
     const random = scatter(11);
@@ -132,7 +133,7 @@ export class Sky {
         }`,
     });
     const LOW = 54;
-    const puffs = new InstancedMesh(cloudShape(), this.cloud, LOW + 14);
+    const puffs = new InstancedMesh(this.puffs.full, this.cloud, LOW + 14);
     for (let i = 0; i < LOW + 14; i++) {
       const isLow = i < LOW;
       const { x, z } = isLow ? around(i, LOW, 150, 430) : around(i - LOW, 14, 170, 460);
@@ -143,6 +144,10 @@ export class Sky {
     }
     this.clouds.add(puffs);
     this.group.add(this.clouds);
+  }
+
+  simplify(isSimple: boolean): void {
+    (this.clouds.children[0] as InstancedMesh).geometry = isSimple ? this.puffs.simple : this.puffs.full;
   }
 
   /** `eye` is where the camera is, as seen from the village. */
@@ -158,7 +163,7 @@ const uniformsOf = (mood: Mood, names: (keyof Mood)[]) =>
   Object.fromEntries(names.map((name) => [name, { value: mood[name] }]));
 
 /** Round lumps that lie next to each other on a flat foot. */
-function cloudShape(): BufferGeometry {
+function cloudShape(detail: number): BufferGeometry {
   const lumps: [x: number, y: number, z: number, size: number][] = [
     [0, 0.1, 0, 0.62],
     [0.7, -0.02, 0.12, 0.44],
@@ -170,7 +175,7 @@ function cloudShape(): BufferGeometry {
   ];
   return mergeGeometries(
     lumps.map(([x, y, z, size]) => {
-      const ball = new IcosahedronGeometry(size, 2).translate(x, y, z);
+      const ball = new IcosahedronGeometry(size, detail).translate(x, y, z);
       const at = ball.getAttribute('position');
       for (let i = 0; i < at.count; i++) if (at.getY(i) < -0.2) at.setY(i, -0.2 + (at.getY(i) + 0.2) * 0.25);
       return ball;

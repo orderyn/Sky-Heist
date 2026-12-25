@@ -57,6 +57,17 @@ export const tuning = {
   /** How far past the edge of a target the aim can be and still hit it. */
   lockOn: 10,
 
+  /** Fingers are less exact than a mouse, so whoever plays on a touchscreen gets some help. */
+  touch: {
+    /** A parry works for this much longer, in seconds. */
+    parryBonus: 0.08,
+    /** This counts instead of the `lockOn` above. */
+    lockOn: 28,
+    /** While they hold the attack button, the view turns to their target at this rate per second. */
+    follow: 2.2,
+    turnPerPixel: 0.34,
+  },
+
   /** The DPS does this much more damage from behind, which is within `arc` of straight behind the target. */
   behind: { bonus: 0.5, arc: 60 },
 

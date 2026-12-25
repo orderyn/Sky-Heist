@@ -171,3 +171,46 @@ describe('two players', () => {
     expect(meet(0).right.position.x).toBe(-1);
   });
 });
+
+describe('help for whoever plays with their fingers', () => {
+  const { lockOn, parryBonus } = tuning.touch;
+
+  it('turns them to what they nearly aim at', () => {
+    const { reach } = tuning.roles.dps;
+    const edge = (Math.asin(tuning.warden.radius / (tuning.warden.radius + reach)) * 180) / Math.PI;
+    for (const [past, target] of [
+      [lockOn - 1, WARDEN],
+      [lockOn + 1, undefined],
+    ] as const) {
+      const duel = new Duel(reach).calm();
+      const [event] = duel.run(1, () => ({ attack: true, aim: direction(180 + edge + past), helped: true }));
+      expect(event).toMatchObject({ type: 'attacked' });
+      expect((event as { target?: number }).target).toBe(target);
+      // Others draw their attack along the way they face.
+      if (target === WARDEN) expect(duel.player.facing.x).toBeCloseTo(-1);
+    }
+  });
+
+  it('gives them longer to parry', () => {
+    const window = steps(tuning.roles.dps.parryWindow + parryBonus);
+    for (const [early, result] of [
+      [window - 1, 'parried'],
+      [window, 'hurt'],
+    ] as const) {
+      const duel = new Duel(1).calm();
+      const swipe = duel.attackIn('swipe', 60);
+      duel.run(60, (i) => ({ parry: i === 59 - early, helped: true }));
+      expect(swipe.result).toBe(result);
+    }
+  });
+
+  it('leaves the circle of a healer where they point', () => {
+    const duel = new Duel(6, 'healer').calm();
+    const aim = direction(150);
+    const [event] = duel.run(1, () => ({ skill: true, aim, aimDistance: 3, helped: true }));
+    const { x, z } = duel.player.position;
+    expect(event).toMatchObject({ type: 'skill' });
+    const { spot } = event as { spot: Point };
+    expect([spot.x, spot.z]).toEqual([expect.closeTo(x + 3 * aim.x), expect.closeTo(z + 3 * aim.z)]);
+  });
+});

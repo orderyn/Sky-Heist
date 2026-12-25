@@ -14,6 +14,9 @@ type Lesson = (typeof LESSONS)[number];
 export interface Hint {
   keys: string[];
   text: string;
+  /** What to use on a touchscreen instead. The first is a button there, and the other only differs for some. */
+  buttons: string[];
+  touchText?: string;
 }
 
 /** After this many parries, nobody needs to be told which button it is. */
@@ -135,24 +138,27 @@ function isUseful(lesson: Lesson, { me, fighting, room, arena, strikes, roams }:
 function hintFor(lesson: Lesson, role: Role): Hint {
   switch (lesson) {
     case 'travel':
-      return { keys: ['1', '2', '3'], text: 'On the map are the bosses. Follow a road to one' };
+      return { keys: ['1', '2', '3'], buttons: [], text: 'On the map are the bosses. Follow a road to one' };
     case 'special': {
       const [first, second] = SPECIALS[role].map((kind) => SPELL_NAMES[kind]);
-      return { keys: [...SPECIAL_KEYS], text: `Your meter is full. Use ${first} or ${second}` };
+      return { keys: [...SPECIAL_KEYS], buttons: ['firstSpecial', 'secondSpecial'], text: `Your meter is full. Use ${first} or ${second}` };
     }
     case 'move':
-      return { keys: ['W', 'A', 'S', 'D'], text: 'Move. The mouse turns the view' };
+      return {
+        ...{ keys: ['W', 'A', 'S', 'D'], text: 'Move. The mouse turns the view' },
+        ...{ buttons: ['stick'], touchText: 'Move with your left thumb. Slide on the right to look around' },
+      };
     case 'attack':
-      return { keys: ['left'], text: TO_ATTACK[role] };
+      return { keys: ['left'], buttons: ['attack'], text: TO_ATTACK[role] };
     case 'dash':
-      return { keys: ['Shift'], text: 'Dash out of danger' };
+      return { keys: ['Shift'], buttons: ['dash'], text: 'Dash out of danger' };
     case 'skill':
-      return { keys: [SKILL_KEYS[0]], text: `${SKILL_NAMES[role][0]}: ${TO_USE_SKILL[role]}` };
+      return { keys: [SKILL_KEYS[0]], buttons: ['skill'], text: `${SKILL_NAMES[role][0]}: ${TO_USE_SKILL[role]}` };
     case 'second':
-      return { keys: [SKILL_KEYS[1]], text: `${SKILL_NAMES[role][1]}: ${TO_USE_SECOND[role]}` };
+      return { keys: [SKILL_KEYS[1]], buttons: ['second'], text: `${SKILL_NAMES[role][1]}: ${TO_USE_SECOND[role]}` };
     case 'jump':
-      return { keys: ['Space'], text: 'Jump over gaps and waves' };
+      return { keys: ['Space'], buttons: ['jump'], text: 'Jump over gaps and waves' };
     case 'ping':
-      return { keys: ['Q'], text: 'Point something out to your team' };
+      return { keys: ['Q'], buttons: ['ping'], text: 'Point something out to your team' };
   }
 }

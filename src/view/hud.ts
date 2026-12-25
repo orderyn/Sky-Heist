@@ -9,11 +9,13 @@ import { middleOf } from '../sim/fight';
 import { fullHealth, roleIn } from '../sim/roles';
 import { hits, type StrikeKind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
+import { device } from '../input/device';
 import { callFor } from './calls';
 import { fillList, find, part, setBar, setIcon, setText } from './dom';
 import { isWorthARing } from './effects';
 import { Hints } from './hints';
 import { SmallMap } from './map';
+import { Pad } from './pad';
 import type { Move } from './moves';
 import { LEAST_LAG, phaseOf } from './results';
 import type { Spot } from './scene';
@@ -37,12 +39,12 @@ import {
 type TagSpot = (at: Place, height?: number) => Spot;
 
 /** The signs for someone who is down and out of view stay this far from the edge of the window, in pixels. */
-const MARGIN = 64;
+const margin = () => (innerHeight < 500 ? 44 : 64);
 /** The health of the Warden, of a pillar and of the hand shows this high above the ground, in metres. */
 const CHEST = 4;
 const ABOVE = { pillar: 4.9, hand: 2.95 };
 /** The callout ends this far from the top of the window, in pixels. */
-const CALLOUT_ENDS = 136;
+const calloutEnds = () => (innerHeight < 500 ? 104 : 136);
 /** The sign of a boss floats this high above its ground, in metres. */
 const OVER_BOSS = 13;
 /** Places with a name that shows when somebody comes there. */
@@ -60,6 +62,9 @@ export class Hud {
   private readonly note = find('note');
   private readonly map = new SmallMap(find<HTMLCanvasElement>('map'));
   private readonly hints = new Hints();
+  private readonly pad = new Pad();
+  /** The buttons on a touchscreen that this player should notice now. */
+  private glows: string[] = [];
   /** Whose name and phases the health bar shows. */
   private boss: Boss | undefined;
   /** The place that the player has been told they are in. */
@@ -152,6 +157,7 @@ export class Hud {
       });
     });
 
+    this.glows = [];
     this.drawStones(session, tagSpot);
     const about = team.filter(({ state }) => state.respawnLeft === 0);
     fillList(find('tags'), about, (tag, figure) => {
@@ -169,6 +175,7 @@ export class Hud {
 
     const call = callFor(session);
     this.drawHint(session, !steady && call?.mood !== 'urgent', elapsed);
+    if (device.byTouch) this.pad.draw(session, this.glows);
     const panel = find('call');
     panel.hidden = !call;
     if (!call) return;
@@ -180,7 +187,9 @@ export class Hud {
   /** Out in the world: the signs of the bosses, the name of the place, and what F does here. */
   private drawJourney(session: Session, tagSpot: TagSpot): void {
     const { roams, place, boss: home, room } = session;
-    const offer = roams ? offerFor(session) : undefined;
+    // There is no Enter key on a touchscreen, so waiting shows a button there.
+    const waits = device.byTouch && session.waitingFor.length > 0;
+    const offer = roams || waits ? offerFor(session) : undefined;
     find('journey').hidden = !offer;
     if (offer) {
       setText(find('journey-title'), offer.title);
@@ -256,7 +265,7 @@ export class Hud {
       setBar(part(sign, 'bar'), health, tuning.warden[kind === 'pillar' ? 'pillars' : 'grasp'].health);
       drawCracks(part(sign, 'cracks'), cracks);
       const spot = tagSpot({ ...middleOf(stone), y: 0 }, growsAt ? 1.6 : ABOVE[kind]);
-      putAbove(sign, spot, CALLOUT_ENDS);
+      putAbove(sign, spot, calloutEnds());
     });
   }
 
@@ -288,7 +297,7 @@ export class Hud {
       const who = seat === me.seat ? 'You' : nameOf(figures.find((one) => one.seat === seat) ?? { name: '', seat });
       setText(sign, `${who}: ${meaningOf(ping, figures, arena.stones.find(({ id }) => id === ping.target))}`);
       sign.classList.toggle('away', !spot.inView);
-      if (spot.inView) sign.style.translate = `calc(${spot.x}px - 50%) max(${CALLOUT_ENDS}px, ${spot.y}px - 100%)`;
+      if (spot.inView) sign.style.translate = `calc(${spot.x}px - 50%) max(${calloutEnds()}px, ${spot.y}px - 100%)`;
       else putAtEdge(sign, spot);
     });
   }
@@ -311,7 +320,8 @@ export class Hud {
     // People take a moment to press after they have read it.
     const isNow = left < 0.16;
     sign.classList.toggle('now', isNow);
-    setText(sign.querySelector('span')!, isNow ? 'Now!' : 'Press when the rings meet');
+    setText(sign.querySelector('span')!, isNow ? 'Now!' : `${device.byTouch ? 'Parry' : 'Press'} when the rings meet`);
+    this.glows.push('parry');
     sign.style.translate = `calc(${spot.x}px - 50%) ${spot.y - 60}px`;
   }
 
@@ -320,10 +330,12 @@ export class Hud {
     const panel = find('hint');
     panel.hidden = !hint;
     if (!hint) return;
-    const isButton = hint.keys[0] === 'left';
+    const { byTouch } = device;
+    if (byTouch) this.glows.push(...hint.buttons);
+    const isButton = !byTouch && hint.keys[0] === 'left';
     panel.querySelector('.mouse')!.toggleAttribute('hidden', !isButton);
-    fillList(find('hint-keys'), isButton ? [] : hint.keys, setText);
-    setText(find('hint-text'), hint.text);
+    fillList(find('hint-keys'), isButton || (byTouch && hint.buttons.length > 0) ? [] : hint.keys, setText);
+    setText(find('hint-text'), (byTouch && hint.touchText) || hint.text);
   }
 
   /** The damage of a Breaker, which everyone on the team should see. */
@@ -391,8 +403,8 @@ function putAtEdge(sign: HTMLElement, spot: Spot): void {
   const [middleX, middleY] = [innerWidth / 2, innerHeight / 2];
   const [across, down] = [spot.x - middleX, spot.y - middleY];
   const fit = Math.min(
-    (middleX - MARGIN) / Math.max(1, Math.abs(across)),
-    (middleY - 2.4 * MARGIN) / Math.max(1, Math.abs(down)),
+    (middleX - margin()) / Math.max(1, Math.abs(across)),
+    (middleY - 2.4 * margin()) / Math.max(1, Math.abs(down)),
   );
   const [x, y] = [middleX + across * fit, middleY + down * fit];
   sign.style.translate = `calc(${x}px - 50%) calc(${y}px - 50%)`;
@@ -466,5 +478,5 @@ function steadyNote({ standing, room, player, me, team, fighting, waitingFor, ro
   if (helped) return `Getting ${mention(helped)} back up`;
   // Out in the world, the sign at the top says so.
   if (waitingFor.length === 0 || roams) return '';
-  return `Waiting for ${namesOf(waitingFor)}\nPress Enter to start without them`;
+  return device.byTouch ? '' : `Waiting for ${namesOf(waitingFor)}\nPress Enter to start without them`;
 }

@@ -63,14 +63,14 @@ function puff(shape: BufferGeometry, middle: Vector3, low: number, high: number)
 }
 
 /** Trees are 1 m tall here, and each is scaled to its own height. */
-function leafTree(seed: number): BufferGeometry {
+function leafTree(seed: number, isSimple = false): BufferGeometry {
   const random = scatter(seed);
   const shape = new Sculpture()
     .add(new CylinderGeometry(0.028, 0.05, 0.5, 6), DARK_WOOD, { at: [0, 0.22, 0], shade: 0.2 })
     .add(new CylinderGeometry(0.012, 0.022, 0.26, 5), DARK_WOOD, { at: [0.07, 0.45, 0.02], turn: [0, 0, -38] })
     .add(new CylinderGeometry(0.012, 0.022, 0.24, 5), DARK_WOOD, { at: [-0.06, 0.42, -0.03], turn: [20, 0, 36] });
   const blob = (x: number, y: number, z: number, size: number) =>
-    shape.add(new IcosahedronGeometry(size, size > 0.2 ? 2 : 1), 0xffffff, { at: [x, y, z], scale: [1, 0.86, 1], smooth: true, rough: 0.012 });
+    shape.add(new IcosahedronGeometry(size, (size > 0.2 ? 2 : 1) - Number(isSimple)), 0xffffff, { at: [x, y, z], scale: [1, 0.86, 1], smooth: true, rough: 0.012 });
   blob(0, 0.68, 0, 0.25);
   for (let i = 0; i < 6; i++) {
     const angle = (i / 6) * Math.PI * 2 + random();
@@ -80,14 +80,14 @@ function leafTree(seed: number): BufferGeometry {
   return puff(plain(shape), new Vector3(0, 0.6, 0), 0.4, 0.95);
 }
 
-function pineTree(seed: number): BufferGeometry {
+function pineTree(seed: number, isSimple = false): BufferGeometry {
   const random = scatter(seed);
   const shape = new Sculpture().add(new CylinderGeometry(0.018, 0.035, 0.3, 6), DARK_WOOD, { at: [0, 0.12, 0] });
-  const LAYERS = 6;
+  const LAYERS = isSimple ? 4 : 6;
   for (let i = 0; i < LAYERS; i++) {
     const portion = i / (LAYERS - 1);
     const wide = mix(0.235, 0.075, portion);
-    shape.add(new ConeGeometry(wide, mix(0.26, 0.2, portion), 9, 1), 0xffffff, {
+    shape.add(new ConeGeometry(wide, mix(isSimple ? 0.34 : 0.26, 0.2, portion), isSimple ? 6 : 9, 1), 0xffffff, {
       at: [(random() - 0.5) * 0.012, mix(0.27, 0.9, portion), 0],
       turn: [(random() - 0.5) * 5, random() * 60, 0],
       rough: 0.012,
@@ -305,6 +305,7 @@ export class Things {
   private readonly sails: Mesh;
   private readonly bridges = new Map<Boss, Mesh>();
   private readonly time = { value: 0 };
+  private readonly trees: { mesh: InstancedMesh; shape: BufferGeometry; simple: BufferGeometry }[] = [];
 
   constructor() {
     const solid = new MeshLambertMaterial({ vertexColors: true });
@@ -312,7 +313,8 @@ export class Things {
     const of = (kind: ThingKind) => THINGS.filter((thing) => thing.kind === kind);
 
     const greens = { leaf: [0x64b83c, 0x4ea336, 0x86c443, 0x3f9440], pine: [0x2f7a45, 0x276b41, 0x3d8a4a, 0x2b6f52] };
-    for (const [kind, shapes] of [['leaf', [leafTree(3), leafTree(8)]], ['pine', [pineTree(5), pineTree(9)]]] as const) {
+    for (const [kind, make, seeds] of [['leaf', leafTree, [3, 8]], ['pine', pineTree, [5, 9]]] as const) {
+      const shapes = seeds.map((seed) => ({ shape: make(seed), simple: make(seed, true) }));
       const squares = new Map<string, Thing[]>();
       for (const [i, tree] of of(kind).entries()) {
         const key = `${Math.floor(tree.x / SQUARE)},${Math.floor(tree.z / SQUARE)},${i % 2}`;
@@ -321,7 +323,8 @@ export class Things {
       for (const [key, trees] of squares) {
         const size = ({ height, look }: Thing) => new Vector3(height * (0.88 + 0.24 * look), height, height * (0.88 + 0.24 * look));
         const paint = ({ look }: Thing) => greens[kind][Math.floor(look * 97) % 4]!;
-        this.put(shapes[key.endsWith('1') ? 1 : 0]!, leaves, trees, size, paint);
+        const { shape, simple } = shapes[key.endsWith('1') ? 1 : 0]!;
+        this.trees.push({ mesh: this.put(shape, leaves, trees, size, paint)!, shape, simple });
       }
     }
     const roofs = [0xc4492f, 0xb35a2c, 0x9e3f3a].map(house);
@@ -366,6 +369,10 @@ export class Things {
     }
   }
 
+  simplify(isSimple: boolean): void {
+    for (const { mesh, shape, simple } of this.trees) mesh.geometry = isSimple ? simple : shape;
+  }
+
   /** There is no bridge to a boss who is `fought`. */
   draw(fought: Boss | undefined, elapsed: number): void {
     this.time.value += elapsed;
@@ -374,8 +381,8 @@ export class Things {
   }
 
   /** Draws all of these with one shape. */
-  private put(shape: BufferGeometry, material: Material, things: Thing[], sizeOf: (thing: Thing) => Vector3, colorOf?: (thing: Thing) => number): void {
-    if (things.length === 0) return;
+  private put(shape: BufferGeometry, material: Material, things: Thing[], sizeOf: (thing: Thing) => Vector3, colorOf?: (thing: Thing) => number): InstancedMesh | undefined {
+    if (things.length === 0) return undefined;
     const mesh = new InstancedMesh(shape, material, things.length);
     for (const [index, thing] of things.entries()) {
       const turn = new Quaternion().setFromAxisAngle(UP, -thing.turn);
@@ -385,6 +392,7 @@ export class Things {
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
     this.group.add(mesh);
+    return mesh;
   }
 
   /** Leaves sway, and make room where they are right in front of the camera. The color of each tree is only for its leaves. */

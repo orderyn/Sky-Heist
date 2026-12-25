@@ -119,7 +119,9 @@ export class Ground {
   private readonly looks: Look[];
   private readonly tops: InstancedMesh;
   private readonly earth: InstancedMesh;
-  /** The grass shares its places and colors with the tops. */
+  /** Everything that grows on the tiles. The grass shares its places and colors with the tops. */
+  private readonly plants: InstancedMesh[];
+  private readonly grass: InstancedMesh;
   private readonly decor: InstancedMesh[];
   private readonly wind = { value: 0 };
   /** Grow over the red tiles, and cover them at the moment of the hit. */
@@ -174,9 +176,11 @@ export class Ground {
     grass.instanceMatrix = this.tops.instanceMatrix;
     grass.instanceColor = this.tops.instanceColor;
     this.decor = decor.map((shape, kind) => copies(shape, painted, Array.from({ length: used[kind]! }, () => inPlace)));
-    for (const mesh of [this.tops, grass, ...this.decor]) mesh.receiveShadow = true;
-    for (const mesh of [this.tops, this.earth, grass, ...this.decor]) mesh.frustumCulled = false;
-    this.group.add(grass, ...this.decor);
+    this.grass = grass;
+    this.plants = [grass, ...this.decor];
+    for (const mesh of [this.tops, ...this.plants]) mesh.receiveShadow = true;
+    for (const mesh of [this.tops, this.earth, ...this.plants]) mesh.frustumCulled = false;
+    this.group.add(...this.plants);
 
     this.fills = copies(
       new CircleGeometry(CORNER * 0.965, 6, Math.PI / 6).rotateX(-Math.PI / 2),
@@ -214,6 +218,18 @@ export class Ground {
     const middle = new Mesh(middleShape(WORN, EARTH[1]!), painted);
     middle.receiveShadow = true;
     this.group.add(middle);
+  }
+
+  /** Leaves out some of the blades. */
+  simplify(isSimple: boolean): void {
+    const { index, attributes } = this.grass.geometry;
+    const all = (index ?? attributes.position!).count;
+    this.grass.geometry.setDrawRange(0, isSimple ? Math.floor(all / 6) * 3 : Infinity);
+  }
+
+  /** From far away, nobody sees what grows there. */
+  showPlants(shown: boolean): void {
+    for (const mesh of this.plants) mesh.visible = shown;
   }
 
   draw({ strikes, arena, me, team, boss }: Pick<Picture, 'strikes' | 'arena' | 'me' | 'team' | 'boss'>, elapsed: number): void {

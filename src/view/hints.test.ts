@@ -69,6 +69,22 @@ describe('hints for a new player', () => {
     expect(wait(new Hints(), 2, situation(DPS, { arena: ground({ holes: [hole] }) }))).toBe('Space');
   });
 
+  it('name something to touch for every key', () => {
+    const lessons = ['move', 'travel', 'special', 'attack', 'dash', 'skill', 'second', 'jump', 'ping'];
+    for (const lesson of lessons.filter((one) => one !== 'travel')) {
+      kept.set('learned', lessons.filter((one) => one !== lesson).join(' '));
+      const me = figure(DPS, HERE);
+      me.state.charge = lesson === 'special' ? 1 : 0;
+      const members = [{}, {}] as never;
+      const now = situation(DPS, { me, arena: ground({ holes: [hole] }), room: { members } as never });
+      const hints = new Hints();
+      wait(hints, 1.5, now);
+      const hint = hints.update(now, true, 0.1);
+      expect(hint?.buttons.length, lesson).toBeGreaterThan(0);
+      expect(hint?.touchText ?? hint?.text).not.toMatch(/mouse|press/i);
+    }
+  });
+
   it('say which button parries for the first three parries', () => {
     const hints = new Hints();
     for (let i = 0; i < 2; i++) hints.react(parried);

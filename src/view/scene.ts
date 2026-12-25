@@ -2,12 +2,15 @@ import {
   Color,
   DirectionalLight,
   Fog,
+  Frustum,
   Group,
   HemisphereLight,
   Line3,
+  Matrix4,
   PCFShadowMap,
   PerspectiveCamera,
   Scene,
+  Sphere,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -121,6 +124,8 @@ export interface View {
   way: Way | undefined;
   /** What people's feet did since the last frame. */
   moves: Move[];
+  /** Whether they play on a touchscreen, where a parry works for longer. */
+  byTouch: boolean;
 }
 
 /** A place in the window, in pixels. */
@@ -134,6 +139,8 @@ export interface Spot {
 const REALM = 62;
 /** Around the arena of a boss who is this far away, there is nothing to see of the ground. */
 const TOO_FAR = 260;
+/** And from this far away, nothing to see of what grows on it. */
+const PLANTS = 110;
 /** Shadows fall this far around the player, and around the middle of a fight. */
 const SHADOWS = 24;
 
@@ -256,6 +263,17 @@ export class SceneView {
     // A special skill must not make the picture stop while its shaders are built.
     if (this.renderer.extensions.has('KHR_parallel_shader_compile')) void this.renderer.compileAsync(this.scene, this.camera);
     else this.renderer.compile(this.scene, this.camera);
+  }
+
+  /** Draws less of what is only there for the look, for phones and slow computers. */
+  simplify(isSimple: boolean): void {
+    for (const part of [this.sky, this.land, this.things, this.spectacle, ...[...this.lairs.values()].map(({ ground }) => ground)]) part.simplify(isSimple);
+    const { shadow } = this.sun;
+    shadow.mapSize.setScalar(isSimple ? 1024 : 2048);
+    shadow.normalBias = isSimple ? 0.07 : 0.04;
+    // It is made again in the new size.
+    shadow.map?.dispose();
+    shadow.map = null;
   }
 
   private get giant(): Giant {
@@ -588,7 +606,7 @@ export class SceneView {
   }
 
   /** Draws one frame. */
-  draw(picture: Picture, { look, menuWidth, spot, way, moves }: View, elapsed: number): void {
+  draw(picture: Picture, { look, menuWidth, spot, way, moves, byTouch }: View, elapsed: number): void {
     this.picture = picture;
     this.meet(picture);
     const { me, team, attacks, circles, arena, changesUntil, strikes } = picture;
@@ -612,7 +630,7 @@ export class SceneView {
       if (figure) hero.pose(figure, figure === me ? undefined : sight, elapsed);
     }
     const mine = me.health > 0 ? attacks.filter(({ target }) => target === me.seat) : [];
-    this.warnings.draw(mine, me, arena);
+    this.warnings.draw(mine, me, arena, byTouch);
     this.circles.draw(circles, me.time);
     this.preview.draw(spot);
     this.revivals.draw([me, ...team]);
@@ -659,11 +677,16 @@ export class SceneView {
   private drawLairs(picture: Picture, elapsed: number): void {
     const { me, place, roams } = picture;
     const { aura } = this.moods.now;
+    const { projectionMatrix, matrixWorldInverse } = this.camera;
+    const seen = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(projectionMatrix, matrixWorldInverse));
     for (const [boss, { group, ground, giant }] of this.lairs) {
       const isRival = boss === this.boss;
       const [x, z] = [place.x - SITES[boss].x, place.z - SITES[boss].z];
       const far = Math.hypot(x, z);
-      ground.group.visible = isRival || far < TOO_FAR;
+      // The camera was there a frame ago, so there is some room around each island.
+      const isSeen = far < REALM || seen.intersectsSphere(new Sphere(group.position, REALM));
+      ground.group.visible = isSeen && (isRival || far < TOO_FAR);
+      ground.showPlants(far < PLANTS);
       if (isRival && (!roams || picture.beaten)) {
         ground.draw(picture, elapsed);
         giant.pose(picture, this.follow.sight, aura, elapsed);

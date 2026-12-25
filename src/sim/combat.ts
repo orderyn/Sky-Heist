@@ -85,12 +85,34 @@ const LATE = steps(0.3);
 /** Someone who comes back stays at least this far from the others, in metres. */
 const ROOM = 1.5;
 
+/** How long a parry works after the button press, in seconds. */
+export const parryWindowOf = (role: Role, helped = false) =>
+  tuning.roles[role].parryWindow + (helped ? tuning.touch.parryBonus : 0);
+
+/** Straight at whatever somebody on a touchscreen nearly aims at, or nothing if that is nothing. */
+export function helpedAim(from: Point, aim: Point, role: Role, arena: Arena, shielded: boolean): Point | undefined {
+  const { lockOn } = tuning.touch;
+  // What they can reach comes first.
+  const [target] = [tuning.roles[role].reach, Infinity].flatMap((reach) => targetsAhead(from, aim, reach, arena, shielded, lockOn));
+  if (target === undefined) return undefined;
+  const stone = arena.stones.find(({ id }) => id === target);
+  const at = stone ? gridToWorld(stone.q, stone.r) : { x: 0, z: 0 };
+  const far = Math.hypot(at.x - from.x, at.z - from.z);
+  return far > 0 ? { x: (at.x - from.x) / far, z: (at.z - from.z) / far } : undefined;
+}
+
+/** A healer's circle goes where they really point, which `spotOf` helps with. */
+function withHelp({ role, position }: Player, asked: Actions, { arena, shielded, fighting }: Surroundings): Actions {
+  if (!asked.helped || !fighting || (role === 'healer' && asked.skill)) return asked;
+  return { ...asked, aim: helpedAim(position, asked.aim, role, arena, shielded) ?? asked.aim };
+}
+
 /**
  * Advances one player by one step. Their own computer runs this, so lag cannot
  * turn a well-timed parry into a hit.
  */
 export function stepPlayer(player: Player, asked: Actions, around: Surroundings): PlayerEvent[] {
-  const { parryWindow } = tuning.roles[player.role];
+  const parryWindow = parryWindowOf(player.role, asked.helped);
   player.skillCooldown = countDown(player.skillCooldown);
   player.secondCooldown = countDown(player.secondCooldown);
   if (player.respawnLeft > 0) {
@@ -111,7 +133,7 @@ export function stepPlayer(player: Player, asked: Actions, around: Surroundings)
   }
   player.castLeft = countDown(player.castLeft);
   const able = isFree(player) && player.stuckLeft === 0;
-  const actions = able ? asked : standStill(asked.aim);
+  const actions = able ? withHelp(player, asked, around) : standStill(asked.aim);
   player.stuckLeft = countDown(player.stuckLeft);
   player.sinceHurt += 1;
 
@@ -246,7 +268,7 @@ function strike(player: Player, actions: Actions, around: Surroundings): PlayerE
  */
 export function spotOf(
   from: Point,
-  { aim, aimDistance }: Actions,
+  { aim, aimDistance, helped }: Actions,
   teammates: { position: Point }[],
   holes: Hole[] = [],
 ): Point {
@@ -263,7 +285,7 @@ export function spotOf(
     const away = { x: position.x - from.x, z: position.z - from.z };
     const far = Math.hypot(away.x, away.z);
     const off = Math.acos(Math.min(1, (away.x * aim.x + away.z * aim.z) / far));
-    const isAimedAt = off <= radians(tuning.lockOn) && far <= reach;
+    const isAimedAt = off <= radians(helped ? tuning.touch.lockOn : tuning.lockOn) && far <= reach;
     const isNear = apart(position, pointedAt) <= radius || aimDistance >= reach;
     return isAimedAt && isNear ? [{ position, off }] : [];
   });

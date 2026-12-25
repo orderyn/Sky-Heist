@@ -277,13 +277,15 @@ function flowerShape(): BufferGeometry {
   return shape;
 }
 
-const GRASS = { count: 26000, across: 62 };
-const FLOWERS = { count: 4200, across: 76 };
+/** `few` is for a simpler picture. */
+const GRASS = { count: 26000, few: 10000, across: 62 };
+const FLOWERS = { count: 4200, few: 2000, across: 76 };
 
 /** The land between the arenas, without what stands on it. It is in the world's own coordinates. */
 export class Land {
   readonly group = new Group();
   private readonly time = { value: 0 };
+  private readonly fields: { shape: InstancedBufferGeometry; count: number; few: number }[] = [];
   /** Where the grass grows around. */
   private readonly eye = { value: [0, 0] };
 
@@ -294,14 +296,21 @@ export class Land {
     const cliff = new Mesh(cliffShape(), new MeshLambertMaterial({ vertexColors: true }));
     const water = new Mesh(waterShape(), this.waterPaint(maps));
     water.renderOrder = 1;
-    const grass = new Mesh(field(GRASS.count, GRASS.across, tuftShape(6, 0.42), 61), this.fieldPaint(maps, GRASS.across, false));
-    const flowers = new Mesh(field(FLOWERS.count, FLOWERS.across, flowerShape(), 67), this.fieldPaint(maps, FLOWERS.across, true));
+    const tufts = field(GRASS.count, GRASS.across, tuftShape(6, 0.42), 61);
+    const blossoms = field(FLOWERS.count, FLOWERS.across, flowerShape(), 67);
+    this.fields.push({ shape: tufts, ...GRASS }, { shape: blossoms, ...FLOWERS });
+    const grass = new Mesh(tufts, this.fieldPaint(maps, GRASS.across, false));
+    const flowers = new Mesh(blossoms, this.fieldPaint(maps, FLOWERS.across, true));
     for (const mesh of [grass, flowers]) {
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
     }
     this.group.add(top, cliff, water, grass, flowers);
     for (const mesh of this.group.children as Object3D[]) mesh.matrixAutoUpdate = false;
+  }
+
+  simplify(isSimple: boolean): void {
+    for (const { shape, count, few } of this.fields) shape.instanceCount = isSimple ? few : count;
   }
 
   /** `eye` is where the player is in the world. */

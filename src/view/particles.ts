@@ -43,6 +43,8 @@ export class Particles {
   private readonly time = { value: 0 };
   private readonly scale = { value: 1 };
   private next = 0;
+  /** How much of everything to show, for a simpler picture. */
+  portion = 1;
 
   /** Those that `glow` add their light to what is behind them. The others look like dust in the light of `haze`. */
   constructor(
@@ -114,6 +116,8 @@ export class Particles {
 
   add({ at, count, color, spread = 0, push, scatter = 0, size, life, gravity = 0, drag = 0, alpha = 1 }: Puff): void {
     const { array } = this.rows;
+    // A single one is a flash, which is always there.
+    if (count > 1) count = Math.ceil(count * this.portion);
     const paint = new Color(color);
     const way = new Vector3();
     for (let i = 0; i < count; i++) {

@@ -53,6 +53,10 @@ export class Spectacle {
     this.group.add(this.dust.points, this.glow.points);
   }
 
+  simplify(isSimple: boolean): void {
+    this.glow.portion = this.dust.portion = isSimple ? 0.5 : 1;
+  }
+
   update(scale: number, elapsed: number): void {
     this.glow.update(scale, elapsed);
     this.dust.update(scale, elapsed);

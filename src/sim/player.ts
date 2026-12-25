@@ -20,6 +20,8 @@ export interface Actions {
   parry: boolean;
   jump: boolean;
   dash: boolean;
+  /** They play with their fingers, which are less exact than a mouse, so aiming and parrying is easier for them. */
+  helped?: boolean;
 }
 
 /**

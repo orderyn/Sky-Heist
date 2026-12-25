@@ -1,6 +1,7 @@
 import { clamp01, mixAngle, type Place } from '../math';
 import { createArena, type Point, startingPlace, type Stone } from '../sim/arena';
 import {
+  helpedAim,
   paceOf,
   type PlayerEvent,
   secondTargets,
@@ -357,6 +358,13 @@ export class Session {
     const isReady = player.role === 'healer' && player.skillCooldown === 0 && isFree(player);
     if (!fighting || !isReady) return undefined;
     return spotOf(player.position, actions, this.standingTeammates(), this.arena.holes);
+  }
+
+  /** Where the target is that this player aims at, or nearly does. */
+  targetAhead({ aim }: Actions): Point | undefined {
+    const { player, fighting, arena, isShielded } = this;
+    if (!fighting || !isFree(player)) return undefined;
+    return helpedAim(player.position, aim, player.role, arena, isShielded);
   }
 
   /** Points something out to the team: whatever the player aims at. */

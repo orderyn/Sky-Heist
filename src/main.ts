@@ -1,11 +1,14 @@
 import { Controls } from './input/controls';
+import { device, fillScreen, isPhone, watchDevice } from './input/device';
 import { capturePointer } from './input/pointer';
+import { onTap, TouchPad } from './input/touch';
 import { type Line, LocalLine, SlowLine } from './online/line';
 import { findRoute, forgetRoom, isInvited } from './online/route';
 import { type Destination, Session } from './online/session';
 import { BOSSES } from './sim/bosses';
 import { ROLES } from './sim/roles';
 import { Sound } from './sound/sound';
+import { tuning } from './tuning';
 import { wayOut } from './view/danger';
 import { find, recall, remember, store } from './view/dom';
 import { Hud } from './view/hud';
@@ -18,6 +21,7 @@ const RESULTS_AFTER = { won: 3, lost: 1.5 };
 /** For trying out the game on a slow connection, in ms there and back. */
 const TEST_LAG = 150;
 
+watchDevice();
 const canvas = find<HTMLCanvasElement>('game');
 const lagSwitch = find<HTMLInputElement>('lag');
 const scene = openView();
@@ -25,6 +29,7 @@ const hud = new Hud();
 const sound = new Sound();
 const moves = new Moves();
 const controls = new Controls();
+const touchPad = new TouchPad(find('touch'), find('stick'), controls);
 const screens = new Screens(mainAction, otherAction, pickRole, pickPlace);
 const tagSpot: SceneView['tagSpot'] = (at, height) => scene.tagSpot(at, height);
 
@@ -140,7 +145,8 @@ async function meetFriends(): Promise<void> {
 async function play(): Promise<void> {
   const { session } = now;
   // Without the capture the game still works, but the mouse can run out of room.
-  const captured = await capturePointer(canvas);
+  const captured = device.byTouch || (await capturePointer(canvas));
+  if (device.byTouch) void fillScreen();
   if (now.session !== session) {
     document.exitPointerLock();
     return;
@@ -170,6 +176,7 @@ function openMenu(screen: ScreenName): void {
   playing = false;
   now.session.away = true;
   controls.listen(false);
+  touchPad.reset();
   if (document.pointerLockElement) document.exitPointerLock();
   screens.show(screen);
 }
@@ -178,6 +185,10 @@ const pause = () => openMenu(now.withFriends ? 'team' : 'paused');
 
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement) pause();
+});
+// The Back button of an Android phone only leaves the full screen at first.
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && device.byTouch) pause();
 });
 addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => {
@@ -193,14 +204,26 @@ addEventListener('keydown', ({ code, repeat }) => {
   if (code === 'KeyF' && playing && !repeat && now.session.roams) answer();
   if (code === 'KeyQ' && playing && !repeat) now.session.pointOut(controls.read());
 });
+onTap(find('open-menu'), pause);
+onTap(find('ping'), () => now.session.pointOut(controls.read()));
+onTap(find('journey'), answer);
 // A link to another room only changes the end of the address, which loads nothing by itself.
 addEventListener('hashchange', () => {
   if (isInvited()) location.reload();
 });
 
+const simple = find<HTMLInputElement>('simple');
+simple.checked = (recall('simple') ?? (isPhone ? 'yes' : 'no')) === 'yes';
+const applySimple = () => scene.simplify(simple.checked);
+simple.addEventListener('change', () => {
+  store('simple', simple.checked ? 'yes' : 'no');
+  applySimple();
+});
+applySimple();
+
 const speed = find<HTMLInputElement>('mouse-speed');
 // Each whole number on the slider doubles the speed, so both ends are equally fine to adjust.
-const applySpeed = () => (controls.mouseSpeed = 2 ** speed.valueAsNumber);
+const applySpeed = () => (controls.speed = 2 ** speed.valueAsNumber);
 remember(speed);
 speed.addEventListener('input', applySpeed);
 applySpeed();
@@ -228,7 +251,8 @@ for (const slider of [volume, musicVolume]) {
 volume.addEventListener('change', () => sound.play('notice'));
 applyVolumes();
 
-for (const press of ['pointerdown', 'keydown']) addEventListener(press, () => sound.start(), true);
+// On a touchscreen, a browser only allows sound once the finger is up again.
+for (const press of ['pointerdown', 'pointerup', 'click', 'keydown']) addEventListener(press, () => sound.start(), true);
 addEventListener('click', ({ target }) => {
   if (target instanceof Element && target.closest('button')) sound.play('click');
 });
@@ -264,6 +288,11 @@ function frame(time: number): void {
     const { x, z } = session.me.at;
     controls.easeTo({ x: -x, z: -z }, elapsed);
   }
+  // Two thumbs cannot run, attack and keep looking at the boss all at once.
+  if (device.byTouch && playing && controls.isAttacking && !touchPad.isTurning) {
+    const target = session.targetAhead(controls.read());
+    if (target) controls.easeTo(target, elapsed, tuning.touch.follow);
+  }
   const spot = playing ? session.circleSpot(controls.read()) : undefined;
   const steps = moves.look([session.me, ...session.team], elapsed);
   for (const move of steps) {
@@ -271,7 +300,7 @@ function frame(time: number): void {
     if (move.figure === session.me) hud.move(move);
   }
   const way = playing ? wayOut(session) : undefined;
-  const view = { look: controls.look, menuWidth: screens.width, spot, way, moves: steps };
+  const view = { look: controls.look, menuWidth: screens.width, spot, way, moves: steps, byTouch: device.byTouch };
   scene.draw(session, view, elapsed);
   sound.update(session, { look: controls.look, way, playing }, elapsed);
   hud.show(playing);

@@ -18,7 +18,7 @@ import {
 import { clamp01, mix, type Place, slowDown, turnBetween } from '../math';
 import type { Figure } from '../online/teammate';
 import { type Arena, gridToWorld, type Point, stoneRadius } from '../sim/arena';
-import { canParry } from '../sim/combat';
+import { canParry, parryWindowOf } from '../sim/combat';
 import type { Circle } from '../sim/fight';
 import { roleIn } from '../sim/roles';
 import { type Attack, hits, type Strike, type StrikeKind, waveAt } from '../sim/warden';
@@ -86,10 +86,10 @@ export class Warnings {
   }
 
   /** `attacks` are the ones on this player. */
-  draw(attacks: Attack[], { at, time, seat }: Figure, arena: Arena): void {
+  draw(attacks: Attack[], { at, time, seat }: Figure, arena: Arena, helped: boolean): void {
     const { warning } = tuning.warden;
     const { cue } = tuning.parry;
-    const { parryWindow } = tuning.roles[roleIn(seat)];
+    const parryWindow = parryWindowOf(roleIn(seat), helped);
     const coming = attacks
       .filter(({ result, landsAt }) => !result && landsAt - time <= steps(warning))
       .filter((attack) => isWorthARing(attack, at, arena))

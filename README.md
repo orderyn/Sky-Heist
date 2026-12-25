@@ -1,6 +1,6 @@
 # Sky Warden
 
-Boss fights in a small open world in the sky, for four players online with mouse and keyboard. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
+Boss fights in a small open world in the sky, for four players online, on computers, phones and tablets. A tank, a DPS, a sub-DPS and a healer bring down stone giants that break the ground apart as they fight.
 
 The world has a village, a mill, a castle, a temple, woods, a lake and a river. Roads lead from the village to three bridges, and across each one waits a boss with three phases, its own big attacks and its own look, sound and music. A win takes about two minutes against the first boss and up to five against the last. The numbers behind it were set with computer-steered teams, so expect to adjust some of them in `src/tuning.ts` once real teams have played.
 
@@ -125,9 +125,31 @@ The files in `dist` also work as a Claude artifact that declares the `room` capa
 
 A gold ring closes on you before every hit that you can parry. Press the right button when it meets the small ring at your feet. A parried hit does no damage, and a parried rock flies back at the Warden. A parry that stops nothing leaves you stuck for half a second.
 
+### On a phone or tablet
+
+Open the same address in the phone's browser and hold it sideways. Players on phones and on computers can be in one team.
+
+| Action | Control |
+| --- | --- |
+| Move | Left thumb, anywhere on the left |
+| Look and aim | Slide on the right, also from a button you are holding |
+| Attack | Hold the big button. The view then turns to your target by itself |
+| Parry, jump, dash, skills | Their own buttons around it |
+| Special skills | The two wide buttons, which fill up like the meter |
+| Challenge a boss, or go along with a friend | Tap the sign at the top |
+| Point something out, or open the menu | The two buttons beside the small map |
+
+Fingers are less exact than a mouse, so whoever plays with them gets some help: a parry works for 0.08 seconds longer, and attacks lock on to a target up to 28 degrees away instead of 10. Both numbers are in `src/tuning.ts` under `touch`.
+
+Android phones switch to full screen. Safari on an iPhone does not let a page do that, but a page added to the Home Screen opens without the bars.
+
+Phones start with a simpler picture that has less grass, plainer trees and clouds, softer shadows and fewer sparks. A switch in the menu turns it on or off on any device.
+
+### In a fight
+
 Q marks whatever you aim at for the whole team for five seconds: the Warden, a pillar, the hand, a teammate or a spot on the ground. The small map shows the ground from above, always turned the way you look.
 
-New players see the keys one at a time until they have used each of them, and which button to press at the end of a gold ring until they have parried three times. Whenever you stand in the wrong place, an alarm sounds and arrows at your feet lead the way out. The menu has sliders for the sound, the music and the speed of the mouse.
+New players see the keys one at a time until they have used each of them, and which button to press at the end of a gold ring until they have parried three times. Whenever you stand in the wrong place, an alarm sounds and arrows at your feet lead the way out. The menu has sliders for the sound, the music and how fast the view turns.
 
 ## How it stays fair with lag
 
@@ -142,7 +164,7 @@ The start menu has a switch that adds 150 ms of lag, to try this out alone.
 - `src/sim/world.ts` is the open world: the shape of the land, the roads, and where every house and tree is.
 - `src/online` holds the room that a team shares, and each player's side of it. `line.ts`, `socket-line.ts` and `page-line.ts` are the ways to reach a room: in the same page, on a server, or on a Claude page.
 - `server` serves the game and runs the rooms.
-- `src/input` turns the mouse and keyboard into actions.
+- `src/input` turns the mouse, the keyboard and touches into actions.
 - `src/view` draws the game and its menus. It reads the game state and never changes it. The special skills are in `specials.ts`, made of the parts in `spell-parts.ts`.
 - `src/sound` makes every sound and plays the music. Both are made while the game runs, so there are no sound files.
 

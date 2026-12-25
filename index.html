@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Sky Warden</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
@@ -47,6 +50,19 @@
 
     <div id="hud" hidden>
       <div id="hurt"></div>
+      <div id="touch">
+        <div id="stick"><i></i></div>
+        <div id="pad">
+          <div data-button="attack" role="button" aria-label="Attack"><svg id="pad-attack"><use /></svg></div>
+          <div data-button="parry" role="button"><span>Parry</span></div>
+          <div data-button="dash" role="button"><span>Dash</span><b></b></div>
+          <div data-button="jump" role="button"><span>Jump</span></div>
+          <div data-button="skill" role="button"><span></span><b></b></div>
+          <div data-button="second" role="button"><span></span><b></b></div>
+          <div data-button="firstSpecial" role="button"><span></span></div>
+          <div data-button="secondSpecial" role="button"><span></span></div>
+        </div>
+      </div>
       <div id="stones">
         <template>
           <div>
@@ -76,7 +92,7 @@
       </div>
       <p id="journey" class="panel" hidden>
         <span id="journey-title"></span>
-        <strong><kbd>F</kbd> <span id="journey-job"></span></strong>
+        <strong><kbd class="by-mouse">F</kbd> <span id="journey-job"></span></strong>
       </p>
       <div id="warden">
         <span id="warden-name"></span>
@@ -114,8 +130,17 @@
         <canvas id="map"></canvas>
         <p id="hud-lag" hidden></p>
       </div>
+      <div id="tools">
+        <button id="open-menu" type="button" class="plain" aria-label="Menu">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <button id="ping" type="button" class="plain" aria-label="Point something out">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" /><path d="M12 2v6M12 16v6M2 12h6M16 12h6" /></svg>
+        </button>
+      </div>
+      <p id="turn-phone" class="panel">Turn your phone sideways to see more.</p>
       <p id="parry-sign" hidden>
-        <svg class="mouse"><use href="#right" /></svg> <span></span>
+        <svg class="mouse by-mouse"><use href="#right" /></svg> <span></span>
       </p>
       <p id="hint" class="panel" hidden>
         <span id="hint-keys"><template><kbd></kbd></template></span>
@@ -162,7 +187,6 @@
     <main id="screen">
       <h1 id="title"></h1>
       <p id="summary"></p>
-      <p id="needs-mouse">This game needs a mouse and keyboard, so open it on a computer.</p>
 
       <div id="middle">
         <section id="gathering" hidden>
@@ -220,8 +244,9 @@
             <section>
               <h2>Gold ring means parry</h2>
               <p>
-                Press the <strong>right mouse button</strong> when it meets the small ring at your
-                feet. Miss, and you are stuck for half a second.
+                Press <strong class="by-mouse">the right mouse button</strong
+                ><strong class="by-touch">Parry</strong> when it meets the small ring at your feet. Miss,
+                and you are stuck for half a second.
               </p>
             </section>
             <section>
@@ -253,7 +278,19 @@
             </section>
           </div>
           <div>
-            <dl>
+            <dl class="by-touch">
+              <dt>Move</dt>
+              <dd>Left thumb, anywhere on the left</dd>
+              <dt>Look and aim</dt>
+              <dd>Slide on the right, also from a button</dd>
+              <dt>Attack</dt>
+              <dd>Hold the big button. The view turns to your target.</dd>
+              <dt>Special skills</dt>
+              <dd>The two wide buttons, when they are full</dd>
+              <dt>Challenge a boss</dt>
+              <dd>Walk up to it and tap the sign at the top</dd>
+            </dl>
+            <dl class="by-mouse">
               <dt>Look and aim</dt>
               <dd>Mouse</dd>
               <dt>Attack</dt>
@@ -280,7 +317,7 @@
               <dd><kbd>M</kbd></dd>
             </dl>
             <label class="field">
-              Mouse speed
+              Turning speed
               <input id="mouse-speed" type="range" min="-2" max="2" step="0.1" value="0" />
             </label>
             <label class="field">
@@ -291,8 +328,15 @@
               Music
               <input id="music" type="range" min="0" max="1" step="0.05" value="0.6" />
             </label>
-            <p id="muted" hidden>The sound is off. Press <kbd>M</kbd> to turn it on.</p>
-            <label id="test">
+            <p id="muted" hidden>
+              The sound is off. <span class="by-mouse">Press <kbd>M</kbd> to turn it on.</span
+              ><span class="by-touch">Move a slider to turn it on.</span>
+            </p>
+            <label class="switch">
+              <input id="simple" type="checkbox" />
+              Simpler picture, for phones and slow computers
+            </label>
+            <label id="test" class="switch">
               <input id="lag" type="checkbox" />
               Add 150 ms of lag, to try parrying on a slow connection
             </label>
