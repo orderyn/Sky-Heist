@@ -13,7 +13,7 @@ import {
   readRoomUpdate,
   type RoomUpdate,
 } from './messages';
-import { Network } from './network';
+import { Network, goToFight } from './network';
 import { PageLine, type PageRoom, type Peer } from './page-line';
 import { Room } from './room';
 import { Session } from './session';
@@ -193,7 +193,7 @@ function threeInAFight() {
   const relay = new Relay();
   const pages = ['Chi', 'An', 'Binh'].map((name) => {
     const page = relay.open(name);
-    page.session.enter();
+    goToFight(page.session);
     relay.run(4);
     return page;
   }) as [Page, Page, Page];
@@ -403,7 +403,7 @@ it('has space for the busiest moment there can be, with the longest names', () =
   const spot = { x: -1.2345678901234567, z: -1.2345678901234567 };
   const player: PlayerUpdate = {
     ...{ name, pick: { number: 99, seat: 3 }, bossPick: { number: 99, boss: 'warden' as const } },
-    ...{ room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false },
+    ...{ room: 2 ** 32, round: 99, wants: 99, hurry: false, away: false, roams: false },
     ...{ sentAt: 12_345_678.9, time, state },
     reports: Array(4).fill({ number: 9999, report: { type: 'skill', targets: [9999, 9999, 9999], behind: false, spot } }),
     ping: { time, x: -12.3, z: -12.3, target: 9999, about: 3 },
@@ -423,7 +423,7 @@ it('lets someone come back from the background without taking the room over', ()
   expect(figureOf(second, 'Chi')).toMatchObject({ standIn: true });
   const { seat } = first.session;
   first.hidden = false;
-  first.session.enter();
+  goToFight(first.session);
   relay.run(2);
   expect(hosts(relay)).toEqual(['An']);
   expect(first.session).toMatchObject({ standing: 'in', me: { seat } });
@@ -460,13 +460,13 @@ it('takes someone back into the fight of the others after their connection was g
 it('keeps a fight going when a newcomer is slow to hear of it', () => {
   const relay = new Relay();
   const [first, second] = [relay.open('Chi'), relay.open('Binh')];
-  for (const { session } of [first, second]) session.enter();
+  for (const { session } of [first, second]) goToFight(session);
   relay.run(5);
   relay.close(first);
   relay.run(5);
   const { room } = second.session.room!;
   const slow = relay.open('An', 5000);
-  slow.session.enter();
+  goToFight(slow.session);
   relay.run(8);
   expect(hosts(relay)).toEqual(['Binh']);
   for (const { session } of [second, slow]) {
@@ -489,7 +489,7 @@ it('waits for a connection before it starts a room of its own', () => {
 it('is ready again soon after a very long time in the background', () => {
   const relay = new Relay();
   const page = relay.open('An');
-  page.session.enter();
+  goToFight(page.session);
   relay.run(5);
   relay.hide(page);
   relay.now += 12 * 3600 * 1000;
@@ -512,7 +512,7 @@ it('forgets those who closed the page, and keeps those who are in the background
 it('ends up with one room when two pages open at the same moment', () => {
   const relay = new Relay(150);
   const pages = [relay.open('Binh'), relay.open('An')];
-  for (const { session } of pages) session.enter();
+  for (const { session } of pages) goToFight(session);
   relay.run(6);
   expect(hosts(relay)).toEqual(['An']);
   expect(pages.map(teamOf)).toEqual([['An'], ['Binh']]);
@@ -523,7 +523,7 @@ it('stays within what a page may tell the others, even with a full team and no a
   const relay = new Relay(400);
   const pages = ['🦊'.repeat(16), '🐻'.repeat(16), '🐼'.repeat(16), '🐨'.repeat(16)].map((name) => {
     const page = relay.open(name);
-    page.session.enter();
+    goToFight(page.session);
     page.attacking = true;
     return page;
   });

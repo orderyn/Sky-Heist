@@ -65,9 +65,11 @@ export interface PlayerUpdate {
   hurry: boolean;
   /** In a menu, or out of touch with the room. */
   away: boolean;
+  /** Out in the world, where nobody gets hurt. */
+  roams: boolean;
   /** When this was sent, in ms on their own clock. The room sends it back, which tells them the lag. */
   sentAt: number;
-  /** The step at which they were in this state. */
+  /** The step at which they were in this state. Places count from the village. */
   time: number;
   state: PlayerState;
   /** Everything the room has not yet confirmed. */
@@ -302,6 +304,7 @@ const playerUpdate = shape<PlayerUpdate>({
   wants: count,
   hurry: flag,
   away: flag,
+  roams: flag,
   sentAt: count,
   time: count,
   state: readState,

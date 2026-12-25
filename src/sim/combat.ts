@@ -386,7 +386,7 @@ export function shelters({ position: at, facing, bulwarkLeft }: PlayerState, pos
 }
 
 /** Players are solid: two that overlap each give way by half. */
-function makeWay(position: PlayerState['position'], teammates: PlayerState[]): void {
+export function makeWay(position: PlayerState['position'], teammates: PlayerState[]): void {
   for (const { position: other } of teammates) {
     if (Math.abs(position.y - other.y) >= tuning.body.height) continue;
     const dx = position.x - other.x;

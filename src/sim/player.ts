@@ -160,7 +160,7 @@ export const standStill = (aim: Point): Actions => ({
 
 export const countDown = (left: number) => Math.max(0, left - 1);
 
-const jumpSpeed = () => Math.sqrt(2 * tuning.jump.gravity * tuning.jump.height);
+export const jumpSpeed = () => Math.sqrt(2 * tuning.jump.gravity * tuning.jump.height);
 
 /** Moves one player by one step. `wind` pushes them along, in metres a second. */
 export function movePlayer(player: Player, actions: Actions, arena: Arena, wind: Point = { x: 0, z: 0 }): void {
@@ -204,7 +204,8 @@ export function movePlayer(player: Player, actions: Actions, arena: Arena, wind:
   }
 }
 
-function steer(player: Player, actions: Actions): void {
+/** Turns what a player asks for into speed. */
+export function steer(player: Player, actions: Actions, speed: number = tuning.run.speed): void {
   const { velocity } = player;
   player.facing = actions.aim;
 
@@ -223,17 +224,17 @@ function steer(player: Player, actions: Actions): void {
   }
 
   if (player.dashLeft > 0) {
-    const speed = tuning.dash.distance / (steps(tuning.dash.duration) * STEP);
-    velocity.x = player.dashDirection.x * speed;
-    velocity.z = player.dashDirection.z * speed;
+    const fast = tuning.dash.distance / (steps(tuning.dash.duration) * STEP);
+    velocity.x = player.dashDirection.x * fast;
+    velocity.z = player.dashDirection.z * fast;
     return;
   }
 
   const acceleration = player.grounded
     ? tuning.run.groundAcceleration
     : tuning.run.airAcceleration;
-  const changeX = move.x * tuning.run.speed - velocity.x;
-  const changeZ = move.z * tuning.run.speed - velocity.z;
+  const changeX = move.x * speed - velocity.x;
+  const changeZ = move.z * speed - velocity.z;
   const change = Math.hypot(changeX, changeZ);
   const portion = change > acceleration * STEP ? (acceleration * STEP) / change : 1;
   velocity.x += changeX * portion;

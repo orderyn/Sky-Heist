@@ -6,7 +6,7 @@ import { fullHealth } from '../sim/roles';
 import type { StrikeKind } from '../sim/warden';
 import { STEP, steps, tuning } from '../tuning';
 import { readRoomUpdate } from './messages';
-import { type Act, type Connection, Network, type Visitor } from './network';
+import { type Act, type Connection, goToFight, Network, type Visitor } from './network';
 import type { SessionEvent } from './session';
 
 // The special skills have tests of their own.
@@ -276,7 +276,7 @@ describe('the Grasp', () => {
     expect(seen.standIn).toBe(true);
     expect(apart(seen.at, place)).toBeLessThan(0.01);
     expect(seen.state.heldLeft).toBeGreaterThan(0);
-    victim.session.enter();
+    goToFight(victim.session);
     victim.act = goTo({ x: 9, z: 0 });
     network.run(0.5);
     expect(victim.session.me.standIn).toBe(false);

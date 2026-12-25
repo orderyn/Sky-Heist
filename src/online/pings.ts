@@ -28,8 +28,8 @@ const FARTHEST = 26;
 /** How close to a teammate the aim dot has to meet the ground, in metres. */
 const NEAR = 1.6;
 
-/** What a player at `from` points at. */
-export function pointAt(from: Point, { aim, aimDistance }: Actions, arena: Arena, team: Figure[]): Omit<Ping, 'time'> {
+/** What a player at `from` points at. Out in the world, there is no `arena`. */
+export function pointAt(from: Point, { aim, aimDistance }: Actions, arena: Arena | undefined, team: Figure[]): Omit<Ping, 'time'> {
   const reach = Math.min(aimDistance, FARTHEST);
   /** How far ahead the aim meets something round, if it does before it meets the ground. */
   const meets = (at: Point, radius: number) => {
@@ -41,6 +41,8 @@ export function pointAt(from: Point, { aim, aimDistance }: Actions, arena: Arena
   const ground = { x: from.x + aim.x * reach, z: from.z + aim.z * reach };
   const mate = nearest(team.map(({ seat, at: { x, z } }) => ({ about: seat, x, z })), ground);
   if (mate && apart(mate, ground) < NEAR) return mate;
+
+  if (!arena) return ground;
 
   const things = [
     { target: WARDEN, x: 0, z: 0, ahead: meets({ x: 0, z: 0 }, tuning.warden.radius) },

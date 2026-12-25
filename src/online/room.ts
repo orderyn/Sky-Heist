@@ -5,6 +5,7 @@ import { createPlayer } from '../sim/player';
 import { fullHealth, ROLES, roleIn, TEAM_SIZE } from '../sim/roles';
 import { StandIn } from '../sim/stand-in';
 import { createWarden } from '../sim/warden';
+import { isInArena, SITES, toArena, toWorld } from '../sim/world';
 import { steps, tuning } from '../tuning';
 import {
   type BossPick,
@@ -33,6 +34,8 @@ interface Member {
   hurry: boolean;
   /** In a menu, or out of touch. */
   away: boolean;
+  /** Out in the world while no fight is on. */
+  roams: boolean;
   /** Their computer has gone quiet. */
   cutOff: boolean;
   /** The number of the last report that arrived. */
@@ -86,7 +89,7 @@ export class Room {
     playedBy: 'standIn',
     time: 0,
   }));
-  private fight: Fight;
+  private fight!: Fight;
   private standIns: (StandIn | undefined)[] = [];
   private readonly members: Member[] = [];
 
@@ -106,12 +109,12 @@ export class Room {
     room.round = update.round;
     room.nextBoss = update.boss;
     for (const [seat, { state, ...rest }] of update.fighters.entries()) {
-      Object.assign(room.fighters[seat]!, rest, state);
+      Object.assign(room.fighters[seat]!, rest, state, { position: { ...state.position, ...toArena(update.boss, state.position) } });
     }
     for (const member of update.members) {
       const gone = update.fighters[member.seat]!.playedBy === 'standIn';
       const playedAt = gone ? -Infinity : now;
-      room.members.push({ ...member, hurry: false, cameAt: now, seenAt: now, playedAt });
+      room.members.push({ ...member, hurry: false, roams: false, cameAt: now, seenAt: now, playedAt });
     }
     room.fight = room.nextFight(Math.floor(update.time));
     room.nextBoss = update.nextBoss;
@@ -152,17 +155,24 @@ export class Room {
     // Someone who has not heard from this room yet does not know its clock and its rounds.
     if (update.room !== this.id) return;
     member.hurry = update.hurry;
+    member.roams = update.roams;
     member.ping = update.ping;
     this.givePick(member, update.pick);
     this.giveBoss(member, update.bossPick);
     this.letIn(member, update.wants, now);
     if (!update.away) member.playedAt = now;
 
+    const fighting = this.fight.outcome === 'fighting';
     const fighter = this.fighters[member.seat]!;
     this.cast(fighter, now);
     // Until they hear of a swap, they are still in their old role.
-    if (fighter.playedBy !== 'standIn' && update.pick.seat === member.seat) {
-      Object.assign(fighter, update.state, { time: Math.min(update.time, this.clock(now)) });
+    // And until they hear that a fight has begun, they are still somewhere out in the world.
+    const isLate = fighting && update.round !== this.round;
+    if (fighter.playedBy !== 'standIn' && update.pick.seat === member.seat && !isLate) {
+      const { state, time } = update;
+      const position = { ...state.position, ...toArena(this.boss, state.position) };
+      Object.assign(fighter, state, { position, time: Math.min(time, this.clock(now)) });
+      if (!fighting && member.roams) this.refresh(member.seat);
     }
     this.hear(member, update);
   }
@@ -211,6 +221,11 @@ export class Room {
     while (fight.time < present) this.step();
   }
 
+  /** Whom the fight is against. Places in it count from there. */
+  private get boss(): Boss {
+    return this.fight.warden.boss;
+  }
+
   /** The message that tells everyone everything. */
   update(now: number): object {
     const { id: room, round, fight, nextBoss, members, fighters } = this;
@@ -244,13 +259,14 @@ export class Room {
       ...(lastBreak && { lastBreak }),
       ...(weakSpot && { weakSpot }),
       spells,
-      members: members.map(({ cameAt, ping, hurry, playedAt, seenAt, ...member }) => {
+      members: members.map(({ cameAt, ping, hurry, roams, playedAt, seenAt, ...member }) => {
         const isShown = ping && isFresh(ping, this.clock(now));
         return { ...member, held: now - cameAt, ...(isShown && { ping }) };
       }),
       fighters: fighters.map((fighter) => {
         const { health, guard, guardUntil, revival, playedBy, time } = fighter;
-        return { health, guard, guardUntil, revival, playedBy, time, state: fighter };
+        const position = { ...fighter.position, ...toWorld(warden.boss, fighter.position) };
+        return { health, guard, guardUntil, revival, playedBy, time, state: { ...fighter, position } };
       }),
     });
   }
@@ -279,7 +295,8 @@ export class Room {
   private cast(fighter: TeamFighter, now: number): void {
     const { seat } = fighter;
     const member = this.members.find((one) => one.seat === seat);
-    const plays = member && this.isIn(member) && now - member.playedAt <= standInAfter * 1000;
+    const isHere = member && (this.isIn(member) || (member.roams && this.fight.outcome !== 'fighting'));
+    const plays = isHere && now - member.playedAt <= standInAfter * 1000;
     fighter.playedBy = !plays ? 'standIn' : member.away ? 'nobody' : 'person';
     if (plays) this.standIns[seat] = undefined;
   }
@@ -302,6 +319,7 @@ export class Room {
       wants: 0,
       hurry: false,
       away: true,
+      roams: false,
       cutOff: false,
       heard: 0,
       echo: 0,
@@ -374,8 +392,8 @@ export class Room {
     for (const fighter of this.fighters) {
       const { seat } = fighter;
       this.cast(fighter, now);
-      // People may already be walking about on the island.
-      if (fighter.playedBy === 'standIn') Object.assign(fighter, atStart(seat));
+      // People may already be walking about on the island. Everyone else is brought there.
+      if (fighter.playedBy === 'standIn' || !isInArena(fighter.position)) Object.assign(fighter, atStart(seat));
       else this.refresh(seat);
     }
   }
@@ -383,6 +401,12 @@ export class Room {
   private nextFight(time: number): Fight {
     this.standIns = [];
     const boss = this.nextBoss;
+    // Everyone stays where they are in the world when the middle of it moves.
+    const [from, to] = [SITES[this.fight?.warden.boss ?? boss], SITES[boss]];
+    for (const fighter of this.fighters) {
+      const { x, y, z } = fighter.position;
+      fighter.position = { x: x + from.x - to.x, y, z: z + from.z - to.z };
+    }
     const warden = createWarden(tuning.bosses[boss].health, startingPlace(0), this.random, boss);
     return new Fight(time, warden, this.fighters);
   }

@@ -7,7 +7,7 @@ import { fullHealth, type Role, ROLES, TEAM_SIZE } from '../sim/roles';
 import { distanceFromWarden, isRed } from '../sim/warden';
 import { steps, tuning } from '../tuning';
 import { readPlayerUpdate, readRoomUpdate } from './messages';
-import { type Act, Network, type Visitor } from './network';
+import { type Act, goToFight, Network, type Visitor } from './network';
 
 // The special skills have tests of their own.
 afterAll(withoutSpecials());
@@ -61,13 +61,13 @@ describe('joining', () => {
     const network = new Network();
     const [first, second] = [network.join('An', {}, false), network.join('Binh', {}, false)];
     network.run(1);
-    first.session.enter();
+    goToFight(first.session);
     network.run(5);
     expect(outcome(first)).toBe('waiting');
     expect(first.session.waitingFor).toMatchObject([{ name: 'Binh' }]);
     // Someone on the team screen is not on the island yet.
     expect(first.session.team).toEqual([]);
-    second.session.enter();
+    goToFight(second.session);
     network.run(0.3);
     expect(outcome(first)).toBe('fighting');
     expect(first.session.waitingFor).toEqual([]);
@@ -80,12 +80,12 @@ describe('joining', () => {
     first.session.hurry = true;
     network.run(1);
     expect(outcome(first)).toBe('waiting');
-    first.session.enter();
+    goToFight(first.session);
     network.run(0.3);
     expect(outcome(first)).toBe('fighting');
     expect(first.session).toMatchObject({ fighting: true, hurry: false });
     expect(second.session.fighting).toBe(false);
-    second.session.enter();
+    goToFight(second.session);
     network.run(0.3);
     expect(second.session.fighting).toBe(true);
   });
@@ -539,7 +539,7 @@ describe('big attacks', () => {
     network.room.leave('An');
     network.room.leave('Binh');
     network.run(0.2);
-    for (const { session } of [first, second]) session.enter();
+    for (const { session } of [first, second]) goToFight(session);
     network.run(1);
     for (const { session } of [first, second]) {
       expect(session).toMatchObject({ fighting: true, strikes: [], reelsUntil: -Infinity });
@@ -572,7 +572,7 @@ describe('roles', () => {
     first.session.pickRole(ROLES.indexOf('dps'));
     network.run(0.5);
     expect([first, second].map(roleOf)).toEqual(['dps', 'tank']);
-    second.session.enter();
+    goToFight(second.session);
     network.run(0.5);
     first.session.pickRole(ROLES.indexOf('tank'));
     network.run(0.5);
@@ -582,7 +582,7 @@ describe('roles', () => {
     network.run(0.5);
     expect([first, second].map(roleOf)).toEqual(['dps', 'subDps']);
     expect(second.session.me.health).toBe(fullHealth(2));
-    first.session.enter();
+    goToFight(first.session);
     network.run(0.5);
     expect(playedBy(first)).toEqual(['standIn', 'person', 'person', 'standIn']);
   });
@@ -600,7 +600,7 @@ describe('roles', () => {
     second.session.pickRole(3);
     network.run(0.5);
     expect(roleOf(second)).toBe('healer');
-    second.session.enter();
+    goToFight(second.session);
     network.run(0.5);
     expect(playedBy(first)).toEqual(['standIn', 'person', 'standIn', 'person']);
   });
@@ -647,7 +647,7 @@ describe('the boss', () => {
     network.run(0.5);
     // The one they have beaten is still there.
     expect(bossesOf(player, other)).toEqual([['warden', 'ember'], ['warden', 'ember']]);
-    for (const { session } of [player, other]) session.enter();
+    for (const { session } of [player, other]) goToFight(session);
     network.run(1);
     expect(bossesOf(player, other)).toEqual([['ember', 'ember'], ['ember', 'ember']]);
     expect(outcome(player)).toBe('fighting');
@@ -665,7 +665,7 @@ describe('stand-ins', () => {
     const player = network.join('An', { role: 'healer', lag: 60 }, false);
     network.run(1);
     expect(player.session.team).toEqual([]);
-    player.session.enter();
+    goToFight(player.session);
     network.run(5);
     expect(player.session.team).toMatchObject(
       [0, 1, 2].map((seat) => ({ seat, name: '', standIn: true, away: false })),
@@ -690,7 +690,7 @@ describe('stand-ins', () => {
     expect(distanceFromWarden(second.session.me.at)).toBeLessThan(3);
 
     const { at, health } = second.session.me;
-    second.session.enter();
+    goToFight(second.session);
     network.run(0.1);
     expect(second.session.me.standIn).toBe(false);
     expect(distanceBetween(second.session.me.at, at)).toBeLessThan(1.5);
@@ -708,7 +708,7 @@ describe('stand-ins', () => {
     network.run(1);
     const { at } = second.session.me;
     expect(second.session.me.standIn).toBe(true);
-    second.session.enter();
+    goToFight(second.session);
     network.run(0.3);
     expect(second.session.fighting).toBe(true);
     expect(distanceBetween(second.session.me.at, at)).toBeLessThan(1.5);
@@ -728,7 +728,7 @@ describe('stand-ins', () => {
     expect(player.session.room!.fighters.map(({ health }) => health)).toEqual(
       fighters.map(({ health }) => health),
     );
-    player.session.enter();
+    goToFight(player.session);
     network.run(3);
     expect(player.session.room!.warden.health).toBeLessThan(warden.health);
   });
@@ -751,12 +751,12 @@ describe('the end of a fight', () => {
       expect(player.session.room!.duration).toBe(team[0]!.session.room!.duration);
     }
 
-    team[0]!.session.enter();
+    goToFight(team[0]!.session);
     network.run(1);
     expect(outcome(team[0]!)).toBe(ended);
     expect(team[0]!.session.waitingFor).toMatchObject([{ name: 'Binh' }]);
     expect(team[0]!.session.player.health).toBe(fullHealth(team[0]!.session.seat));
-    team[1]!.session.enter();
+    goToFight(team[1]!.session);
     network.run(0.5);
     for (const player of team) {
       expect(outcome(player)).toBe('fighting');
@@ -818,7 +818,7 @@ describe('trouble', () => {
     const network = new Network();
     const [first, second] = [network.join('An', {}, false), network.join('Binh', {}, false)];
     network.run(1);
-    first.session.enter();
+    goToFight(first.session);
     second.unplugged = true;
     network.run(cutOffAfter - 0.5);
     expect(outcome(first)).toBe('waiting');
@@ -879,6 +879,7 @@ describe('trouble', () => {
       wants: 1,
       hurry: false,
       away: false,
+      roams: false,
       sentAt: 1e9,
       time: 5,
       state: [0, 0, 5, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],

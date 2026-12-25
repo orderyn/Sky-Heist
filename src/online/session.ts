@@ -11,6 +11,8 @@ import {
   WARDEN,
 } from '../sim/combat';
 import type { Boss } from '../sim/bosses';
+import { comeBack, stepTraveler, type Trail } from '../sim/travel';
+import { bossNear, gatePlace, isInArena, SITES, toArena, toWorld, villagePlace } from '../sim/world';
 import { type Circle, middleOf } from '../sim/fight';
 import {
   type Actions,
@@ -80,6 +82,8 @@ export type SessionEvent =
   | { type: 'phase'; phase: number }
   /** Someone points something out to the team. */
   | { type: 'pinged'; seat: number; ping: Ping }
+  /** This player has come to another place in the world. */
+  | { type: 'arrived'; seat: number }
   | { type: 'down'; seat: number }
   | { type: 'revived'; seat: number }
   | { type: 'began' }
@@ -163,6 +167,11 @@ export class Session {
   private pick: RolePick = { number: 0, seat: FIRST_SEAT };
   private bossPick: BossPick = { number: 0, boss: 'warden' };
   private round = 0;
+  /** Whether this player is out in the world, where nobody gets hurt. */
+  roams = false;
+  /** Whoever the places here count from, and where this player goes back to after a fall in the world. */
+  private home: Boss = 'warden';
+  private readonly trail: Trail = { safe: villagePlace(0) };
   /** A stand-in plays for this player, who can only watch until they enter the fight again. */
   watching = false;
   /** The last step this player took on the shared clock, and where they were before it. */
@@ -270,6 +279,23 @@ export class Session {
     return this.room?.changesUntil ?? -Infinity;
   }
 
+  /** Where this player is in the world. */
+  get place(): Point {
+    return toWorld(this.home, this.me.at);
+  }
+
+  /** The boss that this player can challenge from where they are. */
+  get near(): Boss | undefined {
+    return this.roams ? bossNear(this.place) : undefined;
+  }
+
+  /** Those who have asked for the next fight, while this player has not. */
+  get callers(): MemberUpdate[] {
+    const { room } = this;
+    if (!room || room.outcome === 'fighting' || this.wants > room.round) return [];
+    return room.members.filter(({ id, wants, cutOff }) => id !== this.id && !cutOff && wants > room.round);
+  }
+
   /** Whether nothing can hurt the Warden right now. */
   get isShielded(): boolean {
     return this.time < this.changesUntil || this.arena.hasPillar;
@@ -335,34 +361,102 @@ export class Session {
     const { me, time, ping: last, arena, team } = this;
     if (this.standing !== 'in' || this.watching) return;
     if (last && Math.abs(time - last.time) < steps(PING_WAIT)) return;
-    this.ping = { ...pointAt(me.at, actions, arena, team), time };
-    this.events.push({ type: 'pinged', seat: this.seat, ping: this.ping });
+    const ping = { ...pointAt(me.at, actions, this.roams ? undefined : arena, team), time };
+    this.ping = ping;
+    this.events.push({ type: 'pinged', seat: this.seat, ping });
   }
 
   /** Asks for a role. The room gives it if nobody else needs it. */
   pickRole(seat: number): void {
     this.pick = { number: this.pick.number + 1, seat };
     if (this.room || seat === this.seat) return;
-    this.seat = seat;
-    this.goToStart();
+    this.changeSeat(seat);
   }
 
   /** Picks who the team fights next. Nobody can do that in the middle of a fight. */
   pickBoss(boss: Boss): void {
     if (this.room?.outcome === 'fighting' || boss === this.nextBoss) return;
     this.bossPick = { number: this.bossPick.number + 1, boss };
+    this.rebase();
   }
 
-  /** Puts the player on the island, in the fight that is on or ready for the next one. */
-  enter(): void {
+  /** Asks for a fight, against whoever is picked or against somebody else. The others can come along. */
+  challenge(boss = this.nextBoss): void {
+    if (this.room?.outcome === 'fighting') return;
+    this.pickBoss(boss);
+    this.wants = Math.max(this.wants, this.round + 1);
+  }
+
+  /** Says yes to somebody else's fight. */
+  join(): void {
+    if (this.callers.length > 0) this.wants = this.round + 1;
+  }
+
+  /** Puts a player who is out in the world at the bridge to a boss, or back in the village. */
+  travelTo(boss?: Boss): void {
+    if (!this.roams) return;
+    this.trail.safe = boss ? gatePlace(boss, this.seat) : villagePlace(this.seat);
+    comeBack(this.player, toArena(this.home, this.trail.safe), this.home);
+    this.player.facing = boss ? { ...SITES[boss].way } : { x: SITES.warden.way.x, z: SITES.warden.way.z };
+    this.before = { ...this.player.position };
+    this.events.push({ type: 'arrived', seat: this.seat });
+  }
+
+  /** Puts the player in the fight that is on, or out in the world: in the village, near a `boss`, or where they are. */
+  enter(boss?: Boss): void {
     this.away = false;
     const fighting = this.room?.outcome === 'fighting';
-    const asked = fighting ? this.round : this.round + 1;
-    const isNew = asked > this.wants;
-    this.wants = Math.max(this.wants, asked);
-    if (fighting && this.watching) this.takeOver();
+    if (!fighting) {
+      this.watching = false;
+      this.roam(boss);
+      return;
+    }
+    const isNew = this.round > this.wants;
+    this.wants = Math.max(this.wants, this.round);
+    // Out in the world, they come in for the stand-in too.
+    const comesIn = this.watching || (this.roams && isNew);
+    this.roams = false;
+    if (comesIn) this.takeOver();
     else if (isNew) this.goToStart();
     this.watching = false;
+  }
+
+  /** The fight is over, and the way out is open again. */
+  private roam(boss?: Boss): void {
+    if (this.roams) return;
+    const { player } = this;
+    const canWalk = this.round > 0 && this.wants === this.round && inPlay(player) && this.room?.outcome === 'won';
+    this.roams = true;
+    this.forgetAttacks();
+    if (!canWalk) return this.travelTo(boss ?? (this.round > 0 && this.wants > 0 ? this.home : undefined));
+    this.trail.safe = gatePlace(this.home, this.seat);
+    this.heal();
+  }
+
+  private heal(): void {
+    Object.assign(this.player, { health: fullHealth(this.seat), guard: 0 });
+  }
+
+  /** The places of a fight count from its boss. When that is another one, everybody stays where they are in the world. */
+  private rebase(): void {
+    const [from, to] = [SITES[this.home], SITES[this.boss]];
+    if (from === to) return;
+    this.home = this.boss;
+    this.figures.clear();
+    this.team = [];
+    if (!this.roams) return;
+    const move = ({ x, y, z }: Place) => ({ x: x + from.x - to.x, y, z: z + from.z - to.z });
+    this.player.position = move(this.player.position);
+    this.before = move(this.before);
+    this.me = this.lookAtMyself(1);
+  }
+
+  private changeSeat(seat: number): void {
+    this.seat = seat;
+    if (!this.roams) return this.goToStart();
+    const { position, facing } = this.player;
+    this.player = createPlayer(position, roleIn(seat));
+    Object.assign(this.player, { position, facing });
   }
 
   leave(): void {
@@ -393,24 +487,28 @@ export class Session {
   }
 
   private send(now: number): void {
-    const { name, pick, bossPick, round, wants, hurry, time, player: state, reports, ping } = this;
+    const { name, pick, bossPick, round, wants, hurry, roams, time, player, reports, ping, home } = this;
     const room = this.room?.room ?? 0;
     // Without word from the room, this player cannot know what goes on, so a stand-in had better play.
     const away = this.away || this.quiet;
-    const update = { name, pick, bossPick, room, round, wants, hurry, away, sentAt: now, time, state, reports };
+    const state = { ...player, position: { ...player.position, ...toWorld(home, player.position) } };
+    const update = { name, pick, bossPick, room, round, wants, hurry, away, roams, sentAt: now, time, state, reports };
     const isShown = ping && isFresh(ping, time);
-    this.line.send(packPlayerUpdate({ ...update, ...(isShown && { ping }) }), now);
+    this.line.send(packPlayerUpdate({ ...update, ...(isShown && { ping: { ...ping, ...toWorld(home, ping) } }) }), now);
   }
 
   private receive(message: unknown, now: number): void {
     const update = readRoomUpdate(message);
     if (!update) return;
+    for (const { state } of update.fighters) Object.assign(state.position, toArena(update.boss, state.position));
+    for (const { ping } of update.members) if (ping) Object.assign(ping, toArena(update.boss, ping));
     if (this.room && update.room !== this.room.room) this.startOver();
     else if (this.room && update.time < this.room.time) return;
 
     const before = this.room;
     const wasSilent = now - this.heardAt > SILENCE;
     this.room = update;
+    this.rebase();
     this.heardAt = now;
     const mine = update.members.find(({ id }) => id === this.id);
     if (!mine) return;
@@ -419,10 +517,7 @@ export class Session {
     const clock = this.clock.read(now) ?? update.time;
     // Two players can swap roles, and the room can say no to a pick.
     if (mine.picked >= this.pick.number) this.pick.seat = mine.seat;
-    if (mine.seat !== this.seat) {
-      this.seat = mine.seat;
-      this.goToStart();
-    }
+    if (mine.seat !== this.seat) this.changeSeat(mine.seat);
     if (update.round !== this.round) this.beginRound(update.round);
     else if (before) this.compare(before, update);
 
@@ -430,7 +525,7 @@ export class Session {
     // What the room has not heard of yet still counts here.
     const lost = this.reports.reduce((sum, { report }) => sum + costOf(report, this.power), 0);
     const { health, guard, playedBy } = update.fighters[this.seat]!;
-    const ready = this.wants > this.round;
+    const ready = this.wants > this.round || this.roams;
     Object.assign(this.player, ready ? { health: fullHealth(this.seat), guard: 0 } : { health, guard });
     if (!ready) lose(this.player, lost);
 
@@ -441,7 +536,7 @@ export class Session {
     this.hearOfTeam(update, clock);
     this.hearOfPings(update, clock);
 
-    if (playedBy !== 'standIn' || update.outcome === 'waiting') this.watching = false;
+    if (playedBy !== 'standIn' || update.outcome === 'waiting' || this.roams) this.watching = false;
     else if (this.away || this.wants < this.round) this.watching = true;
     else if (wasSilent) this.takeOver();
   }
@@ -473,7 +568,7 @@ export class Session {
   /** This is a new room, which knows nothing of what went on in the old one. */
   private startOver(): void {
     // Whoever was in the fight goes on in the next one.
-    this.wants = this.wants > 0 && this.wants >= this.round ? 1 : 0;
+    this.wants = !this.roams && this.wants > 0 && this.wants >= this.round ? 1 : 0;
     this.round = 0;
     this.forgetAttacks();
     this.figures.clear();
@@ -485,12 +580,19 @@ export class Session {
 
   private beginRound(round: number): void {
     this.round = round;
+    // Whoever is elsewhere in the world is brought to the island.
+    const comes = this.roams && this.wants >= round;
     this.wants = Math.min(this.wants, round);
+    this.roams &&= !comes;
     this.hurry = false;
     this.forgetAttacks();
     this.reports = [];
     this.tally = emptyTally();
     this.events.push({ type: 'began' });
+    if (!comes) return;
+    this.watching = false;
+    if (isInArena(this.player.position) && inPlay(this.player)) this.player.position.y = Math.max(0, this.player.position.y);
+    else this.goToStart();
   }
 
   private forgetAttacks(): void {
@@ -503,6 +605,8 @@ export class Session {
   }
 
   private hearOfStrikes({ strikes, holes, losses, fires, stones }: RoomUpdate, clock: number): void {
+    // All the ground is back for whoever walks away from a fight.
+    if (this.roams) return;
     this.strikes = strikes.map((strike) => {
       const known = this.strikes.find(({ id }) => id === strike.id);
       if (!known) return { ...strike, landed: showsAt(strike) < clock };
@@ -552,7 +656,7 @@ export class Session {
   private hearOfTeam({ members, fighters, outcome }: RoomUpdate, clock: number): void {
     for (const [seat, fighter] of fighters.entries()) {
       // Before a fight, only those who are ready for it are on the island.
-      if (fighter.playedBy === 'standIn' && outcome === 'waiting') {
+      if (fighter.playedBy === 'standIn' && (outcome === 'waiting' || (this.roams && outcome !== 'fighting'))) {
         this.figures.delete(seat);
         continue;
       }
@@ -595,6 +699,10 @@ export class Session {
       for (const attack of attacks) if (attack.landsAt < time) this.avoid(attack);
 
       const actions = act?.() ?? standStill(player.facing);
+      if (this.roams) {
+        for (const event of stepTraveler(player, actions, this.trail, teammates, this.home)) this.note(event);
+        continue;
+      }
       const around = { time, arena, heading, attacks, teammates, fighting, power, shielded, freed };
       for (const event of stepPlayer(player, actions, around)) this.note(event);
     }

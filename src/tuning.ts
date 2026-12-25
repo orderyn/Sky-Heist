@@ -23,6 +23,9 @@ export const tuning = {
 
   run: { speed: 7, groundAcceleration: 70, airAcceleration: 40 },
 
+  /** Out in the world, between fights. Nobody gets hurt there, and a step up or down of this much is no obstacle. */
+  travel: { speed: 11.5, stepUp: 0.45, stepDown: 0.6, backAfter: 0.8 },
+
   jump: {
     height: 1.5,
     gravity: 25,

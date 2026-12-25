@@ -58,6 +58,12 @@ export class Visitor {
   }
 }
 
+/** For tests: comes into the world and asks for a fight, or joins the one that is on. */
+export function goToFight(session: Session): void {
+  session.enter();
+  session.challenge();
+}
+
 const FRAME = 1000 / 60;
 
 /** For tests: a room on a server and the players who are connected to it, in simulated time. */
@@ -76,7 +82,7 @@ export class Network {
     this.room = new Room(0, scatter(seed));
   }
 
-  /** Connects someone new. They go straight to the island unless told to wait. */
+  /** Connects someone new. They go straight to the next fight unless told to wait. */
   join(id: string, { lag = 0, jitter = 0, loss = 0, role }: Joining = {}, enter = true): Visitor {
     let visitor: Visitor;
     // Messages on one connection never overtake each other.
@@ -110,7 +116,7 @@ export class Network {
     this.visitors.push(visitor);
     this.lines.push(line);
     if (role) visitor.session.pickRole(ROLES.indexOf(role));
-    if (enter) visitor.session.enter();
+    if (enter) goToFight(visitor.session);
     return visitor;
   }
 
